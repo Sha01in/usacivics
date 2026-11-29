@@ -91,6 +91,8 @@ test("buildSimLens builds all 3 lenses with stable id, incrementing rev, exact 0
   assert.deepEqual([...PROSPERITY_DOMAIN], [-0.45, 0.15]);
   assert.equal(PROSPERITY_RAMP.length, 9);
   assert.equal(PROSPERITY_RAMP[6], "#efe6d2");
+  assert.equal(PROSPERITY_RAMP[7], "#7fc4b5");
+  assert.equal(PROSPERITY_RAMP[8], "#2c8c80");
 
   const sqTurn = makeSyntheticTurn({ sectorYHat: new Float64Array(20).fill(1.18) });
   const polTurn = makeSyntheticTurn({
@@ -108,6 +110,8 @@ test("buildSimLens builds all 3 lenses with stable id, incrementing rev, exact 0
     assert.notEqual(l1, l2, `${lensId}: must return a fresh object reference per turn`);
     assert.equal(l1.id, lensId, `${lensId}: stable id without rev suffix`);
     assert.equal(l2.id, lensId, `${lensId}: stable id across revs`);
+    assert.equal(l1.isSim, true, `${lensId}: must stamp isSim: true for fail-closed share/advisor guards`);
+    assert.equal(l2.isSim, true, `${lensId}: must stamp isSim: true across revs`);
     assert.equal(l1.rev, 1);
     assert.equal(l2.rev, 2);
 

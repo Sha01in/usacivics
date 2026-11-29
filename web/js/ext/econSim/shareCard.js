@@ -87,10 +87,13 @@ function fitText(ctx, geom, text, maxW) {
 }
 
 function compactShareCredit(brand) {
-  // Fits strictly within the 376 px right-hand column of the 1600 px caption band
-  // without colliding with the center stat strip or misattributing outputs.
+  // Compact attribution (~44 chars, <= 340 px at 14px sans) stays strictly inside the
+  // right-hand caption column (x >= 1210) so it never touches the Shortages tile (x <= 1172).
+  if (typeof brand?.credit === "string" && brand.credit.length > 0 && brand.credit.length <= 50) {
+    return brand.credit;
+  }
   const ver = brand?.modelVersion || MODEL_VERSION;
-  return `Model sim (${ver}) · Base: usaciv (MIT) · 2025 baseline`;
+  return `Model sim (${ver}) \u00b7 Fork of usaciv (MIT)`;
 }
 
 function resolveSnapshot(simView, extra, app, origSelection) {
@@ -211,6 +214,7 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
       value: formatSignedPct(gdpVsSq, 1),
       color: deltaColor(gdpVsSq),
       sub: `GDP/h ${formatSignedPct(prodVsSq, 1)}`,
+      subPx: 10.5,
       tone: "normal",
     },
     {
@@ -218,8 +222,9 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
       value: formatSignedPct(todayMedVsSq, 1),
       color: todayColor,
       sub: showPaper
-        ? `Ppr ${formatSignedPct(paperMedVsSq, 0)} \u00b7 Q1 ${formatSignedPct(todayQ1VsSq, 0)}`
+        ? `P ${formatSignedPct(paperMedVsSq, 0)} \u00b7 Q1 ${formatSignedPct(todayQ1VsSq, 0)}`
         : `Med \u00b7 Q1 ${formatSignedPct(todayQ1VsSq, 1)}`,
+      subPx: showPaper ? 10 : 10.5,
       tone: showPaper ? "warn" : "normal",
     },
     {
@@ -229,6 +234,7 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
       sub: nat?.tomorrowParts?.debtFactor != null && nat.tomorrowParts.debtFactor < 0.95
         ? `Debt ${nat.tomorrowParts.debtFactor.toFixed(2)}\u00d7`
         : "vs Status Quo",
+      subPx: 10.5,
       tone: "normal",
     },
     {
@@ -236,6 +242,7 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
       value: `${(inflMkt * 100).toFixed(1)}%`,
       color: inflColor,
       sub: hasPriceGap ? `Off ${(inflOff * 100).toFixed(1)}%` : `SQ ${(sqInfl * 100).toFixed(1)}%`,
+      subPx: 10.5,
       tone: inflMkt >= 0.08 ? "danger" : inflMkt >= 0.045 ? "warn" : "normal",
     },
     {
@@ -243,6 +250,7 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
       value: `${(shortage * 100).toFixed(1)}%`,
       color: shortColor,
       sub: shortDanger ? "Rationing" : shortWarn ? "Queues" : "Clear",
+      subPx: 10.5,
       tone: shortDanger ? "danger" : shortWarn ? "warn" : "normal",
     },
   ];
@@ -264,15 +272,15 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
     ctx.textAlign = "left";
     ctx.font = `700 10px ${SANS}`;
     ctx.fillStyle = COLORS.gold;
-    ctx.fillText(t.label, tx + 7, tileY + 15);
+    ctx.fillText(t.label, tx + 6, tileY + 15);
 
     ctx.font = `bold 20px ${SERIF}`;
     ctx.fillStyle = t.color;
-    ctx.fillText(fitText(ctx, geom, t.value, tileW - 12), tx + 7, tileY + 41);
+    ctx.fillText(fitText(ctx, geom, t.value, tileW - 10), tx + 6, tileY + 41);
 
-    ctx.font = `11px ${SANS}`;
+    ctx.font = `${t.subPx}px ${SANS}`;
     ctx.fillStyle = COLORS.inkDim;
-    ctx.fillText(fitText(ctx, geom, t.sub, tileW - 12), tx + 7, tileY + 59);
+    ctx.fillText(fitText(ctx, geom, t.sub, tileW - 10), tx + 6, tileY + 59);
   }
 
   // --- Right-Top Slot: Selected City/State Delta OR Top Winner / Worst Loser ---
@@ -336,7 +344,7 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
 
       ctx.font = `italic 14px ${SERIF}`;
       ctx.fillStyle = COLORS.inkDim;
-      ctx.fillText(fitText(ctx, geom, `Baseline ${snap.year} · Status Quo reference`, rightMaxW), rx, y0 + 45);
+      ctx.fillText(fitText(ctx, geom, `Baseline ${snap.year} \u00b7 Status Quo reference`, rightMaxW), rx, y0 + 45);
     }
   }
 

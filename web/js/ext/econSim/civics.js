@@ -1,5 +1,6 @@
 // Civ IV-inspired National Civics & Policy Modal + Read-Only Model Book.
-// Uses a capture-phase window keydown Escape handler so core main.js never collides.
+// Uses a capture-phase window keydown listener to close on Escape and swallow
+// map hotkeys so core main.js never pans or switches lenses behind the modal.
 
 import { PARAMS_V1, CIVICS, SLIDERS, PRESETS } from "../../sim/params.js";
 import { MODEL_VERSION, BASELINE_YEAR } from "../../sim/types.js";
@@ -8,20 +9,39 @@ import { SIM_BRAND } from "./brand.js";
 
 const MINUS = "\u2212";
 
-// 2025 baseline fiscal anchors matching web/data/macro_baseline.json for live pre-commit preview.
+// 2025 baseline fiscal anchors matching web/data/macro_baseline.json & engine.js Turn-0 deficit.
 const PREVIEW_BASE = Object.freeze({
   labor_base: 0.54,
   corp_base: 0.11,
   consumption_base: 0.42,
   goods_import_base: 0.107,
-  base_deficit_gdp: 0.062,
+  other_fixed_rev: 0.0661,
+  other_fixed_gov_spending: 0.1035,
+  avg_debt_coupon: 0.0326,
+  debt_held_by_public: 0.998,
 });
+
+const DEFAULT_TURN0_DEFICIT_GDP = (() => {
+  const b = PRESETS.status_quo.policy;
+  const rev0 =
+    PREVIEW_BASE.labor_base * b.labor_tax +
+    PREVIEW_BASE.corp_base * b.corp_tax +
+    PREVIEW_BASE.consumption_base * b.consumption_tax +
+    PREVIEW_BASE.goods_import_base * b.tariff_rate +
+    PREVIEW_BASE.other_fixed_rev;
+  const outlays0 =
+    b.transfers +
+    b.public_invest +
+    PREVIEW_BASE.other_fixed_gov_spending +
+    PREVIEW_BASE.avg_debt_coupon * PREVIEW_BASE.debt_held_by_public;
+  return outlays0 - rev0;
+})();
 
 const BOOK_GROUP_META = Object.freeze({
   growth: { title: "Growth, Capital & Public Investment", summary: "Frontier TFP growth, Solow private capital law, and Barro public infrastructure intensity." },
   demand: { title: "Short-Run Demand & Okun's Law", summary: "State-dependent fiscal multipliers, monetary real-rate stimulus, and cyclical unemployment." },
   labor: { title: "Labor Supply, Hours & Quintile Purchasing Power", summary: "Extensive/intensive labor supply, transfer phase-outs, queue time loss, and inflation wage drag." },
-  ownership: { title: "Ownership Civics & Soft-Budget Constraints", summary: "Target state-owned enterprise share, expropriation risk spreads, and Hayekian misallocation." },
+  ownership: { title: "Ownership Civics & Soft-Budget Constraints", summary: "Target state-owned enterprise share, expropriation risk spreads, and allocative efficiency drag." },
   prices: { title: "Price Controls & Repressed Inflation", summary: "Administrative price ceilings, repressed price gap accumulation, rationing shortages, and inflation dispersion." },
   fiscal: { title: "Fiscal Accounts, Taxable-Income Elasticities & Debt", summary: "Laffer-concave tax bases, debt rollover, Laubach yield slope, and sovereign risk curvature." },
   money: { title: "Monetary Policy, Taylor Rule & Expectations", summary: "Central-bank independence, Taylor total-response coefficients, and deficit monetization pass-through." },
@@ -32,53 +52,83 @@ const BOOK_GROUP_META = Object.freeze({
 export const BALANCED_CHANNELS = Object.freeze([
   {
     id: "demand",
-    title: "1. Short-Run Aggregate Demand & 'Sugar High'",
-    summary: "Expansionary fiscal/monetary stimulus boosts GDP and Today in Years 1–2 when slack exists, before inflation and debt crowding out create the Year 5–10 hangover. Sudden deep austerity causes a realistic initial contraction.",
-    equation: "gap' = clamp((1 - lambda_gap*dt)*gap + dt*Psi_slack(gap)*Delta_f + dt*Delta_m, gap_min, gap_max)",
+    title: "1. Short-Run Aggregate Demand & Cyclical Dynamics",
+    summary: "Expansionary fiscal or monetary stimulus lifts near-term output and Today when economic slack exists, before inflation and debt crowding out create delayed adjustment in later years. Rapid fiscal tightening produces a realistic short-run downturn.",
+    equation: "gap' = clamp((1 - gap_reversion*dt)*gap + dt*Psi_slack(gap)*df - dt*mon_gap_sens*((i_pol - pi_e) - r_0*), gap_min, gap_max)",
   },
   {
     id: "public_capital",
     title: "2. Productive Public Capital & Basic R&D",
-    summary: "Core infrastructure and public R&D carry genuine output elasticity (Barro interior optimum): starving public investment below baseline erodes GDP per hour and Tomorrow, while excess spending faces diminishing congestion returns.",
-    equation: "Kg_hat' = (1 - depr_kg*dt)*Kg_hat + depr_kg*dt*(s_pub / s_pub0)^0.85 ; g_A += rd_spillover*ln(s_pub / s_pub0)",
+    summary: "Core infrastructure and public R&D carry genuine output elasticity (Barro interior optimum): cutting public investment below baseline erodes GDP per hour and Tomorrow, while rapid expansion faces diminishing congestion returns.",
+    equation: "Kg_hat' = (1 - (depr_kg + g_bgp)*dt)*Kg_hat + (depr_kg + g_bgp)*dt*(s_pub / s_pub0)^pub_cap_concavity ; g_A += rd_spillover*ln(max(rd_pub_floor, s_pub) / s_pub0)",
   },
   {
     id: "labor_quintiles",
     title: "3. Labor Supply, Productivity/Hours Split & Quintile Today",
-    summary: "Taxes and transfer phase-outs reduce hours worked rather than frontier technology. Real purchasing power is tracked separately for Median and Bottom 20% households, adjusted for both high-inflation drag and rationing shortages.",
-    equation: "gdpHat = gdpPerHourHat * totalHoursHat ; Today_q = Paper_q * (1 - shortage_welfare_wt * S_t)",
+    summary: "Taxes and transfer phase-outs reduce hours worked separately from frontier technology. Cash disposable purchasing power is tracked separately for Median and Bottom 20% households, adjusted for inflation drag and rationing shortages.",
+    equation: "gdpHat = gdpPerHourHat * totalHoursHat ; Today_q = (W_paper_q / W_paper_q0) * (1 - shortage_welfare_wt * S_t)",
   },
   {
     id: "ownership",
     title: "4. Ownership / SOE Misallocation & Soft Budgets",
-    summary: "State ownership transitions gradually toward civic targets, while expropriation risk prices into private capital cost immediately. High SOE shares incur convex allocative drag and soft-budget Treasury subsidies.",
-    equation: "Omega_own = 1 - c1*theta - c2*theta^2 ; s_SOE = b1*theta + b2*theta^2",
+    summary: "State ownership adjusts gradually toward civic targets with half-life soe_halflife_yr, while expropriation risk prices into private capital cost immediately. High SOE shares incur convex allocative drag and soft-budget Treasury subsidies.",
+    equation: "Omega_own = (1 - soe_linear*theta - soe_quad*theta^2) / Omega_own(theta_0) ; s_SOE = soe_bailout_linear*theta + soe_bailout_quad*theta^2",
   },
   {
     id: "prices",
     title: "5. Price Controls, Repressed Inflation & Shortages",
-    summary: "Administrative ceilings suppress official headline inflation but build a repressed clearing-price gap, driving visible queues, rationing shortages, and supply loss across price-capped sectors.",
-    equation: "Omega_price = (1 - beta_ctrl*d_t)^0.55 / (1 + infl_tfp_drag*max(0, pi_mkt - 0.03)) ; S_t = beta_ctrl*(1 - (1 - d_t)^0.90)",
+    summary: "Administrative ceilings suppress official headline inflation but accumulate a repressed clearing-price gap, generating rationing shortages and supply loss across price-capped sectors.",
+    equation: "Omega_price = (1 - beta_ctrl*d_t)^pc_supply_elas / (1 + infl_tfp_drag*max(0, pi_mkt - infl_drag_thresh)) ; S_t = beta_ctrl*(1 - (1 - d_t)^pc_shortage_elas)",
   },
   {
     id: "capital_fiscal",
     title: "6. Private Capital, Laffer Tax Bases & Debt Crowding Out",
     summary: "Tax revenues respond endogenously via taxable-income elasticities; deficits compound public debt and raise real 10-year yields, crowding out private investment and reducing Tomorrow's debt factor.",
-    equation: "u_K = (r_real + depr_k + exprop + 0.15*max(0, pi_mkt - 0.03)) / (1 - 0.75*corp_tax)",
+    equation: "u_K = [r_real_10y + depr_k + pi_exprop + infl_usercost_risk*max(0, pi_mkt - infl_drag_thresh)] / (1 - corp_tax_deduct*tau_corp)",
   },
   {
     id: "money",
     title: "7. Monetary Policy, Taylor Rule & Deficit Monetization",
-    summary: "An independent central bank anchors expectations near 2%. Sub-unity Taylor responses and Treasury-directed monetization temporarily suppress rates before unanchoring inflation expectations.",
-    equation: "i_pol = max(0, r0* + pi* + Phi_pi*(pi_mkt - pi*) + phi_y*gap + bias) ; pi_mkt = pi_e + phillips*gap + 1.8*m_over",
+    summary: "An independent central bank anchors expectations near 2%. Sub-unity Taylor responses and Treasury-directed deficit monetization temporarily lower nominal rates before unanchoring inflation expectations.",
+    equation: "i_pol = max(0, r_0* + pi* + Phi_pi*(pi_mkt - pi*) + phi_y*gap + bias) ; pi_mkt = pi_e + phillips_slope*gap + mon_infl_coeff*m_over + dPi_tariff",
   },
   {
     id: "trade",
     title: "8. RoW Tariffs, Retaliation & Time-to-Build Onshoring",
-    summary: "Tariffs pass through into landed import costs (0.92), trigger export retaliation and dollar appreciation, and only partially offset via gradual 3-year domestic onshoring.",
-    equation: "P_M_hat = ((1 + tau_m)/(1 + tau_m0))^0.92 ; X_hat_i = ((1 + beta_i*tau_x)*e_RER)^(-sigma)",
+    summary: "Tariffs pass through into landed import costs, trigger foreign export retaliation and dollar appreciation, and only partially offset via gradual domestic onshoring.",
+    equation: "P_M_hat = ((1 + tau_m)/(1 + tau_m0))^tariff_passthrough ; X_i_hat = [(1 + beta_retal_i*tau_x)*e_RER]^(-sigma_M(t))",
   },
 ]);
+
+const DEFAULT_DISCLOSURES = Object.freeze([
+  {
+    id: "cash_today",
+    title: "Cash Purchasing Power Scope",
+    text: "Today measures real cash disposable purchasing power (wages net of labor/consumption taxes plus cash transfers); it excludes non-cash in-kind public services and values leisure at zero.",
+  },
+  {
+    id: "price_caps_stylized",
+    title: "Stylized Price-Control Magnitudes",
+    text: "Price-cap shortage elasticities and ceilings are stylized for scenario legibility and do not model incumbent gains to buyers who successfully obtain capped goods without rationing.",
+  },
+  {
+    id: "labor_adjustment",
+    title: "Within-Period Labor Supply & Baseline Tables",
+    text: "Labor supply responds within-period without multi-year habit lags; Tomorrow's 100% Debt/GDP discount threshold is a structural benchmark. 20-sector and 5-quintile baseline tables live in web/data/macro_baseline.json.",
+  },
+]);
+
+const MAP_HOTKEYS = new Set([
+  "l", "r", "/", "?", "+", "=", "-", "_", "w", "a", "s", "d",
+]);
+const NAV_KEYS = new Set([
+  "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown",
+]);
+
+function isFormControl(target) {
+  const tag = target?.tagName?.toUpperCase?.();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target?.isContentEditable);
+}
 
 export function clonePolicy(policy) {
   const src = policy || PRESETS.status_quo.policy;
@@ -145,32 +195,39 @@ function civicOptionEffectLine(colId, opt) {
   if (colId === "ownership") {
     const soe = Math.round(civicParamVal(opt.soeKey) * 100);
     const exprop = (civicParamVal(opt.expropKey) * 100).toFixed(1);
-    return `Target SOE ${soe}% · Exprop spread +${exprop}%`;
+    return `Target SOE ${soe}% \u00b7 Exprop spread +${exprop}%`;
   }
   if (colId === "prices") {
     const chi = Math.round(civicParamVal(opt.chiKey) * 100);
     const beta = Math.round(civicParamVal(opt.betaKey) * 100);
-    return chi === 0 ? "Market clearing · 0% basket capped" : `Cap bite ${chi}% · ${beta}% CPI basket`;
+    return chi === 0 ? "Market clearing \u00b7 0% basket capped" : `Cap bite ${chi}% \u00b7 ${beta}% CPI basket`;
   }
   if (colId === "money") {
     const pi = civicParamVal(opt.piKey).toFixed(2);
     const mon = Math.round(civicParamVal(opt.monKey) * 100);
     const dmon = Math.round(civicParamVal(opt.dmonKey) * 100);
     return mon === 0
-      ? `Taylor \u03a6_\u03c0 ${pi} · 0% monetization`
-      : `Taylor \u03a6_\u03c0 ${pi} · Monetize ${mon}% (> ${dmon}% def)`;
+      ? `Taylor \u03a6_\u03c0 ${pi} \u00b7 0% monetization`
+      : `Taylor \u03a6_\u03c0 ${pi} \u00b7 Monetize ${mon}% (> ${dmon}% def)`;
   }
   return "";
 }
 
 /**
  * Compute an instant Year-1 behavioral fiscal preview for a draft PolicyPackage
- * relative to the 2025 Status Quo baseline using PARAMS_V1 elasticities.
+ * relative to the engine's Turn-0 baseline deficit using PARAMS_V1 elasticities.
  */
-export function estimateFiscalPreview(policy) {
+export function estimateFiscalPreview(policy, baselineDeficitGdp = DEFAULT_TURN0_DEFICIT_GDP) {
   const p = clonePolicy(policy);
   const b = PRESETS.status_quo.policy;
-  const etiL = PARAMS_V1.eti_labor_avoid.value + PARAMS_V1.labor_supply_total.value * 0.5;
+  const baseDeficit = Number.isFinite(baselineDeficitGdp)
+    ? baselineDeficitGdp
+    : DEFAULT_TURN0_DEFICIT_GDP;
+
+  const etiLaborAvoid =
+    PARAMS_V1.eti_labor_avoid?.value ??
+    Math.max(0, PARAMS_V1.eti_labor_total.value - PARAMS_V1.labor_ext_elas.value);
+  const etiL = etiLaborAvoid + PARAMS_V1.labor_supply_total.value * 0.5;
   const etiK = PARAMS_V1.eti_corp.value;
   const etiC = PARAMS_V1.eti_cons.value;
   const pass = PARAMS_V1.tariff_passthrough.value;
@@ -200,7 +257,7 @@ export function estimateFiscalPreview(policy) {
 
   const outlayDelta = (p.transfers - b.transfers) + (p.public_invest - b.public_invest) + soeDelta;
   const deficitDelta = outlayDelta - revDelta;
-  const estDeficitGdp = PREVIEW_BASE.base_deficit_gdp + deficitDelta;
+  const estDeficitGdp = baseDeficit + deficitDelta;
 
   const moneyOpt = CIVICS.money.options.find((o) => o.id === p.money) || CIVICS.money.options[0];
   const monShare = civicParamVal(moneyOpt.monKey);
@@ -208,6 +265,7 @@ export function estimateFiscalPreview(policy) {
   const monetizedGdp = monShare > 0 ? monShare * Math.max(0, estDeficitGdp - monThresh) : 0;
 
   return {
+    baseDeficitGdp: baseDeficit,
     estDeficitGdp,
     deficitDelta,
     revDelta,
@@ -252,20 +310,31 @@ export function buildFallbackModelBook(params = PARAMS_V1) {
       params: list,
     });
   }
+  sections.disclosures = [...DEFAULT_DISCLOSURES];
   return sections;
 }
 
 function normalizeBookPayload(raw) {
   if (Array.isArray(raw) && raw.length) {
-    return { sections: raw, channels: BALANCED_CHANNELS };
+    const disclosures = Array.isArray(raw.disclosures) && raw.disclosures.length
+      ? raw.disclosures
+      : DEFAULT_DISCLOSURES;
+    return { sections: raw, channels: BALANCED_CHANNELS, disclosures };
   }
   if (raw && typeof raw === "object" && Array.isArray(raw.sections) && raw.sections.length) {
     return {
       sections: raw.sections,
       channels: Array.isArray(raw.channels) && raw.channels.length ? raw.channels : BALANCED_CHANNELS,
+      disclosures: Array.isArray(raw.disclosures) && raw.disclosures.length
+        ? raw.disclosures
+        : DEFAULT_DISCLOSURES,
     };
   }
-  return { sections: buildFallbackModelBook(PARAMS_V1), channels: BALANCED_CHANNELS };
+  return {
+    sections: buildFallbackModelBook(PARAMS_V1),
+    channels: BALANCED_CHANNELS,
+    disclosures: DEFAULT_DISCLOSURES,
+  };
 }
 
 function fmtParamNumber(n) {
@@ -280,7 +349,7 @@ function fmtParamNumber(n) {
 /**
  * Create the Civ IV Civics & Read-Only Model Book modal.
  * @param {{
- *   onApply?: (policy: object, meta: { mode: "enact"|"restart", presetId: string }) => void,
+ *   onApply?: (policy: object, meta: { mode: "enact"|"restart", resetTurn?: boolean, presetId: string }) => void,
  *   onPreset?: (presetId: string, policy: object) => void,
  *   onClose?: () => void,
  *   getBookData?: () => any,
@@ -297,6 +366,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
   let committed = clonePolicy(PRESETS.status_quo.policy);
   let currentTurn = 0;
   let currentYear = BASELINE_YEAR;
+  let baselineDeficitGdp = DEFAULT_TURN0_DEFICIT_GDP;
   let isOpen = false;
   let restoreFocus = null;
 
@@ -306,13 +376,13 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
         <div class="es-modal-title-wrap">
           <span class="es-modal-crest" aria-hidden="true">\u2605</span>
           <div>
-            <div class="es-modal-kicker">${esc(SIM_BRAND.name)} · ${esc(MODEL_VERSION)}</div>
+            <div class="es-modal-kicker">${esc(SIM_BRAND.name)} \u00b7 ${esc(MODEL_VERSION)}</div>
             <h2 id="es-modal-title">National Civics &amp; Policies</h2>
           </div>
         </div>
         <div class="es-modal-tabs" role="tablist" aria-label="Simulator Reference">
           <button type="button" class="es-modal-tab" role="tab" data-tab="civics" aria-selected="true">Civics &amp; Policies</button>
-          <button type="button" class="es-modal-tab" role="tab" data-tab="book" aria-selected="false">Model Book (Equations &amp; Sources)</button>
+          <button type="button" class="es-modal-tab" role="tab" data-tab="book" aria-selected="false">Model Book</button>
         </div>
         <span class="es-disclaimer-pill">${esc(SIM_BRAND.disclaimer)}</span>
         <button type="button" class="icon-btn" data-close aria-label="Close simulator modal (Esc)" title="Close (Esc)">\u2715</button>
@@ -333,7 +403,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     });
     if (titleEl) {
       titleEl.textContent = activeTab === "book"
-        ? "Model Book — Equations & Sources"
+        ? "Model Book \u2014 Equations & Sources"
         : "National Civics & Policies";
     }
   }
@@ -397,7 +467,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
       `<div class="es-presets-bar" role="group" aria-label="Policy Presets">` +
         `<span class="es-presets-lbl">Presets</span>${presetsHtml}` +
       `</div>` +
-      `<p class="es-preset-summary" data-preset-summary>${esc(presetObj ? presetObj.summary : "Custom national policy mix — inspect fiscal balance preview below before committing.")}</p>` +
+      `<p class="es-preset-summary" data-preset-summary>${esc(presetObj ? presetObj.summary : "Custom national policy mix \u2014 inspect fiscal balance preview below before committing.")}</p>` +
       `<div class="es-civics-grid">${civicsHtml}</div>` +
       `<h3 class="es-sec-heading">Combined Effective Fiscal &amp; Trade Rates</h3>` +
       `<div class="es-sliders-grid">${slidersHtml}</div>`;
@@ -408,7 +478,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
   function renderFooter() {
     if (activeTab === "book") {
       footEl.innerHTML =
-        `<div class="es-preview-changes">${esc(SIM_BRAND.creditLine)}</div>` +
+        `<div class="es-preview-changes es-book-foot-credit">${esc(SIM_BRAND.creditLine)}</div>` +
         `<div class="es-modal-actions">` +
           `<button type="button" class="es-btn" data-tab="civics">Back to Civics</button>` +
           `<button type="button" class="es-btn es-btn-ghost" data-close>Close</button>` +
@@ -416,32 +486,35 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
       return;
     }
 
-    const preview = estimateFiscalPreview(draft);
+    const preview = estimateFiscalPreview(draft, baselineDeficitGdp);
     const defCls = preview.estDeficitGdp > 0.09 ? "neg" : preview.estDeficitGdp < 0.045 ? "pos" : "warn";
     const deltaCls = preview.deficitDelta > 0.005 ? "neg" : preview.deficitDelta < -0.005 ? "pos" : "";
     const changes = summarizeDiffs(draft, committed);
     const changesText = changes.length
-      ? `Pending (${changes.length}): ${changes.join(" · ")}`
+      ? `Pending (${changes.length}): ${changes.join(" \u00b7 ")}`
       : "Matches active regime (no pending changes)";
     const monNote = preview.monetizedGdp > 0.001
       ? `<div class="es-preview-stat"><span>Monetized</span><b class="neg">${esc((preview.monetizedGdp * 100).toFixed(1))}% GDP</b></div>`
       : "";
+    const basePctLabel = `${(preview.baseDeficitGdp * 100).toFixed(1)}%`;
 
-    const enactPrimary = currentTurn > 0;
-    const enactLabel = currentTurn > 0 ? `Enact for ${currentYear + 1}` : "Enact for Next Turn";
+    const actionsHtml = currentTurn > 0
+      ? `<button type="button" class="es-btn es-btn-ghost" data-close>Cancel</button>` +
+        `<button type="button" class="es-btn" data-act="enact" title="Keep history up to ${currentYear} and enact this policy from ${currentYear + 1}">Enact for ${currentYear + 1}</button>` +
+        `<button type="button" class="es-btn es-btn-primary" data-act="compare" title="Re-run from ${BASELINE_YEAR} with this regime and view Year ${currentYear} immediately for A/B comparison">Compare at ${currentYear}</button>` +
+        `<button type="button" class="es-btn" data-act="restart" title="Start fresh from ${BASELINE_YEAR} (Turn 0) with this policy package">Restart from ${BASELINE_YEAR}</button>`
+      : `<button type="button" class="es-btn es-btn-ghost" data-close>Cancel</button>` +
+        `<button type="button" class="es-btn" data-act="enact" title="Apply this policy for the next simulated turn">Enact for Next Turn</button>` +
+        `<button type="button" class="es-btn es-btn-primary" data-act="restart" title="Start a clean simulation from ${BASELINE_YEAR} (Turn 0) with this policy package">Restart from ${BASELINE_YEAR}</button>`;
 
     footEl.innerHTML =
       `<div class="es-preview-box" data-fiscal-preview>` +
         `<div class="es-preview-stat"><span>Est. Yr-1 Deficit</span><b class="${defCls}" data-preview-deficit>${esc((preview.estDeficitGdp * 100).toFixed(1))}% GDP</b></div>` +
-        `<div class="es-preview-stat"><span>vs 2025 (6.2%)</span><b class="${deltaCls}" data-preview-delta>${esc(fmtSignedPp(preview.deficitDelta))}</b></div>` +
+        `<div class="es-preview-stat"><span>vs 2025 (${esc(basePctLabel)})</span><b class="${deltaCls}" data-preview-delta>${esc(fmtSignedPp(preview.deficitDelta))}</b></div>` +
         monNote +
         `<div class="es-preview-changes" data-preview-changes title="${esc(changesText)}">${esc(changesText)}</div>` +
       `</div>` +
-      `<div class="es-modal-actions">` +
-        `<button type="button" class="es-btn es-btn-ghost" data-close>Cancel</button>` +
-        `<button type="button" class="es-btn${enactPrimary ? " es-btn-primary" : ""}" data-act="enact" title="Keep history up to ${currentYear} and enact this policy from the next turn">${esc(enactLabel)}</button>` +
-        `<button type="button" class="es-btn${enactPrimary ? "" : " es-btn-primary"}" data-act="restart" title="Start a clean simulation from ${BASELINE_YEAR} with this policy package">Restart from ${BASELINE_YEAR}</button>` +
-      `</div>`;
+      `<div class="es-modal-actions">${actionsHtml}</div>`;
   }
 
   function updateCivicsControlsInPlace() {
@@ -459,7 +532,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     if (summaryEl) {
       summaryEl.textContent = presetObj
         ? presetObj.summary
-        : "Custom national policy mix — inspect fiscal balance preview below before committing.";
+        : "Custom national policy mix \u2014 inspect fiscal balance preview below before committing.";
     }
 
     bodyEl.querySelectorAll(".es-civic-card").forEach((card) => {
@@ -485,6 +558,22 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     renderFooter();
   }
 
+  function renderDisclosuresHtml(disclosures) {
+    if (!Array.isArray(disclosures) || !disclosures.length) return "";
+    const items = disclosures
+      .map((d) => {
+        if (typeof d === "string") return `<li>${esc(d)}</li>`;
+        const title = d?.title ? `<b>${esc(d.title)}:</b> ` : "";
+        const text = d?.text || d?.summary || "";
+        return `<li>${title}${esc(text)}</li>`;
+      })
+      .join("");
+    return `<section class="es-disclosures" data-book-disclosures>` +
+      `<h4>Model Scope &amp; Calibration Disclosures</h4>` +
+      `<ul>${items}</ul>` +
+    `</section>`;
+  }
+
   function renderBookTab() {
     let raw = null;
     try {
@@ -492,7 +581,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     } catch {
       raw = null;
     }
-    const { sections, channels } = normalizeBookPayload(raw);
+    const { sections, channels, disclosures } = normalizeBookPayload(raw);
 
     let totalParams = 0;
     let citedParams = 0;
@@ -548,13 +637,14 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     bodyEl.innerHTML =
       `<div class="es-book-intro">` +
         `<p><b>Dynamic 20-Sector U.S. Macroeconomic Model with Shift-Share Regional Incidence</b> (${esc(MODEL_VERSION)}). ` +
-        `Every scalar constant below is read from the exact same frozen registry used by the simulation engine — zero hidden constants and 100% deterministic replay.</p>` +
+        `All structural parameters used by the simulation engine are exposed below (20-sector &amp; quintile baseline tables live in <code>web/data/macro_baseline.json</code>). Every trajectory is 100% deterministic.</p>` +
         `<p class="muted">${esc(SIM_BRAND.creditLine)}</p>` +
         `<div class="es-book-legend">` +
-          `<span><span class="es-basis-badge cited">cited</span> Verified published empirical paper/table (${citedParams})</span>` +
-          `<span><span class="es-basis-badge calibrated">calibrated</span> Structural functional-form calibration (${totalParams - citedParams})</span>` +
+          `<span><span class="es-basis-badge cited">cited</span> Direct published parameter value (${citedParams})</span>` +
+          `<span><span class="es-basis-badge calibrated">calibrated</span> Structural calibration / literature-anchored (${totalParams - citedParams})</span>` +
         `</div>` +
       `</div>` +
+      renderDisclosuresHtml(disclosures) +
       `<h3 class="es-sec-heading">Eight Balanced Economic Channels</h3>` +
       `<div class="es-channels-grid">${channelsHtml}</div>` +
       sectionsHtml;
@@ -573,9 +663,12 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     render();
   }
 
-  function setPolicy(policy, _presetId) {
+  function setPolicy(policy, _presetId, opts = {}) {
     draft = clonePolicy(policy);
     committed = clonePolicy(policy);
+    if (Number.isFinite(opts?.baselineDeficitGdp)) {
+      baselineDeficitGdp = opts.baselineDeficitGdp;
+    }
     if (isOpen && activeTab === "civics") updateCivicsControlsInPlace();
   }
 
@@ -590,6 +683,9 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     }
     if (Number.isFinite(normalized.turn)) currentTurn = normalized.turn;
     if (Number.isFinite(normalized.year)) currentYear = normalized.year;
+    if (Number.isFinite(normalized.baselineDeficitGdp)) {
+      baselineDeficitGdp = normalized.baselineDeficitGdp;
+    }
     activeTab = normalized.tab === "book" ? "book" : "civics";
 
     if (!isOpen && typeof document !== "undefined") {
@@ -611,7 +707,8 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     onClose?.();
   }
 
-  // Capture-phase Escape handler prevents collision with core main.js bubble listener.
+  // Capture-phase keydown handler: Escape closes the modal; non-Escape map hotkeys
+  // are swallowed while open so core main.js never pans or switches lenses behind it (S5).
   const onWindowKeyDown = (e) => {
     if (!isOpen) return;
     if (e.key === "Escape") {
@@ -619,11 +716,45 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
       e.stopPropagation();
       if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
       close();
+      return;
+    }
+    const rawKey = typeof e.key === "string" ? e.key : "";
+    const lowKey = rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
+    const inModal = Boolean(e.target && modal.contains?.(e.target));
+    const onForm = inModal && isFormControl(e.target);
+
+    // Let focused sliders/inputs inside the modal process navigation/slider keys natively;
+    // onModalKeyDown will stop them in bubble phase before window/main.js sees them.
+    if (onForm && (NAV_KEYS.has(rawKey) || rawKey === "Tab" || rawKey === "Enter")) {
+      return;
+    }
+    // Let focused buttons inside the modal activate on Space/Enter natively.
+    if (inModal && e.target?.tagName?.toUpperCase?.() === "BUTTON" && (rawKey === " " || rawKey === "Enter")) {
+      return;
+    }
+    if (rawKey === "Tab") return;
+
+    const isSearchShortcut = (e.ctrlKey || e.metaKey) && !e.altKey && lowKey === "k";
+    if (isSearchShortcut || MAP_HOTKEYS.has(lowKey) || NAV_KEYS.has(rawKey) || rawKey === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
     }
   };
+
+  // Bubble-phase guard on modal stops form-control keys (e.g. Arrow keys on sliders)
+  // after the control handles them, before they reach window/main.js.
+  const onModalKeyDown = (e) => {
+    if (!isOpen) return;
+    if (e.key !== "Tab") {
+      e.stopPropagation();
+    }
+  };
+
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("keydown", onWindowKeyDown, true);
   }
+  modal.addEventListener("keydown", onModalKeyDown);
 
   const onModalClick = (e) => {
     if (e.target === modal || e.target?.closest?.("[data-close]")) {
@@ -657,12 +788,18 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     }
     const actBtn = e.target?.closest?.("[data-act]");
     if (actBtn) {
-      const mode = actBtn.dataset.act === "enact" ? "enact" : "restart";
+      const act = actBtn.dataset.act;
       const applied = clonePolicy(draft);
       const presetId = detectMatchingPreset(applied);
       committed = clonePolicy(applied);
       close();
-      onApply?.(applied, { mode, presetId });
+      if (act === "enact") {
+        onApply?.(applied, { mode: "enact", presetId });
+      } else if (act === "compare") {
+        onApply?.(applied, { mode: "restart", resetTurn: false, presetId });
+      } else {
+        onApply?.(applied, { mode: "restart", resetTurn: true, presetId });
+      }
     }
   };
 
@@ -684,6 +821,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
       window.removeEventListener("keydown", onWindowKeyDown, true);
     }
+    modal.removeEventListener("keydown", onModalKeyDown);
     modal.removeEventListener("click", onModalClick);
     modal.removeEventListener("input", onModalInput);
     modal.remove?.();

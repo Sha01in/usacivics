@@ -35,8 +35,8 @@ export const PROSPERITY_RAMP = Object.freeze([
   "#e48c69", // -15.0%
   "#f0bfa0", //  -7.5%
   "#efe6d2", //   0.0% (neutral parchment, t = 0.75, stop 6/8)
-  "#52ad9c", //  +7.5%
-  "#0f5e57", // +15.0%
+  "#7fc4b5", //  +7.5% (balanced positive tint matching -7.5%/-15% visual weight)
+  "#2c8c80", // +15.0%
 ]);
 
 export const SHORTAGE_DOMAIN = Object.freeze([0, 0.50]);

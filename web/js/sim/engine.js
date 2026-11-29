@@ -454,11 +454,18 @@ export function stepQuarter(internal, policy, ctx) {
 export function step(internal, policy, ctx, turn) {
   let cur = internal;
   let lastEval = null;
+  let sumPiMkt = 0;
+  let sumPiOff = 0;
   for (let q = 0; q < QUARTERS_PER_TURN; q++) {
     const res = stepQuarter(cur, policy, ctx);
     cur = res.nextInternal;
     lastEval = res.evalState;
+    sumPiMkt += lastEval.piMkt;
+    sumPiOff += lastEval.piOff;
   }
+
+  const avgPiMkt = sumPiMkt / QUARTERS_PER_TURN;
+  const avgPiOff = sumPiOff / QUARTERS_PER_TURN;
 
   const { baseline, p, baseRates, mac, quintiles, qBase } = ctx;
   const ev = lastEval;
@@ -516,9 +523,9 @@ export function step(internal, policy, ctx, turn) {
     todayMedPaper: welfare.paperMed,
     tomorrow: tmrw.tomorrow,
     tomorrowParts: tmrw.tomorrowParts,
-    inflation: ev.piMkt,
-    inflationMkt: ev.piMkt,
-    inflationOff: ev.piOff,
+    inflation: avgPiMkt,
+    inflationMkt: avgPiMkt,
+    inflationOff: avgPiOff,
     inflationExp: ev.piExp,
     policyRate: ev.policyRate,
     realRate10y: ev.realRate10y,

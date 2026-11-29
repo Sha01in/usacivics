@@ -123,6 +123,34 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   let civics = null;
   let hudMounted = false;
   let civicsMounted = false;
+  let clearingStaleLens = false;
+
+  // Persistent B1/S5 guard: clear any stale sim lens restored by Advisors after exit,
+  // and keep HUD lens pills in sync if the user switches lenses via `L` or legend close.
+  const offLens = typeof app?.on === "function"
+    ? app.on("lens", (lens) => {
+      if (!isOpen) {
+        if (lens?.isSim && !clearingStaleLens) {
+          clearingStaleLens = true;
+          try {
+            app.setLens?.(null);
+          } finally {
+            clearingStaleLens = false;
+          }
+        }
+        return;
+      }
+      if (lens?.isSim) {
+        const m = toMetric(lens.id);
+        if (m) {
+          activeMetric = m;
+          hud?.setLens?.(m);
+        }
+      } else {
+        hud?.setLens?.(null);
+      }
+    })
+    : null;
 
   function syncHash({ immediate = false } = {}) {
     if (!app?.hash) return;
@@ -208,9 +236,13 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   function ensureUi() {
     if (!hud) {
       hud = createSimHud({
-        onStep: () => {
+        onStep: (delta = 1) => {
           stopPlay();
-          step(1);
+          step(delta);
+        },
+        onSetTurn: (targetTurn) => {
+          stopPlay();
+          setTurn(targetTurn);
         },
         onPlayToggle: () => togglePlay(),
         onReset: () => reset(),
@@ -229,6 +261,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
           applyPolicy(policy, {
             mode: meta?.mode === "enact" ? "enact" : "restart",
             presetId: meta?.presetId,
+            resetTurn: meta?.resetTurn === true,
           });
         },
       });
@@ -274,11 +307,13 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     ensureUi();
     const st = currentTurnState();
     const year = st?.year ?? (baseline?.year0 ?? BASELINE_YEAR) + turn;
+    const baselineDeficitGdp = trajectory?.sqTurns?.[0]?.deficitGdp ?? trajectory?.turns?.[0]?.deficitGdp;
     civics.open({
       tab,
       policy: editablePolicy(),
       turn,
       year,
+      baselineDeficitGdp,
     });
   }
 
@@ -542,7 +577,10 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       presetId = hintPresetId && PRESETS[hintPresetId] && detected === hintPresetId
         ? hintPresetId
         : detected;
-      if (resetTurn) turn = 0;
+      if (resetTurn) {
+        turn = 0;
+        horizon = DEFAULT_HORIZON;
+      }
     }
 
     recomputeTrajectory();
@@ -630,7 +668,20 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   function close({ skipHashSync = false } = {}) {
     openToken += 1;
     stopPlay();
-    if (!isOpen && !app?.state?.simView) return;
+    const wasOpen = isOpen;
+    const hasBodyFlag = typeof document !== "undefined" && Boolean(document.body?.classList?.contains?.("econsim-open"));
+    const hasPartialOrOpen =
+      wasOpen ||
+      hudMounted ||
+      civicsMounted ||
+      cleanupOverlay != null ||
+      cleanupShare != null ||
+      app?.state?.simView != null ||
+      app?.state?.lens?.isSim === true ||
+      hasSavedExploreLens ||
+      hasSavedTurnHtml ||
+      hasBodyFlag;
+    if (!hasPartialOrOpen) return;
     isOpen = false;
 
     unmountUi();
@@ -654,19 +705,30 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     hasSavedTurnHtml = false;
     savedTurnHtml = null;
 
+    const shouldRestoreLens = hasSavedExploreLens || app?.state?.lens?.isSim === true;
     const restoreLens = hasSavedExploreLens ? savedExploreLens : null;
     hasSavedExploreLens = false;
     savedExploreLens = null;
-    app?.setLens?.(restoreLens);
+    if (shouldRestoreLens) app?.setLens?.(restoreLens);
     app?.invalidate?.();
 
-    if (!skipHashSync) syncHash({ immediate: true });
-    onExit?.();
+    if (!skipHashSync && wasOpen) syncHash({ immediate: true });
+    if (wasOpen) onExit?.();
+  }
+
+  function destroy() {
+    close({ skipHashSync: true });
+    if (typeof offLens === "function") offLens();
+    hud?.destroy?.();
+    civics?.destroy?.();
+    hud = null;
+    civics = null;
   }
 
   const api = {
     open,
     close,
+    destroy,
     step,
     setTurn,
     togglePlay,

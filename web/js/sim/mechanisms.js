@@ -162,8 +162,9 @@ export function computeFiscalRevenues(policy, baseRates, bases, pmHat, sigmaM, p
   const laborKeepRel = Math.max(EPS, (1 - policy.labor_tax) / Math.max(EPS, 1 - baseRates.labor_tax));
   const corpKeepRel = Math.max(EPS, (1 - policy.corp_tax) / Math.max(EPS, 1 - baseRates.corp_tax));
   const consRel = (1 + baseRates.consumption_tax) / (1 + policy.consumption_tax);
+  const etiLaborAvoid = Math.max(0, p.eti_labor_total - p.labor_ext_elas);
 
-  const revL = bases.labor_base * policy.labor_tax * Math.pow(laborKeepRel, p.eti_labor_avoid);
+  const revL = bases.labor_base * policy.labor_tax * Math.pow(laborKeepRel, etiLaborAvoid);
   const revK = bases.corp_base * policy.corp_tax * Math.pow(corpKeepRel, p.eti_corp);
   const revC = bases.consumption_base * policy.consumption_tax * Math.pow(consRel, p.eti_cons);
   const revT = bases.goods_import_base * policy.tariff_rate * Math.pow(Math.max(EPS, pmHat), -sigmaM);
@@ -179,8 +180,10 @@ export function computeFiscalRevenues(policy, baseRates, bases, pmHat, sigmaM, p
 export function laborRevenueUnclamped(tauL, baseRates, bases, p) {
   if (tauL <= 0 || tauL >= 1) return 0;
   const keepRel = (1 - tauL) / (1 - baseRates.labor_tax);
-  const realLaborBase = Math.pow(keepRel, p.labor_ext_elas + p.labor_int_elas);
-  const taxShare = bases.labor_base * tauL * Math.pow(keepRel, p.eti_labor_avoid);
+  const laborIntElas = Math.max(0, p.labor_supply_total - p.labor_ext_elas);
+  const etiLaborAvoid = Math.max(0, p.eti_labor_total - p.labor_ext_elas);
+  const realLaborBase = Math.pow(keepRel, p.labor_ext_elas + laborIntElas);
+  const taxShare = bases.labor_base * tauL * Math.pow(keepRel, etiLaborAvoid);
   return realLaborBase * taxShare;
 }
 
@@ -250,7 +253,8 @@ export function stepDemandAndMonetary(state, policy, civics, revL, revK, dPiTari
   const fStance = computeFiscalStance(policy.public_invest, policy.transfers, revL, revK, p);
   const df = fStance - state.fBar;
   const fBar = state.fBar + dt * p.fiscal_ref_adapt * df;
-  const psiSlack = p.fiscal_mult_slack / (1 + Math.exp(p.fiscal_mult_slope * state.gap));
+  const psiSlack = (p.fiscal_mult_neutral * p.fiscal_mult_slack)
+    / Math.max(EPS, p.fiscal_mult_neutral + (p.fiscal_mult_slack - p.fiscal_mult_neutral) * Math.exp(p.fiscal_mult_slope * state.gap));
   const dmEase = -p.mon_gap_sens * ((policyRate - state.piExp) - neutralRate);
   const gap = clamp(
     (1 - p.gap_reversion * dt) * state.gap + dt * psiSlack * df + dt * dmEase,
@@ -322,8 +326,9 @@ export function computeLaborSupply(popHat, policy, baseRates, keep0, shortage, g
     (1 - policy.labor_tax - p.transfer_work_drag * excessTr) / (1 + policy.consumption_tax),
   );
   const keepRatio = keepEff / Math.max(EPS, keep0);
+  const laborIntElas = Math.max(0, p.labor_supply_total - p.labor_ext_elas);
   const lPotHat = popHat * Math.pow(keepRatio, p.labor_ext_elas);
-  const hoursHat = Math.max(EPS, Math.pow(keepRatio, p.labor_int_elas) * (1 - p.queue_hours_drag * shortage));
+  const hoursHat = Math.max(EPS, Math.pow(keepRatio, laborIntElas) * (1 - p.queue_hours_drag * shortage));
   const unemployment = clamp(
     unemp0 - p.okun_beta * gap + p.pc_unemp_drag * shortage,
     p.unemp_floor,

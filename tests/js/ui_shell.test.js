@@ -626,21 +626,25 @@ test("brand.js exports frozen SIM_BRAND with strict Karpathy/agency brand separa
   assert.ok(SIM_BRAND.name.length > 0 && SIM_BRAND.shortName.length > 0);
   assert.ok(SIM_BRAND.siteUrl.length > 0);
 
-  // Must NEVER contain karpathy.ai in siteUrl or credit/tagline, and never "atlas of the real economy"
+  // Must NEVER contain karpathy.ai in siteUrl or credit/tagline, and never "atlas of the real economy" or "Empirical"
   assert.ok(!/karpathy\.ai/i.test(SIM_BRAND.siteUrl), `siteUrl leaked karpathy.ai: ${SIM_BRAND.siteUrl}`);
   assert.ok(!/karpathy\.ai/i.test(SIM_BRAND.creditLine), `creditLine leaked karpathy.ai: ${SIM_BRAND.creditLine}`);
   assert.ok(!/karpathy\.ai/i.test(SIM_BRAND.shareCredit), `shareCredit leaked karpathy.ai: ${SIM_BRAND.shareCredit}`);
   assert.ok(!/atlas of the real economy/i.test(SIM_BRAND.tagline));
+  assert.ok(!/\bEmpirical\b/i.test(SIM_BRAND.tagline), `tagline should use stylized/calibrated phrasing: ${SIM_BRAND.tagline}`);
 
-  // Must cleanly credit Andrej Karpathy's usaciv base map and 2025 baseline without attributing sim outputs
-  assert.match(SIM_BRAND.creditLine, /Andrej Karpathy/i);
-  assert.match(SIM_BRAND.creditLine, /usaciv/i);
+  // Independent-fork disclaimer without implying Karpathy affiliation/endorsement (Fable S12)
+  assert.match(SIM_BRAND.creditLine, /Independent fork of Andrej Karpathy's usaciv \(MIT\)/i);
+  assert.match(SIM_BRAND.creditLine, /not affiliated with or endorsed by him/i);
   assert.match(SIM_BRAND.creditLine, /not official forecasts/i);
+  assert.ok(SIM_BRAND.shareCredit.length <= 50, `compact shareCredit avoids Shortages tile overlap: ${SIM_BRAND.shareCredit}`);
 
-  const overrides = getShareBrandOverrides({ regimeLabel: "Nordic Model", year: 2035 });
+  // No "EconSim: " prefix on Share Card title so regime names never truncate (UI-4 / Fable S9)
+  const overrides = getShareBrandOverrides({ regimeLabel: "Command Economy", year: 2035 });
   assert.equal(overrides.badge, "SIMULATION — not a forecast");
   assert.ok(!/karpathy\.ai/i.test(overrides.site));
-  assert.match(overrides.title, /Nordic Model/);
+  assert.equal(overrides.title, "Command Economy");
+  assert.ok(!/^EconSim:/i.test(overrides.title));
   assert.match(overrides.subtitle, /2035/);
 });
 
@@ -723,10 +727,12 @@ test("civics.js renders 3 civic columns, 6 sliders, 6 presets, live fiscal previ
     const presetsPicked = [];
     let closedCount = 0;
 
-    // Simulate core main.js bubble-phase Escape listener
+    // Simulate core main.js bubble-phase keydown listener (Escape + map hotkeys)
     let coreEscReached = 0;
+    const coreHotkeysReached = [];
     dom.window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") coreEscReached++;
+      else coreHotkeysReached.push(e.key);
     });
 
     const modal = createCivicsModal({
@@ -739,6 +745,9 @@ test("civics.js renders 3 civic columns, 6 sliders, 6 presets, live fiscal previ
     modal.open({ tab: "civics", policy: PRESETS.status_quo.policy, turn: 3, year: 2028 });
     assert.equal(modal.isOpen, true);
     assert.equal(modal.el.hidden, false);
+
+    // Compact "Model Book" tab label avoids header clipping (UI-1)
+    assert.equal(modal.el.querySelector('.es-modal-tab[data-tab="book"]').textContent.trim(), "Model Book");
 
     // Scope disclaimer banner rendered
     assert.match(modal.el.textContent, /National Policy Package/);
@@ -772,22 +781,32 @@ test("civics.js renders 3 civic columns, 6 sliders, 6 presets, live fiscal previ
     const defAfter = modal.el.querySelector("[data-preview-deficit]").textContent;
     assert.notEqual(defAfter, defBefore, "live fiscal deficit preview should respond to slider change");
 
-    // Verify estimateFiscalPreview sanity
+    // Verify estimateFiscalPreview matches engine Turn-0 baseline (~5.2%) & honors explicit baselineDeficitGdp (Fable S7)
     const sqPrev = estimateFiscalPreview(PRESETS.status_quo.policy);
-    assert.ok(Math.abs(sqPrev.estDeficitGdp - 0.062) < 1e-6);
+    assert.ok(Math.abs(sqPrev.estDeficitGdp - 0.0520248) < 1e-5, `default Turn-0 deficit=${sqPrev.estDeficitGdp}`);
+    const customBasePrev = estimateFiscalPreview(PRESETS.status_quo.policy, 0.055);
+    assert.ok(Math.abs(customBasePrev.estDeficitGdp - 0.055) < 1e-9);
     const cmdPrev = estimateFiscalPreview(PRESETS.command_economy.policy);
     assert.ok(cmdPrev.soeDelta > 0.05 && cmdPrev.monetizedGdp > 0);
 
-    // Switch to Model Book tab -> renders all PARAMS_V1 + cited/calibrated badges + 8 channels
+    // Switch to Model Book tab -> renders all PARAMS_V1, accurate cited count, disclosures, and clean parameter-name equations (B2/S1/S3/S10)
     modal.el.querySelector('.es-modal-tab[data-tab="book"]').click();
     assert.equal(modal.activeTab, "book");
     assert.equal(modal.el.querySelectorAll("[data-book-channel]").length, 8);
+    assert.ok(modal.el.querySelector("[data-book-disclosures]"), "renders disclosures section");
+    const bookText = modal.el.textContent;
+    assert.ok(!/Sugar High|hangover|zero hidden constants|1\.8\*m_over|\^0\.90/i.test(bookText), "no stale literals or loaded phrasing in Model Book");
+    assert.match(bookText, /pc_shortage_elas/);
+    assert.match(bookText, /mon_infl_coeff/);
+    assert.match(bookText, /depr_kg \+ g_bgp/);
     const renderedParamRows = modal.el.querySelectorAll("tr[data-param-key]");
     assert.equal(renderedParamRows.length, Object.keys(PARAMS_V1).length);
-    assert.ok(modal.el.querySelectorAll(".es-basis-badge.cited").length >= 9);
-    assert.ok(modal.el.querySelectorAll(".es-basis-badge.calibrated").length >= 50);
+    const expectedCited = Object.values(PARAMS_V1).filter((p) => p.basis === "cited").length;
+    assert.equal(modal.el.querySelectorAll("tbody .es-basis-badge.cited").length, expectedCited);
+    assert.ok(expectedCited >= 3);
+    assert.ok(modal.el.querySelectorAll("tbody .es-basis-badge.calibrated").length >= 50);
 
-    // Switch back, test civic radio click + Restart from 2025, and Enact for Next Turn
+    // Switch back, test civic radio click + Enact for Next Turn + Compare at Current Year + Restart from 2025 (Fable S6)
     modal.el.querySelector('.es-modal-tab[data-tab="civics"]').click();
     modal.el.querySelector('[data-civic-col="ownership"][data-civic-val="state_led"]').click();
     assert.equal(modal.getDraftPolicy().ownership, "state_led");
@@ -797,41 +816,63 @@ test("civics.js renders 3 civic columns, 6 sliders, 6 presets, live fiscal previ
     assert.equal(applied[0].meta.mode, "enact");
     assert.deepEqual(validatePolicy(applied[0].policy, CIVICS, SLIDERS), []);
 
-    // Open again and commit via Restart from 2025
-    modal.open({ tab: "civics", policy: PRESETS.tariff_wall.policy, turn: 0, year: 2025 });
-    modal.el.querySelector('[data-act="restart"]').click();
+    // At turn > 0: "Compare at 2030" passes resetTurn: false; "Restart from 2025" passes resetTurn: true
+    modal.open({ tab: "civics", policy: PRESETS.nordic_model.policy, turn: 5, year: 2030, baselineDeficitGdp: 0.052 });
+    assert.match(modal.el.querySelector("[data-fiscal-preview]").textContent, /vs 2025 \(5\.2%\)/);
+    modal.el.querySelector('[data-act="compare"]').click();
     assert.equal(applied.length, 2);
     assert.equal(applied[1].meta.mode, "restart");
-    assert.equal(applied[1].meta.presetId, "tariff_wall");
+    assert.equal(applied[1].meta.resetTurn, false);
+    assert.equal(applied[1].meta.presetId, "nordic_model");
+
+    modal.open({ tab: "civics", policy: PRESETS.tariff_wall.policy, turn: 5, year: 2030 });
+    modal.el.querySelector('[data-act="restart"]').click();
+    assert.equal(applied.length, 3);
+    assert.equal(applied[2].meta.mode, "restart");
+    assert.equal(applied[2].meta.resetTurn, true);
+    assert.equal(applied[2].meta.presetId, "tariff_wall");
+
+    // Capture-phase hotkey swallow (Fable S5): L, /, ?, ArrowLeft, +, -, Space must NOT reach core main.js while open
+    modal.open({ tab: "civics", policy: PRESETS.free_market.policy, turn: 0, year: 2025 });
+    for (const k of ["l", "L", "/", "?", "ArrowLeft", "+", "-", " "]) {
+      const ev = new MockEvent("keydown", { key: k });
+      dom.window.dispatchEvent(ev);
+      assert.equal(ev.defaultPrevented, true, `modal should swallow hotkey "${k}"`);
+    }
+    assert.deepEqual(coreHotkeysReached, [], "swallowed hotkeys must not reach core main.js while modal is open");
 
     // Capture-phase Escape must close modal and block core main.js bubble listener
-    modal.open({ tab: "civics", policy: PRESETS.free_market.policy, turn: 0, year: 2025 });
     const escOpen = new MockEvent("keydown", { key: "Escape" });
     dom.window.dispatchEvent(escOpen);
     assert.equal(modal.isOpen, false);
     assert.equal(escOpen.defaultPrevented, true);
     assert.equal(coreEscReached, 0, "capture-phase Escape must stop propagation before core main.js");
 
-    // Once closed, Escape reaches core main.js normally
+    // Once closed, Escape and map hotkeys reach core main.js normally
     const escClosed = new MockEvent("keydown", { key: "Escape" });
     dom.window.dispatchEvent(escClosed);
+    dom.window.dispatchEvent(new MockEvent("keydown", { key: "l" }));
     assert.equal(coreEscReached, 1);
-    assert.ok(closedCount >= 3);
+    assert.deepEqual(coreHotkeysReached, ["l"]);
+    assert.ok(closedCount >= 4);
 
-    // Custom getBookData() provider renders supplied sections cleanly
-    const customModal = createCivicsModal({
-      getBookData: () => ([
-        {
-          id: "custom_sec",
-          title: "Custom Engine Book Section",
-          summary: "Injected from book.js",
-          equations: ["Y = A * K^a * L^(1-a)"],
-          params: [{ key: "alpha_k", ...PARAMS_V1.alpha_k }],
-        },
-      ]),
-    });
+    // Custom getBookData() array with attached .disclosures (matching book.js #69) renders cleanly
+    const customBook = [
+      {
+        id: "custom_sec",
+        title: "Custom Engine Book Section",
+        summary: "Injected from book.js",
+        equations: ["Y = A * K^a * L^(1-a)"],
+        params: [{ key: "alpha_k", ...PARAMS_V1.alpha_k }],
+      },
+    ];
+    customBook.disclosures = [
+      { id: "d1", title: "Custom Disclosure", text: "Cash disposable income only." },
+    ];
+    const customModal = createCivicsModal({ getBookData: () => customBook });
     customModal.open("book");
     assert.match(customModal.el.textContent, /Custom Engine Book Section/);
+    assert.match(customModal.el.textContent, /Custom Disclosure/);
     assert.equal(customModal.el.querySelectorAll('tr[data-param-key="alpha_k"]').length, 1);
     customModal.destroy();
 
@@ -845,14 +886,31 @@ test("civics.js renders 3 civic columns, 6 sliders, 6 presets, live fiscal previ
   }
 });
 
-test("hud.js renders controls, sparklines, Today/Tomorrow split, Paper vs Shortage-Adjusted mode, and drawer", () => {
+test("hud.js renders controls, ResizeObserver height sync, Back/scrubber, sparklines, Paper vs Real, lens sync, and drawer", () => {
   const dom = installMockDom();
+  const prevRO = globalThis.ResizeObserver;
+  const roInstances = [];
+  let simulatedHeight = 128;
+
+  globalThis.ResizeObserver = class MockResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      this.disconnected = false;
+      roInstances.push(this);
+    }
+    observe(target) { this.observed.push(target); }
+    disconnect() { this.disconnected = true; }
+    trigger() { this.cb([]); }
+  };
+
   try {
     const events = [];
     const hud = createSimHud({
       onStep: () => events.push("step"),
       onPlayToggle: () => events.push("play"),
       onReset: () => events.push("reset"),
+      onSetTurn: (t) => events.push(`turn:${t}`),
       onOpenCivics: () => events.push("civics"),
       onOpenBook: () => events.push("book"),
       onLensChange: (l) => events.push(`lens:${l}`),
@@ -860,17 +918,27 @@ test("hud.js renders controls, sparklines, Today/Tomorrow split, Paper vs Shorta
       onClose: () => events.push("close"),
       onSelectCity: (c) => events.push(`city:${c.id}`),
     });
+    hud.el.getBoundingClientRect = () => ({ width: 980, height: simulatedHeight, top: 40, left: 460, right: 1440, bottom: 40 + simulatedHeight });
     hud.mount(dom.document.body);
     assert.equal(hud.el.id, "econsim-strip");
     assert.equal(dom.document.body.classList.contains("econsim-open"), true);
 
-    // Graceful null / Turn 0 rendering
+    // ResizeObserver lifecycle (UI-2): observes #econsim-strip and updates --econsim-h on height wrap
+    assert.equal(roInstances.length, 1);
+    assert.equal(roInstances[0].observed[0], hud.el);
+    assert.equal(dom.document.documentElement.style.getPropertyValue("--econsim-h"), "128px");
+    simulatedHeight = 248;
+    roInstances[0].trigger();
+    assert.equal(dom.document.documentElement.style.getPropertyValue("--econsim-h"), "248px");
+
+    // Graceful null / Turn 0 rendering (Back disabled at Turn 0)
     hud.update(null);
     assert.equal(hud.el.querySelectorAll(".es-card").length, 6);
     const nordicTraj = makeMockTrajectory("nordic");
     hud.update({ trajectory: nordicTraj, turn: 0, regional: null });
     assert.match(hud.el.querySelector("[data-year-badge]").textContent, /2025/);
     assert.match(hud.el.querySelector("[data-year-badge]").textContent, /Turn 0\/10/);
+    assert.equal(hud.el.querySelector('[data-act="back"]').disabled, true);
 
     // Alias-only turn state (shortageIndex, todayMedPaper, inflation, turnReport) renders cleanly
     hud.update({
@@ -895,6 +963,8 @@ test("hud.js renders controls, sparklines, Today/Tomorrow split, Paper vs Shorta
 
     assert.match(hud.el.querySelector("[data-regime-name]").textContent, /Nordic Model/);
     assert.match(hud.el.querySelector("[data-year-badge]").textContent, /2025.*2027/);
+    assert.equal(hud.el.querySelector('[data-act="back"]').disabled, false);
+    assert.equal(hud.el.querySelector("[data-turn-scrubber]").value, "2");
     assert.equal(hud.el.querySelector("[data-paper-split]"), null, "no Paper/Real split when shortage <= 0.005");
     assert.match(hud.el.querySelector('[data-card="gdp"]').textContent, /GDP\/hr/);
     assert.match(hud.el.querySelector('[data-card="gdp"]').textContent, /Hours/);
@@ -918,7 +988,22 @@ test("hud.js renders controls, sparklines, Today/Tomorrow split, Paper vs Shorta
     assert.match(hud.el.querySelector('[data-card="inflation"]').textContent, /Official/);
     assert.equal(hud.el.querySelector('[data-act="play"]').textContent, "Pause");
 
-    // Control wiring + Lens switcher + Waterfall drawer toggle + Metro click
+    // Lens sync contract (#70 / Fable S5): setLens("sim-prosperity") maps alias; setLens(null) clears all lit pills
+    hud.setLens("sim-prosperity");
+    assert.equal(hud.activeLens, "prosperity");
+    assert.equal(hud.el.querySelector('[data-lens="prosperity"]').classList.contains("active"), true);
+    hud.setLens(null);
+    assert.equal(hud.activeLens, null);
+    for (const pill of hud.el.querySelectorAll(".es-lens-pill")) {
+      assert.equal(pill.classList.contains("active"), false);
+      assert.equal(pill.getAttribute("aria-pressed"), "false");
+    }
+
+    // Control wiring + −1 Yr Back + Turn scrubber + Lens switcher + Waterfall drawer + Metro click
+    hud.el.querySelector('[data-act="back"]').click();
+    const scrubber = hud.el.querySelector("[data-turn-scrubber]");
+    scrubber.value = "7";
+    scrubber.dispatchEvent(new MockEvent("input", { bubbles: true }));
     hud.el.querySelector('[data-act="step"]').click();
     hud.el.querySelector('[data-act="play"]').click();
     hud.el.querySelector('[data-act="reset"]').click();
@@ -933,22 +1018,27 @@ test("hud.js renders controls, sparklines, Today/Tomorrow split, Paper vs Shorta
     hud.el.querySelector('[data-act="close"]').click();
 
     assert.deepEqual(events, [
-      "step", "play", "reset", "civics", "book",
+      "turn:1", "turn:7", "step", "play", "reset", "civics", "book",
       "lens:trade_exposure", "share", "city:47900", "close",
     ]);
 
     hud.destroy();
+    assert.equal(roInstances[0].disconnected, true, "ResizeObserver must disconnect on destroy");
     assert.equal(dom.document.body.classList.contains("econsim-open"), false);
   } finally {
+    globalThis.ResizeObserver = prevRO;
     dom.restore();
   }
 });
 
-test("econsim.css respects dock CSS variables and uses pure LF line endings across all 6 UI shell files", () => {
+test("econsim.css respects dock CSS variables, container queries, modal tab layout, and pure LF across UI shell files", () => {
   const css = fs.readFileSync(path.join(ROOT, "web/css/econsim.css"), "utf8");
   assert.ok(css.includes("#econsim-strip"), "defines #econsim-strip");
   assert.ok(css.includes("var(--dock-left, 0px)"), "respects --dock-left");
   assert.ok(css.includes("var(--dock-right, 0px)"), "respects --dock-right");
+  assert.ok(css.includes("container-type: inline-size"), "enables container queries on #econsim-strip (UI-3)");
+  assert.ok(css.includes("@container (max-width: 1180px)"), "reflows narrowed docked strip to 3x2 cards (UI-3)");
+  assert.ok(css.includes("body.dock-open .es-metrics-grid"), "reflows metrics grid beside open dock (UI-3)");
   assert.ok(css.includes("#econsim-modal"), "defines #econsim-modal");
 
   const owned = [

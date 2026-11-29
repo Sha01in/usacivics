@@ -13,7 +13,7 @@ import {
   tariffRevenueUnclamped,
 } from "../../web/js/sim/mechanisms.js";
 import { run, step, createContext, createInitialState } from "../../web/js/sim/engine.js";
-import { buildModelBook, summarizeProvenance } from "../../web/js/sim/book.js";
+import { buildModelBook, summarizeProvenance, MODEL_DISCLOSURES } from "../../web/js/sim/book.js";
 import {
   getPresetPolicy,
   makeSchedule,
@@ -341,7 +341,8 @@ test("Unclamped Laffer concavity and interior peaks inside literature corridors 
 
   const dynLaborPeak = sweepPeak("labor_tax", [0.25, 0.45, 0.60, 0.70, 0.75, 0.85], (r, st) => {
     const keepRel = (1 - r) / (1 - baseRates.labor_tax);
-    return st.gdpHat * bases.labor_base * r * Math.pow(keepRel, P_VALS.eti_labor_avoid);
+    const etiLaborAvoid = Math.max(0, P_VALS.eti_labor_total - P_VALS.labor_ext_elas);
+    return st.gdpHat * bases.labor_base * r * Math.pow(keepRel, etiLaborAvoid);
   });
   const dynCorpPeak = sweepPeak("corp_tax", [0.20, 0.35, 0.45, 0.50, 0.60, 0.75], (r, st) => {
     const keepRel = (1 - r) / (1 - baseRates.corp_tax);
@@ -378,13 +379,43 @@ test("Qualitative cross-regime orderings at Year 10 and Tariff Wall sectoral het
     `todayMed ordering failed: fm=${fm.todayMed} ss=${ss.todayMed} cm=${cm.todayMed}`);
   assert.ok(cm.todayMed < cm.paperMed, "Command shortages must push Today below Paper income");
 
-  // Tariff wall sectoral & pipeline checks
+  // Tariff wall clean controlled isolation, 4-quarter average Y1 inflation & sectoral checks
+  assert.equal(PRESETS.tariff_wall.policy.transfers, PRESETS.status_quo.policy.transfers, "Tariff Wall transfers must match Status Quo");
+  assert.equal(PRESETS.tariff_wall.policy.public_invest, PRESETS.status_quo.policy.public_invest, "Tariff Wall public_invest must match Status Quo");
+  assert.ok(tw1.inflationMkt > 0.032, `Tariff wall Y1 4-quarter avg inflation ${(tw1.inflationMkt * 100).toFixed(2)}% should capture pass-through (>3.2%)`);
   assert.ok(tw1.pipeline.some((item) => item.id === "onshoring"), "Tariff wall Y1 must surface onshoring pipeline item");
   assert.ok(tw10.tradeTiltStrength < 0, "Tariff wall tradeTiltStrength must be negative");
   const agRel = tw10.sectorHats[SECTOR_INDEX.agriculture] / sq10.sectorHats[SECTOR_INDEX.agriculture];
   const mfgRel = tw10.sectorHats[SECTOR_INDEX.manufacturing] / sq10.sectorHats[SECTOR_INDEX.manufacturing];
   const govRel = tw10.sectorHats[SECTOR_INDEX.government] / sq10.sectorHats[SECTOR_INDEX.government];
   assert.ok(agRel < govRel && mfgRel < govRel, `Agriculture (${agRel}) and Manufacturing (${mfgRel}) must lose more under Tariff Wall than Government (${govRel})`);
+});
+
+test("Dead-key guardrail: every PARAMS_V1 key is used in engine/regional/baseline or CIVICS", () => {
+  const simCode = [
+    "web/js/sim/mechanisms.js",
+    "web/js/sim/engine.js",
+    "web/js/sim/regional.js",
+    "web/js/sim/baseline.js",
+  ].map((rel) => readSrc(rel)).join("\n");
+
+  const civicKeys = new Set();
+  for (const col of Object.values(CIVICS)) {
+    for (const opt of col.options) {
+      for (const [prop, val] of Object.entries(opt)) {
+        if (prop.endsWith("Key")) civicKeys.add(val);
+      }
+    }
+  }
+
+  const unused = [];
+  for (const key of Object.keys(PARAMS_V1)) {
+    const re = new RegExp(`\\b${key}\\b`);
+    if (!civicKeys.has(key) && !re.test(simCode)) {
+      unused.push(key);
+    }
+  }
+  assert.deepEqual(unused, [], `Unused PARAMS_V1 keys detected: ${unused.join(", ")}`);
 });
 
 test("Mid-run policy reform, presets.js helpers, and Model Book single-source-of-truth coverage", () => {
@@ -411,8 +442,17 @@ test("Mid-run policy reform, presets.js helpers, and Model Book single-source-of
     assert.ok(resid < 1e-12, `Mid-run reform T${t} waterfall residual ${resid}`);
   }
 
-  // Model Book coverage
+  // Model Book coverage, dynamic interpolation, provenance tightening & disclosures
   const sections = buildModelBook(PARAMS_V1);
+  assert.ok(Array.isArray(sections));
+  assert.ok(Array.isArray(sections.disclosures) && sections.disclosures.length >= 6);
+  assert.equal(sections.disclosures.length, MODEL_DISCLOSURES.length);
+
+  const ownSec = sections.find((s) => s.id === "ownership");
+  assert.ok(ownSec.summary.includes("2.2-year half-life"), `ownership prose should interpolate soe_halflife_yr=2.2: ${ownSec.summary}`);
+  const customBook = buildModelBook({ ...PARAMS_V1, soe_halflife_yr: { ...PARAMS_V1.soe_halflife_yr, value: 1.5 } });
+  assert.ok(customBook.find((s) => s.id === "ownership").summary.includes("1.5-year half-life"));
+
   const seen = new Set();
   for (const sec of sections) {
     assert.ok(sec.title.length > 0);
@@ -428,8 +468,18 @@ test("Mid-run policy reform, presets.js helpers, and Model Book single-source-of
   assert.equal(seen.size, Object.keys(PARAMS_V1).length, "Model Book must include 100% of PARAMS_V1");
   const prov = summarizeProvenance(PARAMS_V1);
   assert.equal(prov.total, Object.keys(PARAMS_V1).length);
-  assert.ok(prov.cited >= 9);
+  const citedKeys = Object.entries(PARAMS_V1).filter(([, s]) => s.basis === "cited").map(([k]) => k).sort();
+  assert.deepEqual(citedKeys, ["debt_yield_slope", "taylor_pi_indep", "taylor_y_indep"]);
+  assert.equal(prov.cited, 3);
   assert.equal(prov.cited + prov.calibrated + prov.assumption, prov.total);
+
+  // Neutral copy check across params.js and book.js
+  for (const rel of ["web/js/sim/params.js", "web/js/sim/book.js"]) {
+    const txt = readSrc(rel);
+    for (const banned of [/sugar high/i, /\bbinges?\b/i, /\bhangover\b/i, /money printing/i, /\bautarkic\b/i, /breeds shortages/i, /Zwick & Mahon/i]) {
+      assert.ok(!banned.test(txt), `${rel} contains disallowed phrase matching ${banned}`);
+    }
+  }
 });
 
 test("200-case deterministic fuzz torture test over 20 turns (< 5 ms/run, zero NaN/negative stocks)", () => {

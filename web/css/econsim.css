@@ -38,6 +38,7 @@
   left: var(--dock-left, 0px);
   right: var(--dock-right, 0px);
   z-index: 15;
+  container-type: inline-size;
   color: var(--ink);
   font-family: var(--sans);
   font-variant-numeric: tabular-nums;
@@ -139,6 +140,32 @@
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
+}
+
+.es-scrubber-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(201, 164, 92, 0.35);
+}
+.es-scrubber-yr {
+  font-size: 10.5px;
+  color: var(--ink-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.es-turn-scrubber {
+  width: 84px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+.es-btn-back {
+  padding: 3px 8px;
 }
 
 .es-btn {
@@ -748,6 +775,10 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.es-modal-title-wrap > div {
   min-width: 0;
 }
 .es-modal-crest {
@@ -768,25 +799,36 @@
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--gold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .es-modal-head h2 {
   margin: 0;
   font-family: var(--serif);
   font-weight: normal;
-  font-size: 20px;
+  font-size: 19px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--gold-bright);
   line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .es-modal-tabs {
   display: inline-flex;
+  flex: none;
   border: 1px solid rgba(201, 164, 92, 0.55);
   border-radius: 4px;
   overflow: hidden;
   background: rgba(0, 0, 0, 0.3);
   margin-left: auto;
+}
+.es-modal-head .es-disclaimer-pill,
+.es-modal-head .icon-btn {
+  flex: none;
 }
 .es-modal-tab {
   border: none;
@@ -1148,11 +1190,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.es-book-foot-credit {
+  flex: 1 1 320px;
+  max-width: none;
+  white-space: normal;
+  line-height: 1.35;
+}
 
 .es-modal-actions {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex: none;
 }
 
 /* ---------- Tab 2: Read-Only Model Book ---------- */
@@ -1282,9 +1331,58 @@
   color: var(--es-neg);
 }
 
+.es-disclosures {
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border-radius: 5px;
+  background: rgba(201, 164, 92, 0.08);
+  border: 1px solid rgba(201, 164, 92, 0.32);
+  border-left: 3px solid var(--gold);
+}
+.es-disclosures h4 {
+  margin: 0 0 6px;
+  font-family: var(--serif);
+  font-weight: normal;
+  font-size: 11.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+}
+.es-disclosures ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.es-disclosures li b {
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+
 /* ==========================================================================
-   Responsive Adjustments
+   Responsive & Container-Query Adjustments (Dock Coexistence UI-3)
    ========================================================================== */
+@container (max-width: 1180px) {
+  .es-metrics-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .es-meta-row {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .es-drawer-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+body.dock-open .es-metrics-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 @media (max-width: 1200px) {
   .es-metrics-grid {
     grid-template-columns: repeat(3, minmax(150px, 1fr));

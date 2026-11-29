@@ -782,7 +782,7 @@ async function main() {
     };
   }
   const shareInfo = () => {
-    const isSim = !!state.simView;
+    const isSim = !!state.simView || state.lens?.isSim === true;
     const base = {
       renderMap: renderShareMap,
       lens: state.lens,

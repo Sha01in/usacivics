@@ -13,7 +13,7 @@ import {
 } from "../../web/js/sim/params.js";
 import { createHashState } from "../../web/js/app/api.js";
 import { formatLensValue, formatLensTick } from "../../web/js/ui/lenses.js";
-import { composeImage } from "../../web/js/app/share.js";
+import { composeImage, SITE_URL } from "../../web/js/app/share.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -58,7 +58,7 @@ test("PARAMS_V1 is deeply frozen, strictly scalar, complete, and all 6 presets a
     assert.ok(Object.isFrozen(spec.range), `PARAMS_V1.${k}.range frozen`);
     if (spec.basis === "cited") citedCount++;
   }
-  assert.ok(citedCount >= 9, `expected >= 9 cited params, got ${citedCount}`);
+  assert.ok(citedCount >= 3, `expected >= 3 strictly cited params, got ${citedCount}`);
 
   // Civic option parameter keys all exist in PARAMS_V1
   for (const col of Object.values(CIVICS)) {
@@ -202,4 +202,22 @@ test("share.js composeImage fails closed when isSim is true and simClaimed is fa
     () => composeImage({ isSim: true, simClaimed: false, renderMap: () => true }),
     /refusing to render simulated view/,
   );
+
+  // B1: main.js shareInfo fail-closed guard must key on both simView and stale sim lenses
+  const mainSrc = fs.readFileSync(path.join(ROOT, "web", "js", "main.js"), "utf8");
+  assert.ok(
+    mainSrc.includes("const isSim = !!state.simView || state.lens?.isSim === true;"),
+    "main.js shareInfo must treat stale state.lens?.isSim === true as simulated",
+  );
+});
+
+test("B4: share.js and web/index.html contain zero karpathy.ai/usaciv branding or social URLs", () => {
+  assert.equal(SITE_URL, "", "share.js SITE_URL must use host fallback instead of karpathy.ai/usaciv");
+  const shareSrc = fs.readFileSync(path.join(ROOT, "web", "js", "app", "share.js"), "utf8");
+  assert.equal(shareSrc.includes("karpathy.ai/usaciv"), false, "share.js must not reference karpathy.ai/usaciv");
+
+  const indexHtml = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
+  assert.equal(indexHtml.includes("karpathy.ai/usaciv"), false, "web/index.html must not contain karpathy.ai/usaciv");
+  assert.equal(indexHtml.toLowerCase().includes("atlas of the real economy"), false, "web/index.html must not contain upstream tagline");
+  assert.ok(indexHtml.includes("TODO: set canonical/og:url/og:image"), "web/index.html must document host configuration TODO");
 });

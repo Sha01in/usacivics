@@ -16,24 +16,24 @@ export const SIM_BRAND = deepFreeze({
   name: "USACiv Economic Simulator",
   productName: "USACiv Economic Simulator",
   shortName: "EconSim",
-  tagline: "One Nation, Six Regimes · Empirical U.S. Macro Strategy Simulator",
-  disclaimer: "SIMULATION — not a forecast",
+  tagline: "One Nation, Six Regimes \u00b7 Calibrated U.S. Macro Strategy Simulator",
+  disclaimer: "SIMULATION \u2014 not a forecast",
   siteUrl: "usaciv-sim",
   modelVersion: MODEL_VERSION,
   creditLine:
-    "Built on Andrej Karpathy's MIT-licensed usaciv base map and 2025 public baseline datasets (Census ACS, BEA, CBO, FAF5); all post-2025 figures are deterministic model simulations, not official forecasts.",
+    "Independent fork of Andrej Karpathy's usaciv (MIT); not affiliated with or endorsed by him. Uses 2025 public baseline datasets (Census ACS, BEA, CBO, FAF5); all post-2025 figures are deterministic model simulations, not official forecasts.",
   shareCredit:
-    "Model simulation (" + MODEL_VERSION + ") · Base map: usaciv (MIT) · 2025 baseline: BEA, CBO, ACS, FAF5",
+    "Model sim (" + MODEL_VERSION + ") \u00b7 Fork of usaciv (MIT)",
   scopeBanner:
-    "National Policy Package — combined federal, state & local effective rates. 'Socialism' here denotes state ownership of enterprise + administrative price controls, distinct from tax-and-transfer social democracy.",
+    "National Policy Package \u2014 combined federal, state & local effective rates. 'Socialism' here denotes state ownership of enterprise + administrative price controls, distinct from tax-and-transfer social democracy.",
 });
 
 /** Build fail-closed share card metadata overrides from SIM_BRAND. */
 export function getShareBrandOverrides(opts = {}) {
   const { regimeLabel = "", year = null } = opts;
-  const title = regimeLabel ? `${SIM_BRAND.shortName}: ${regimeLabel}` : SIM_BRAND.name;
+  const title = regimeLabel ? String(regimeLabel) : SIM_BRAND.name;
   const subtitle = year != null
-    ? `Simulated Year ${year} vs. Same-Year Status Quo · ${SIM_BRAND.modelVersion}`
+    ? `Simulated Year ${year} vs. Same-Year Status Quo \u00b7 ${SIM_BRAND.modelVersion}`
     : SIM_BRAND.tagline;
   return {
     title,

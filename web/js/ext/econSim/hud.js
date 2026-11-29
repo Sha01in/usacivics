@@ -16,6 +16,22 @@ const LENS_BUTTONS = Object.freeze([
   { id: "trade_exposure", label: "Trade Exposure" },
 ]);
 
+const LENS_ALIASES = Object.freeze({
+  prosperity: "prosperity",
+  "sim-prosperity": "prosperity",
+  shortage: "shortage",
+  "sim-shortage": "shortage",
+  trade_exposure: "trade_exposure",
+  "sim-trade-exposure": "trade_exposure",
+  "sim-trade_exposure": "trade_exposure",
+});
+
+function normalizeLensId(lensId) {
+  if (lensId == null || lensId === "") return null;
+  const key = String(lensId);
+  return Object.hasOwn(LENS_ALIASES, key) ? LENS_ALIASES[key] : null;
+}
+
 function readShortage(st) {
   const v = st?.shortage ?? st?.shortageIndex ?? 0;
   return Number.isFinite(v) ? v : 0;
@@ -95,6 +111,7 @@ function regimeDisplayName(presetId) {
  *   onStep?: () => void,
  *   onPlayToggle?: () => void,
  *   onReset?: () => void,
+ *   onSetTurn?: (turn: number) => void,
  *   onOpenCivics?: () => void,
  *   onOpenBook?: () => void,
  *   onLensChange?: (lensId: "prosperity"|"shortage"|"trade_exposure") => void,
@@ -107,6 +124,7 @@ export function createSimHud({
   onStep,
   onPlayToggle,
   onReset,
+  onSetTurn,
   onOpenCivics,
   onOpenBook,
   onLensChange,
@@ -129,7 +147,10 @@ export function createSimHud({
   let activeLens = "prosperity";
   let playing = false;
   let drawerOpen = false;
+  let currentTurn = 0;
+  let currentHorizon = 10;
   let lastState = null;
+  let resizeObserver = null;
 
   shell.innerHTML = `
     <div class="es-cmd-row">
@@ -145,7 +166,13 @@ export function createSimHud({
         <span class="es-disclaimer-pill" title="${esc(SIM_BRAND.creditLine)}">${esc(SIM_BRAND.disclaimer)}</span>
       </div>
       <div class="es-transport">
+        <button type="button" class="es-btn es-btn-ghost es-btn-back" data-act="back" disabled title="Step back 1 year">${MINUS}1 Yr</button>
         <button type="button" class="es-btn es-btn-primary" data-act="step">Step +1 Yr</button>
+        <label class="es-scrubber-wrap" title="Scrub simulated year">
+          <span class="es-scrubber-yr" data-scrubber-min>${BASELINE_YEAR}</span>
+          <input type="range" class="es-turn-scrubber" data-turn-scrubber min="0" max="10" step="1" value="0" aria-label="Simulated year scrubber">
+          <span class="es-scrubber-yr" data-scrubber-max>${BASELINE_YEAR + 10}</span>
+        </label>
         <button type="button" class="es-btn" data-act="play" aria-pressed="false">Play 10 Yrs</button>
         <button type="button" class="es-btn es-btn-ghost" data-act="reset" title="Reset simulation to ${BASELINE_YEAR}">Reset</button>
         <button type="button" class="es-btn" data-act="civics">Civics</button>
@@ -172,8 +199,12 @@ export function createSimHud({
 
   const regimeNameEl = shell.querySelector("[data-regime-name]");
   const yearBadgeEl = shell.querySelector("[data-year-badge]");
+  const backBtnEl = shell.querySelector('[data-act="back"]');
   const playBtnEl = shell.querySelector('[data-act="play"]');
   const stepBtnEl = shell.querySelector('[data-act="step"]');
+  const scrubberEl = shell.querySelector("[data-turn-scrubber]");
+  const scrubberMinEl = shell.querySelector("[data-scrubber-min]");
+  const scrubberMaxEl = shell.querySelector("[data-scrubber-max]");
   const drawerBtnEl = shell.querySelector('[data-act="drawer"]');
   const metricsGridEl = shell.querySelector("[data-metrics-grid]");
   const pipelineEl = shell.querySelector("[data-pipeline]");
@@ -189,9 +220,33 @@ export function createSimHud({
     }
   }
 
+  // Keep --econsim-h synced when Advisors/City View narrows the strip and rows wrap (UI-2).
+  if (typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(() => {
+      syncBodyMetrics();
+    });
+    resizeObserver.observe(root);
+  }
+
   function setLens(lensId) {
-    if (!LENS_BUTTONS.some((l) => l.id === lensId)) return;
-    activeLens = lensId;
+    if (lensId == null || lensId === "") {
+      activeLens = null;
+      shell.querySelectorAll(".es-lens-pill").forEach((btn) => {
+        btn.classList.remove("active");
+        btn.setAttribute("aria-pressed", "false");
+      });
+      return;
+    }
+    const normalized = normalizeLensId(lensId);
+    if (!normalized) {
+      activeLens = null;
+      shell.querySelectorAll(".es-lens-pill").forEach((btn) => {
+        btn.classList.remove("active");
+        btn.setAttribute("aria-pressed", "false");
+      });
+      return;
+    }
+    activeLens = normalized;
     shell.querySelectorAll(".es-lens-pill").forEach((btn) => {
       const on = btn.dataset.lens === activeLens;
       btn.classList.toggle("active", on);
@@ -306,9 +361,9 @@ export function createSimHud({
     const inflCls = inflMkt >= 0.08 ? "danger" : inflMkt >= 0.045 ? "warn" : "";
     const hasPriceGap = Math.abs(inflMkt - inflOff) > 0.002;
     const inflSub = hasPriceGap
-      ? `Official <b>${esc((inflOff * 100).toFixed(1))}%</b> (capped) · SQ ${esc((sqInfl * 100).toFixed(1))}%`
+      ? `Official <b>${esc((inflOff * 100).toFixed(1))}%</b> (capped) \u00b7 SQ ${esc((sqInfl * 100).toFixed(1))}%`
       : `vs SQ <b class="${deltaClass(inflMkt - sqInfl, 0.002, true)}">${esc(fmtPp(inflMkt - sqInfl, 1))}</b>` +
-        (Number.isFinite(st.policyRate) ? ` · Rate ${(st.policyRate * 100).toFixed(1)}%` : "");
+        (Number.isFinite(st.policyRate) ? ` \u00b7 Rate ${(st.policyRate * 100).toFixed(1)}%` : "");
     const inflSpark = renderSparklineSvg(
       slicePol.map((t) => readInflationMkt(t)),
       sliceSq.map((t) => readInflationMkt(t)),
@@ -320,7 +375,7 @@ export function createSimHud({
     const sqDebt = Number.isFinite(sq?.debtGdp) ? sq.debtGdp : debtGdp;
     const debtDiff = debtGdp - sqDebt;
     const debtCls = debtGdp >= 1.45 ? "danger" : debtDiff > 0.08 ? "neg" : debtDiff < -0.05 ? "pos" : "";
-    const defGdp = Number.isFinite(st.deficitGdp) ? st.deficitGdp : 0.062;
+    const defGdp = Number.isFinite(st.deficitGdp) ? st.deficitGdp : 0.052;
     const defLabel = defGdp >= 0
       ? `Deficit <b class="${defGdp > 0.09 ? "neg" : ""}">${esc((defGdp * 100).toFixed(1))}%</b> GDP`
       : `Surplus <b class="pos">${esc((-defGdp * 100).toFixed(1))}%</b> GDP`;
@@ -339,7 +394,7 @@ export function createSimHud({
       ? "Severe rationing & queues"
       : shortWarn
         ? "Queues & rationing forming"
-        : "None · markets clearing";
+        : "None \u00b7 markets clearing";
     const shortSpark = renderSparklineSvg(
       slicePol.map((t) => readShortage(t)),
       sliceSq.map((t) => readShortage(t)),
@@ -350,10 +405,10 @@ export function createSimHud({
       `<div class="es-card" data-card="gdp" title="Real GDP vs Same-Year Status Quo (${esc(gdpTag)}). Exact identity: GDP = (GDP/hr) x (Total Hours).">` +
         `<div class="es-card-head"><span class="es-card-lbl">GDP vs SQ</span><span class="es-card-tag">${esc(gdpTag)}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${gdpCls}">${esc(formatSignedPct(gdpVsSq, 1))}</span><span class="es-spark-wrap">${gdpSpark}</span></div>` +
-        `<div class="es-card-sub">GDP/hr <b class="${deltaClass(prodVsSq, 0.001)}">${esc(formatSignedPct(prodVsSq, 1))}</b> · Hours <b class="${deltaClass(hrsVsSq, 0.001)}">${esc(formatSignedPct(hrsVsSq, 1))}</b></div>` +
+        `<div class="es-card-sub">GDP/hr <b class="${deltaClass(prodVsSq, 0.001)}">${esc(formatSignedPct(prodVsSq, 1))}</b> \u00b7 Hours <b class="${deltaClass(hrsVsSq, 0.001)}">${esc(formatSignedPct(hrsVsSq, 1))}</b></div>` +
       `</div>` +
 
-      `<div class="es-card${showPaperSplit ? " es-card-warn" : ""}" data-card="today" title="Real Median & Bottom 20% purchasing power vs Same-Year Status Quo${showPaperSplit ? " (Paper vs Shortage-Adjusted)" : ""}">` +
+      `<div class="es-card${showPaperSplit ? " es-card-warn" : ""}" data-card="today" title="Real Median & Bottom 20% cash purchasing power vs Same-Year Status Quo${showPaperSplit ? " (Paper vs Shortage-Adjusted)" : ""}">` +
         `<div class="es-card-head"><span class="es-card-lbl">Today</span><span class="es-card-tag">${showPaperSplit ? "Paper vs Real" : "Median vs SQ"}</span></div>` +
         `<div class="es-card-main">${todayValHtml}<span class="es-spark-wrap">${todaySpark}</span></div>` +
         `<div class="es-card-sub">Bottom 20% Q1 <b class="${q1Cls}">${esc(formatSignedPct(todayQ1VsSq, 1))}</b></div>` +
@@ -369,7 +424,7 @@ export function createSimHud({
         `</div>` +
       `</div>` +
 
-      `<div class="es-card${inflCls === "danger" ? " es-card-danger" : inflCls === "warn" ? " es-card-warn" : ""}" data-card="inflation" title="Market-clearing annual inflation vs Status Quo">` +
+      `<div class="es-card${inflCls === "danger" ? " es-card-danger" : inflCls === "warn" ? " es-card-warn" : ""}" data-card="inflation" title="Market-clearing annual inflation (4-quarter average) vs Status Quo">` +
         `<div class="es-card-head"><span class="es-card-lbl">Inflation</span><span class="es-card-tag">${hasPriceGap ? "Market CPI" : "Annual"}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${inflCls}">${esc((inflMkt * 100).toFixed(1))}%</span><span class="es-spark-wrap">${inflSpark}</span></div>` +
         `<div class="es-card-sub">${inflSub}</div>` +
@@ -432,7 +487,7 @@ export function createSimHud({
     const sqTurns = Array.isArray(traj?.sqTurns) ? traj.sqTurns : [];
     const maxTurn = Math.max(0, turns.length - 1);
     const requestedTurn = Number.isFinite(state?.turn) ? state.turn : maxTurn;
-    const turnIdx = turns.length ? Math.max(0, Math.min(maxTurn, requestedTurn)) : 0;
+    const turnIdx = turns.length ? Math.max(0, Math.min(maxTurn, requestedTurn)) : Math.max(0, requestedTurn);
     const st = turns[turnIdx] || state?.turnState || null;
     const sq = sqTurns[turnIdx] || state?.sqTurnState || st || null;
 
@@ -441,17 +496,32 @@ export function createSimHud({
     const year0 = turns[0]?.year ?? BASELINE_YEAR;
     const yearNow = st?.year ?? year0 + turnIdx;
     const horizon = Number.isFinite(traj?.horizon) ? traj.horizon : Math.max(10, maxTurn);
+    const scrubMax = Math.max(horizon, maxTurn, turnIdx);
+
+    currentTurn = turnIdx;
+    currentHorizon = horizon;
 
     if (regimeNameEl) regimeNameEl.textContent = presetLabel;
     if (yearBadgeEl) {
       const yearStr = turnIdx > 0 ? `${year0} \u2192 ${yearNow}` : `${yearNow}`;
       yearBadgeEl.innerHTML = `<b>${esc(yearStr)}</b><span class="es-year-turn">Turn ${turnIdx}/${horizon}</span>`;
     }
+    if (backBtnEl) {
+      backBtnEl.disabled = turnIdx <= 0;
+    }
     if (stepBtnEl) {
       stepBtnEl.disabled = Boolean(turns.length && turnIdx >= horizon && horizon >= 20);
     }
+    if (scrubberEl) {
+      scrubberEl.setAttribute("max", String(scrubMax));
+      scrubberEl.value = String(turnIdx);
+      scrubberEl.setAttribute("aria-valuetext", `Year ${yearNow} (Turn ${turnIdx} of ${horizon})`);
+    }
+    if (scrubberMinEl) scrubberMinEl.textContent = String(year0);
+    if (scrubberMaxEl) scrubberMaxEl.textContent = String(year0 + scrubMax);
+
     if (typeof state?.playing === "boolean") setPlaying(state.playing);
-    if (state?.activeLens) setLens(state.activeLens);
+    if (state && "activeLens" in state) setLens(state.activeLens);
 
     renderMetrics(turns.length ? turns : (st ? [st] : []), sqTurns.length ? sqTurns : (sq ? [sq] : []), turns.length ? turnIdx : 0);
     renderPipeline(st);
@@ -479,6 +549,9 @@ export function createSimHud({
     const actBtn = e.target?.closest?.("[data-act]");
     if (!actBtn) return;
     switch (actBtn.dataset.act) {
+      case "back":
+        if (currentTurn > 0) onSetTurn?.(currentTurn - 1);
+        break;
       case "step":
         onStep?.();
         break;
@@ -505,7 +578,18 @@ export function createSimHud({
         break;
     }
   };
+
+  const handleInput = (e) => {
+    const inp = e.target?.closest?.("[data-turn-scrubber]");
+    if (!inp) return;
+    const target = Math.trunc(Number(inp.value));
+    if (Number.isFinite(target)) {
+      onSetTurn?.(Math.max(0, Math.min(Math.max(20, currentHorizon), target)));
+    }
+  };
+
   shell.addEventListener("click", handleClick);
+  shell.addEventListener("input", handleInput);
 
   function mount(parent = typeof document !== "undefined" ? document.body : null) {
     if (parent && !parent.contains?.(root)) parent.appendChild(root);
@@ -524,7 +608,12 @@ export function createSimHud({
   }
 
   function destroy() {
+    if (resizeObserver) {
+      resizeObserver.disconnect();
+      resizeObserver = null;
+    }
     shell.removeEventListener("click", handleClick);
+    shell.removeEventListener("input", handleInput);
     drawer.destroy();
     root.remove?.();
     if (typeof document !== "undefined" && document.body) {

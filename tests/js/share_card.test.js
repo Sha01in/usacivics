@@ -259,9 +259,13 @@ test("registerSimShareDecorator claims sim card, blocks Karpathy/Explore bleed, 
     assert.equal(decorated.isSim, true);
     assert.equal(decorated.simClaimed, true);
     assert.equal(decorated.hideDefaultLens, true);
+    assert.equal(decorated.title, "Command Economy", "title omits EconSim: prefix so long regimes never truncate (UI-4/S9)");
     assert.equal(decorated.badge, "SIMULATION — not a forecast");
     assert.equal(decorated.fileName, "usaciv-sim-command_economy-2035.png");
     assert.equal(typeof decorated.decorate, "function");
+
+    // Compact credit stays well clear of Shortages tile (right edge x = 1172; credit right-aligned at x = 1556)
+    assert.ok(decorated.credit.length <= 50, `compact credit avoids Shortages tile collision: "${decorated.credit}"`);
 
     // Zero Karpathy / Explore branding bleed
     for (const field of ["title", "subtitle", "credit", "site", "badge", "fileName"]) {
@@ -274,8 +278,16 @@ test("registerSimShareDecorator claims sim card, blocks Karpathy/Explore bleed, 
     assert.equal(outCanvas.width, IMG_W);
     assert.equal(outCanvas.height, IMG_H);
 
+    // Verify rendered credit text does not intrude into center tile band (x <= 1172)
+    const creditEntry = outCanvas._mock.texts.find((t) => t.text === decorated.credit);
+    assert.ok(creditEntry, "credit text rendered onto share canvas");
+    const estCreditWidth = decorated.credit.length * 14 * 0.56;
+    assert.ok(creditEntry.x - estCreditWidth > 1180, `credit left edge (${creditEntry.x - estCreditWidth}) must clear Shortages tile (1172)`);
+
     const allPainted = outCanvas._mock.texts.map((t) => t.text).join(" | ");
     assert.match(allPainted, /SIMULATION — not a forecast/);
+    assert.match(allPainted, /Command Economy/);
+    assert.ok(!/EconSim: Command/.test(allPainted), "title must not emit truncated EconSim: prefix");
     assert.match(allPainted, new RegExp(MODEL_VERSION));
     assert.ok(!/karpathy\.ai/i.test(allPainted), `karpathy.ai leaked onto composed canvas: ${allPainted}`);
     assert.ok(!/atlas of the real economy/i.test(allPainted), `Explore tagline leaked onto composed canvas: ${allPainted}`);
@@ -314,24 +326,24 @@ test("decorate(ctx, geom) paints crisp labels inside caption bounds across Statu
       expectMatch: [/NORDIC MODEL/, /Q1 \+8\.9%/, /0\.0%/, /Clear/],
     },
     {
-      name: "command_economy Year 10 with shortages",
+      name: "command_economy Year 10 with extreme shortages",
       view: makeSimView("command_economy", {
         turn: 10,
         year: 2035,
         national: {
-          gdpHat: 0.78,
-          gdpPerHourHat: 0.88,
-          todayMed: 0.72,
-          paperMed: 1.18,
-          todayQ1: 0.79,
-          tomorrow: 0.54,
-          tomorrowParts: { potentialOutput: 0.82, debtFactor: 0.81, stabilityFactor: 0.65 },
-          inflationMkt: 0.215,
-          inflationOff: 0.054,
-          shortage: 0.24,
+          gdpHat: 0.43,
+          gdpPerHourHat: 0.54,
+          todayMed: 0.214,
+          paperMed: 0.30,
+          todayQ1: 0.325,
+          tomorrow: 0.132,
+          tomorrowParts: { potentialOutput: 0.50, debtFactor: 0.62, stabilityFactor: 0.42 },
+          inflationMkt: 0.666,
+          inflationOff: 0.267,
+          shortage: 0.482,
         },
       }),
-      expectMatch: [/COMMAND ECONOMY/, /Ppr/, /Off 5\.4%/, /24\.0%/, /Rationing/, /Debt 0\.81/],
+      expectMatch: [/COMMAND ECONOMY/, /P \u221274% \u00b7 Q1 \u221271%/, /Off 26\.7%/, /48\.2%/, /Rationing/, /Debt 0\.62/],
     },
   ];
 

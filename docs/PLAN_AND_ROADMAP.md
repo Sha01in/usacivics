@@ -638,30 +638,32 @@ Per the logged-diff calibration guardrail, all 14 refinements signed off after W
 | `rd_spillover` | `calibrated` | `0.0045 → 0.0060` | `[0.001, 0.008]` | Ensures uncompensated `public_invest = 2.0%` cut lowers Y15 `Tomorrow` even in Free Market (`-0.7%`). |
 | `debt_gdp_cap` *(new)* | `calibrated` | `5.0` (new) | `[3.0, 10.0]` | Replaces inline `2 + 2 * infl_max` bound in `mechanisms.js` (zero magic literals). |
 
-**Fixed Asymmetric `sim-prosperity` Lens Domain & Ramp:** `domain: [-0.45, +0.15]` with 9 uniform stops (`#4a0e17` → `#efe6d2` at stop `6/8` = `t = 0.75` = exact `0.0%` neutral parchment and Legend Tick #4 → `#0f5e57` at `+15%`).
+**Fixed Asymmetric `sim-prosperity` Lens Domain & Ramp:** `domain: [-0.45, +0.15]` with 9 uniform stops (`#4a0e17` → `#efe6d2` at stop `6/8` = `t = 0.75` = exact `0.0%` neutral parchment and Legend Tick #4 → `#7fc4b5` at `+7.5%` → `#2c8c80` at `+15%`, balanced against the negative peach/coral ramp).
 
-**Verified 6-Preset Diagnostic Table (Active Policy vs. Same-Year Status Quo):**
+- **Wave 3 Red-Team Closeout (Carbon `#59`, `qa-browser` `#60`, Fable 5.2 `#63`):** Tightened `PARAMS_V1` `"cited"` provenance to the **3** exact published scalars (`taylor_pi_indep = 1.50`, `taylor_y_indep = 0.50`, `debt_yield_slope = 0.030`) with `0` dead keys (verified by guardrail test); isolated `tariff_wall` transfers/public-investment to exact Status Quo values; switched `NationalTurnState` headline inflation to 4-quarter average; added transparent `MODEL_DISCLOSURES` and dynamic parameter interpolation in the Model Book; sealed the **B1** stale-sim-lens leak (`main.js` fail-closed guard + persistent `app.on("lens")` cleanup + `isSim: true`); stripped all `karpathy.ai/usaciv` metadata/URLs (**B4**: `web/index.html`, `share.js` `SITE_URL = ""`, `brand.js` independent-fork disclaimer); added `ResizeObserver` height tracking and 3×2 docked HUD reflow for Advisor/City View coexistence (**UI-2/UI-3**), `−1 Yr` Back + inline Turn scrubber (**S11**), modal hotkey capture + accurate `Restart from 2025` vs `Compare` + synced Turn-0 deficit preview (**S5/S6/S7**), and non-truncating Share Card title/subline/credit (**UI-4/S9**).
+
+**Verified 6-Preset Diagnostic Table (Active Policy vs. Same-Year Status Quo — Clean `tariff_wall` + 4-Quarter Avg Inflation):**
 
 | Preset | Yr | GDP vs SQ | GDP/hr vs SQ | Hours vs SQ | Today Med vs SQ | Today Q1 vs SQ | Tomorrow vs SQ | Inflation | Debt/GDP | Shortage |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `status_quo` | Y1 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 2.1% | 101.1% | 0.0% |
+| `status_quo` | Y1 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 2.2% | 101.1% | 0.0% |
 | `status_quo` | Y5 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 2.0% | 108.0% | 0.0% |
 | `status_quo` | Y10 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 2.0% | 119.5% | 0.0% |
 | `free_market` | Y1 | +1.9% | -0.3% | +2.2% | +0.3% | -15.3% | +2.2% | 2.0% | 100.2% | 0.0% |
 | `free_market` | Y5 | +3.0% | +0.8% | +2.2% | +1.4% | -14.3% | +2.6% | 2.0% | 109.4% | 0.0% |
 | `free_market` | Y10 | +4.0% | +1.7% | +2.2% | +2.4% | -13.5% | +2.6% | 2.0% | 124.2% | 0.0% |
-| `nordic_model` | Y1 | -5.5% | +5.0% | -10.0% | -13.1% | +16.5% | -8.0% | 2.5% | 104.6% | 0.0% |
-| `nordic_model` | Y5 | -6.2% | +4.8% | -10.5% | -13.8% | +15.6% | -5.5% | 2.1% | 103.7% | 0.0% |
+| `nordic_model` | Y1 | -5.5% | +5.0% | -10.0% | -13.1% | +16.5% | -8.0% | 2.4% | 104.6% | 0.0% |
+| `nordic_model` | Y5 | -6.2% | +4.8% | -10.5% | -13.8% | +15.6% | -5.5% | 2.2% | 103.7% | 0.0% |
 | `nordic_model` | Y10 | -5.7% | +5.6% | -10.7% | -13.3% | +16.3% | -1.4% | 2.0% | 104.7% | 0.0% |
-| `tariff_wall` | Y1 | -2.9% | -2.7% | -0.3% | -4.2% | -3.6% | -2.6% | 3.0% | 101.2% | 0.0% |
-| `tariff_wall` | Y5 | -2.2% | -2.2% | -0.1% | -3.5% | -2.9% | -1.2% | 2.0% | 104.3% | 0.0% |
-| `tariff_wall` | Y10 | -1.8% | -1.7% | -0.1% | -3.1% | -2.4% | +0.4% | 2.0% | 112.1% | 0.0% |
-| `state_socialism` | Y1 | -9.9% | +0.3% | -10.2% | -12.1% | +24.2% | -16.1% | 3.1% | 109.6% | 1.4% |
-| `state_socialism` | Y5 | -18.8% | -8.7% | -11.1% | -22.7% | +9.2% | -31.8% | 3.2% | 122.7% | 5.3% |
-| `state_socialism` | Y10 | -25.5% | -15.6% | -11.8% | -30.5% | -1.8% | -41.5% | 4.2% | 137.7% | 8.1% |
-| `command_economy` | Y1 | -21.7% | -5.6% | -17.0% | -33.4% | +2.7% | -36.5% | 4.5% | 124.0% | 10.6% |
-| `command_economy` | Y5 | -52.1% | -38.3% | -22.3% | -69.3% | -52.6% | -80.6% | 13.3% | 193.8% | 45.5% |
-| `command_economy` | Y10 | -63.9% | -53.5% | -22.5% | -81.2% | -71.1% | -87.4% | 73.6% | 178.7% | 48.2% |
+| `tariff_wall` | Y1 | -3.3% | -2.9% | -0.4% | -5.5% | -6.6% | -2.4% | 3.6% | 100.6% | 0.0% |
+| `tariff_wall` | Y5 | -2.7% | -2.7% | 0.0% | -5.0% | -6.1% | -0.3% | 2.0% | 100.1% | 0.0% |
+| `tariff_wall` | Y10 | -2.4% | -2.4% | 0.0% | -4.7% | -5.8% | +2.7% | 2.0% | 102.6% | 0.0% |
+| `state_socialism` | Y1 | -9.9% | +0.3% | -10.2% | -12.1% | +24.2% | -16.1% | 3.2% | 109.6% | 1.4% |
+| `state_socialism` | Y5 | -18.8% | -8.7% | -11.1% | -22.7% | +9.2% | -31.8% | 3.1% | 122.7% | 5.3% |
+| `state_socialism` | Y10 | -25.5% | -15.6% | -11.8% | -30.5% | -1.8% | -41.5% | 4.1% | 137.7% | 8.1% |
+| `command_economy` | Y1 | -21.7% | -5.6% | -17.0% | -33.4% | +2.7% | -36.5% | 4.7% | 124.0% | 10.6% |
+| `command_economy` | Y5 | -52.1% | -38.3% | -22.3% | -69.3% | -52.6% | -80.6% | 11.5% | 193.8% | 45.5% |
+| `command_economy` | Y10 | -63.9% | -53.5% | -22.5% | -81.2% | -71.1% | -87.4% | 66.6% | 178.7% | 48.2% |
 
 ---
 

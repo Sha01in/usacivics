@@ -116,13 +116,21 @@ export function install(app) {
       const seq = ++loadSeq;
       ensureSession()
         .then(async (s) => {
-          if (seq !== loadSeq || pendingRaw !== targetRaw) return;
+          if (seq !== loadSeq || pendingRaw !== targetRaw) {
+            if (s?.isOpen && pendingRaw == null) s.close({ skipHashSync: true });
+            syncButton(Boolean(s?.isOpen));
+            return;
+          }
           if (s.isOpen) {
             await s.applyHashValue(targetRaw);
           } else {
             await s.open({ initialHash: targetRaw });
           }
-          if (seq !== loadSeq) return;
+          if (seq !== loadSeq) {
+            if (s?.isOpen && pendingRaw == null) s.close({ skipHashSync: true });
+            syncButton(Boolean(s?.isOpen));
+            return;
+          }
           pendingRaw = null;
           syncButton(s.isOpen);
         })

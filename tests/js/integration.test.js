@@ -9,7 +9,8 @@ import { run } from "../../web/js/sim/engine.js";
 import { projectTurn } from "../../web/js/sim/regional.js";
 import { getPresetPolicy } from "../../web/js/sim/presets.js";
 import { encodeSimHash } from "../../web/js/sim/codec.js";
-import { createHashState } from "../../web/js/app/api.js";
+import { createEmitter, createHashState } from "../../web/js/app/api.js";
+import { composeImage } from "../../web/js/app/share.js";
 import { createSimView } from "../../web/js/ext/econSim/projection.js";
 import { createSimSession } from "../../web/js/ext/econSim/session.js";
 import econSimExt, { install as installEconSim } from "../../web/js/ext/econSim/index.js";
@@ -350,6 +351,7 @@ function createMockApp({ exploreLens = null, useRealHash = false } = {}) {
   const cities = RAW_DATA.cities;
   const states = RAW_DATA.states;
   const cityById = new Map(cities.map((c) => [c.id, c]));
+  const events = createEmitter();
   const state = {
     cities,
     lens: exploreLens,
@@ -414,8 +416,13 @@ function createMockApp({ exploreLens = null, useRealHash = false } = {}) {
       return null;
     },
     setLens(lens) {
+      const changed = lens !== state.lens;
       state.lens = lens;
+      if (changed) events.emit("lens", lens);
     },
+    on: events.on,
+    off: events.off,
+    emit: events.emit,
     invalidate() {
       invalidateCount++;
     },
@@ -458,7 +465,7 @@ function createMockApp({ exploreLens = null, useRealHash = false } = {}) {
         renderMap: () => true,
         lens: state.lens,
         selection: state.selectedCity ? { kind: "city", name: state.selectedCity.name } : null,
-        isSim: !!state.simView,
+        isSim: !!state.simView || state.lens?.isSim === true,
         simClaimed: false,
       };
       for (const fn of [...shareDecorators]) {
@@ -757,17 +764,85 @@ test("index.js preserves pendingRaw #sim= across early hash writes and replays c
 });
 
 // ---------------------------------------------------------------------------
-// 4. Extension registry & pure LF hygiene across Wave 2C files
+// 4. Wave 3 Red-Team Regressions: B1, S5, S6, S11, S13
 // ---------------------------------------------------------------------------
-test("web/js/ext/index.js registers econSim and all Wave 2C files use pure LF", () => {
+test("Wave 3 regressions: B1 stale sim lens cleanup & fail-closed share, S6 restart reset, S11 back/scrub, S13 partial-mount cleanup", async () => {
+  await withMockEnv({}, async ({ doc, turnEl }) => {
+    const exploreLens = { id: "income", name: "Median Income", format: "usd", domain: [35000, 120000] };
+    const app = createMockApp({ exploreLens });
+    const session = createSimSession(app);
+
+    await session.open();
+    const staleSimLens = app.state.lens;
+    assert.equal(staleSimLens.isSim, true, "sim lens must carry isSim: true");
+
+    // Advance to Turn 10, test S11 back-step and direct scrubbing
+    session.applyPreset("free_market");
+    session.setTurn(10);
+    assert.equal(session.turn, 10);
+    session.step(-1);
+    assert.equal(session.turn, 9, "step(-1) must step backward cleanly");
+    session.setTurn(3);
+    assert.equal(session.turn, 3, "setTurn(3) must scrub cleanly");
+    session.setTurn(14);
+    assert.equal(session.turn, 14);
+    assert.equal(session.horizon, 20, "scrubbing past 10 extends horizon to 20");
+
+    // S6: applyPolicy with resetTurn: true resets back to Turn 0 (2025) & default horizon
+    session.applyPolicy(getPresetPolicy("nordic_model"), { mode: "restart", resetTurn: true });
+    assert.equal(session.turn, 0, "resetTurn: true must reset turn to 0");
+    assert.equal(session.horizon, 10, "resetTurn: true must restore default horizon 10");
+    assert.equal(session.presetId, "nordic_model");
+
+    // S6 contrast: applyPolicy without resetTurn keeps current turn for A/B compare
+    session.setTurn(10);
+    session.applyPolicy(getPresetPolicy("free_market"), { mode: "restart", resetTurn: false });
+    assert.equal(session.turn, 10);
+    assert.equal(session.presetId, "free_market");
+
+    // B1: Exit sim, then simulate Advisors cleanup restoring staleSimLens -> persistent listener clears it!
+    session.close();
+    assert.equal(app.state.simView, null);
+    assert.equal(app.state.lens, exploreLens);
+    app.setLens(staleSimLens);
+    assert.equal(app.state.lens, null, "B1: persistent lens listener must immediately clear stale sim lens after exit");
+
+    // B1 defense-in-depth: even if state.lens is forced directly without event, shareInfo fails closed
+    app.state.lens = staleSimLens;
+    const staleInfo = app.composeShareInfo();
+    assert.equal(staleInfo.isSim, true);
+    assert.equal(staleInfo.simClaimed, false);
+    assert.throws(() => composeImage(staleInfo), /refusing to render simulated view/);
+    app.state.lens = null;
+
+    // S13: partial mount failure rolls back body.econsim-open, simView, HUD, and #turn cleanly
+    const brokenApp = createMockApp({ exploreLens });
+    brokenApp.registerOverlay = () => { throw new Error("overlay failed"); };
+    const brokenSession = createSimSession(brokenApp);
+    await assert.rejects(() => brokenSession.open(), /overlay failed/);
+    assert.equal(brokenSession.isOpen, false);
+    assert.equal(brokenApp.state.simView, null);
+    assert.equal(doc.body.classList.contains("econsim-open"), false, "S13: partial mount failure must remove econsim-open");
+    assert.equal(turnEl.innerHTML, "Turn <b>2025</b> · ACS 2025 1-year", "S13: #turn must be restored on failed mount");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5. Extension registry & pure LF hygiene across Wave 2C + Wave 3 owned files
+// ---------------------------------------------------------------------------
+test("web/js/ext/index.js registers econSim and all owned files use pure LF", () => {
   const extIndexSrc = fs.readFileSync(path.join(ROOT, "web", "js", "ext", "index.js"), "utf8");
   assert.ok(extIndexSrc.includes("./econSim/index.js"), "ext/index.js must list ./econSim/index.js");
 
   const ownedFiles = [
+    "web/js/main.js",
+    "web/js/app/share.js",
+    "web/index.html",
     "web/js/ext/econSim/projection.js",
     "web/js/ext/econSim/session.js",
     "web/js/ext/econSim/index.js",
     "web/js/ext/index.js",
+    "tests/js/core_hooks.test.js",
     "tests/js/integration.test.js",
   ];
   for (const rel of ownedFiles) {
