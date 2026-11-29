@@ -1,0 +1,12 @@
+services:
+  usaciv:
+    container_name: usaciv-econ
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${USACIV_PORT:-8770}:80"
+    # Bind-mount ./web read-only so local edits appear immediately in the browser.
+    # For pure self-contained image testing (serving only files baked into the image),
+    # comment out the `volumes` section below and run `docker compose up -d --force-recreate`.
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
