@@ -1,6 +1,6 @@
 # USACiv Economic Strategy Simulator — Plan & Roadmap
 
-> **Status:** Architecture & v0.1 Specification (Frozen for Wave 0–3 Implementation)  
+> **Status:** Architecture & v0.1 Specification (Signed Off with Fixes — Forms, Signs & Contracts Frozen for Wave 0–3; `calibrated` parameter values tunable within `range` with logged diff in Wave 1/3; `cited` values and test thresholds fixed)  
 > **Base Release:** Andrej Karpathy's `usaciv` (`v0.0-karpathy-baseline`, commit `537b898`, MIT-licensed code)  
 > **Target Runtime:** Zero-build browser ES modules + Canvas 2D (`web/`), Python >= 3.11 stdlib pipeline (`pipeline/`), Node >= 22.7 plain-ESM `node --test` (no `package.json`, no npm)
 
@@ -22,23 +22,23 @@ To withstand scrutiny from real economists and skeptics across the political spe
    The Civics screen displays a single clear banner:
    > *"National Policy Package — what if the entire U.S. adopted these combined federal, state & local effective rates and institutions? 'Socialism' here denotes state ownership of enterprise + administrative price controls, distinct from tax-and-transfer social democracy."*
 2. **The Nordic Litmus Test (Anti-"Rigged" Standard):**  
-   The `nordic_model` preset (corporate tax <= U.S., open trade, independent central bank, VAT-funded transfers, mixed public utilities) must NOT collapse like a command economy. It must deliver **higher bottom-quintile purchasing power (`Today_Q1`)**, **zero shortages (`S = 0`)**, and **near-baseline `GDP per Hour` (`>= 98%` of Status Quo)**, with its lower total GDP visibly explained by fewer **Hours Worked** rather than technological decay.
+   The `nordic_model` preset (corporate tax <= U.S., open trade, independent central bank, VAT-funded transfers, mixed public utilities) must NOT collapse like a command economy. It must deliver **higher bottom-quintile purchasing power (`Today_Q1`)**, **zero shortages (`S = 0`)**, and **near-baseline `GDP per Hour` (`>= 98%` of Status Quo)**, with its lower total GDP visibly explained by fewer **Total Hours Worked** rather than technological decay.
 3. **Balanced 8-Channel Mechanics (Both Sides Can Win or Lose):**  
    Every policy lever carries genuine trade-offs via three balanced channels:
-   - **Short-Run Demand & "Sugar High"**: Expansionary fiscal/monetary stimulus boosts GDP and `Today` in Years 1–3 when slack exists, before inflation and debt crowding-out create the hangover. Sudden deep austerity causes a realistic Year 1–2 contraction.
-   - **Productive Public Capital & Basic R&D (Barro Interior Optimum)**: Cutting `public_invest` to the bone (`2.0%` GDP) erodes public capital stock and frontier TFP growth, so ultra-austere Free Market variants underperform balanced infrastructure maintenance.
-   - **Quintile Purchasing Power + Productivity/Hours Split**: Expose `Today_med`, `Today_Q1` (Bottom 20%), `GDP per Hour`, and `Hours Worked` separately rather than collapsing living standards into aggregate GDP alone.
+   - **Short-Run Demand & "Sugar High"**: Expansionary fiscal/monetary stimulus boosts GDP and `Today` in Years 1–2 when slack exists, before inflation and debt crowding-out create the Year 5–10 hangover. Sudden deep austerity causes a realistic Year 1–2 contraction.
+   - **Productive Public Capital & Basic R&D (Barro Interior Optimum)**: Cutting `public_invest` to the bone (`2.0%` GDP) erodes public capital intensity and frontier TFP growth, so ultra-austere Free Market variants underperform balanced infrastructure maintenance on both `GDP/hr` and `Tomorrow`.
+   - **Quintile Purchasing Power + Productivity/Hours Split**: Expose `Today_med`, `Today_Q1` (Bottom 20%), `GDP per Hour`, and `Total Hours Worked` separately rather than collapsing living standards into aggregate GDP alone.
 4. **Same-Year Counterfactual (No Baseline-Growth Flattery):**  
    `run()` always simulates the **Status Quo 2025 path** alongside the **Active Policy path**. Headline HUD metrics, Share Card deltas, and the default Prosperity map lens compare **Active Policy vs. Status Quo in the same year `t`** (`Pol_t / SQ_t - 1`), never against 2025.
 5. **Honest Provenance Tags & Read-Only Model Book:**  
-   Every model constant lives in a single frozen registry (`web/js/sim/params.js`, `PARAMS_V1`) read by both `engine.js` and the in-app Model Book. Parameters carry `"basis": "cited"` **only** when verifiable against a specific paper and table/section; all structural functional-form calibrations carry `"basis": "calibrated"`.
+   Every single scalar model constant (including civic tables, Phillips slopes, monetization rates, and Tomorrow weights) lives in a single registry (`web/js/sim/params.js`, `PARAMS_V1`) read by both `engine.js`/`mechanisms.js` (enforcing zero unregistered magic literals beyond `0, 1, 2, dt`) and the in-app Model Book. Parameters carry `"basis": "cited"` **only** when verifiable against a specific published paper and table/section; all structural functional-form calibrations carry `"basis": "calibrated"`. Any `"cited"` parameter not verified against its primary source by the Wave 3 gate is automatically downgraded to `"calibrated"`.
 6. **100% Deterministic Replay (No Random Crisis RNG in v0.1):**  
    Random events break reproducibility and invite accusations of "putting a thumb on the scale." Every trajectory is a deterministic function of `(baseline, schedule, PARAMS_V1)`.
 
-### 1.3 Attribution, Licensing & Brand Separation
+### 1.3 Attribution, Licensing & Brand Separation (Fail-Closed)
 - **MIT License (`LICENSE`)**: Retain `Copyright (c) 2026 Andrej Karpathy` verbatim; add our copyright line underneath when releasing.
 - **Data Attribution (`README.md:218-222`)**: Retain federal public-domain notices and the required **ASARB / ARDA** attribution for the 2020 U.S. Religion Census faith lenses.
-- **Brand Separation (`web/js/ext/econSim/brand.js`)**: Never print `karpathy.ai/usaciv`, *"atlas of the real economy"*, or bare agency credits on simulated Share Cards—doing so would misattribute simulation outputs to Andrej Karpathy or Census/BEA. All simulator branding (`productName`, `tagline`, `siteUrl`, `credit`, `disclaimer: "SIMULATION — not a forecast"`, `modelVersion`) is centralized in `web/js/ext/econSim/brand.js` (and updated in `web/index.html` canonical/OG tags prior to public launch). Explore mode keeps Karpathy's original map intact and credits him in About/Almanac.
+- **Fail-Closed Brand Separation (`web/js/ext/econSim/brand.js` + `share.js`):** Never print `karpathy.ai/usaciv`, *"atlas of the real economy"*, or bare agency credits on simulated Share Cards—doing so would misattribute simulation outputs to Andrej Karpathy or Census/BEA. All simulator branding (`productName`, `tagline`, `siteUrl`, `credit`, `disclaimer: "SIMULATION — not a forecast"`, `modelVersion`) is centralized in `web/js/ext/econSim/brand.js`. If `state.simView` is non-null and no share decorator claims the render (`info.simClaimed !== true`) or a decorator throws, `share.js` **fails closed** (refuses to emit a Karpathy-branded PNG). Explore mode keeps Karpathy's original map and share card byte-for-byte intact and credits him in About/Almanac.
 
 ---
 
@@ -65,7 +65,7 @@ A survey of the ~80+ community repos spun up from Karpathy's official `usaciv-so
   - Pure DOM-free simulation core (`web/js/sim/`) tested with `node --test`.
   - `"basis": "cited" | "calibrated"` provenance tags on every parameter in `PARAMS_V1`.
   - Read-only **Model Book** in v0.1 (tweakable dials deferred to v0.2).
-  - **Today & Tomorrow** shown side by side (explicitly cutting `min(lived, left)` composite hiding value judgments).
+  - **Today & Tomorrow** shown side by side (explicitly cutting `min(lived, left)` composite, and exposing `Tomorrow`'s three sub-factors transparently).
 - **CUT:**
   - `poro` `pendingRun` fast-click patch (verified unnecessary: `main.js:1001,1016` already clears `pendingTap` cleanly, and HUD controls are DOM, not canvas).
   - `grid-project` Analyst/Story voice toggle (doubles copy & test surface; use one crisp voice: Civ nouns + plain-economics subtitles).
@@ -84,10 +84,10 @@ A survey of the ~80+ community repos spun up from Karpathy's official `usaciv-so
 - **Cadence:** **1 Turn = 1 Year** (`2025 -> 2035` default 10-turn game; extendable to `2045` / 20 turns), solved internally in **4 deterministic quarterly sub-steps ($\Delta t = 0.25\text{ yr}$)** per turn.
 - **Same-Year Counterfactual:** Every `run()` computes both the **Status Quo 2025 trajectory** $S^{\text{SQ}}_t$ and the **Active Policy trajectory** $S^{\text{Pol}}_t$ over the same horizon, reporting headline deltas as $X_t^{\text{Pol}} / X_t^{\text{SQ}} - 1$.
 
-### 3.2 The 9-Control Civ IV Interface & 6 Preset Loadouts (`web/js/sim/presets.js`)
+### 3.2 The 9-Control Civ IV Interface & 6 Preset Loadouts (`web/js/sim/params.js`)
 
-#### Three Mutually Exclusive Civic Columns
-1. **`ownership`** (State Ownership & Property Rights; effective $\theta_{\text{SOE},t}$ adjusts toward target with 1.0 yr half-life, while expropriation risk $\pi_{\text{exprop}}$ prices into private investment immediately):
+#### Three Mutually Exclusive Civic Columns (All Coefficients Registered in `PARAMS_V1`)
+1. **`ownership`** (State Ownership & Property Rights; effective $\theta_{\text{SOE},t}$ adjusts toward target with half-life `soe_halflife_yr = 1.0 yr`, while expropriation risk $\pi_{\text{exprop}}$ prices into private investment immediately):
    - `"private"` (**Private Enterprise**): $\theta_{\text{SOE}}^* = 0.02$, $\pi_{\text{exprop}} = 0.000$.
    - `"mixed"` (**Mixed / Public Utilities**): $\theta_{\text{SOE}}^* = 0.08$, $\pi_{\text{exprop}} = 0.002$.
    - `"state_led"` (**State-Led Industry** — energy, banking, healthcare, rail): $\theta_{\text{SOE}}^* = 0.40$, $\pi_{\text{exprop}} = 0.022$.
@@ -96,109 +96,137 @@ A survey of the ~80+ community repos spun up from Karpathy's official `usaciv-so
    - `"market"` (**Market Prices**): cap bite $\chi_{\text{pc}} = 0.00$, controlled basket share $\beta_{\text{ctrl}} = 0.00$.
    - `"targeted_caps"` (**Targeted Caps** — rent, fuel, staple food/drugs): $\chi_{\text{pc}} = 0.35$, $\beta_{\text{ctrl}} = 0.35$.
    - `"general_controls"` (**General Price Controls** — economy-wide ceilings): $\chi_{\text{pc}} = 0.75$, $\beta_{\text{ctrl}} = 0.85$.
-3. **`money`** (Central Bank Independence & Deficit Monetization):
-   - `"independent_fed"` (**Independent Fed**): anchor weight $\iota_{\text{Fed}} = 1.00$, Taylor $(\phi_\pi, \phi_y) = (1.50, 0.50)$, monetized deficit share $\mu_{\text{mon}} = 0.00$, rate bias $0.0\text{ pp}$.
-   - `"accommodating_fed"` (**Accommodating Fed**): $\iota_{\text{Fed}} = 0.45$, $(\phi_\pi, \phi_y) = (0.85, 0.75)$, $\mu_{\text{mon}} = 0.25$ (on deficits $> 4\%$ GDP), rate bias $-1.0\text{ pp}$.
-   - `"treasury_directed"` (**Treasury-Directed**): $\iota_{\text{Fed}} = 0.00$, $(\phi_\pi, \phi_y) = (0.15, 0.50)$, $\mu_{\text{mon}} = 0.75$ (on deficits $> 3\%$ GDP), rate bias $-2.0\text{ pp}$.
+3. **`money`** (Central Bank Independence & Deficit Monetization — standard Taylor total-response $\Phi_\pi$):
+   - `"independent_fed"` (**Independent Fed**): anchor weight $\iota_{\text{Fed}} = 1.00$, Taylor $(\Phi_\pi, \phi_y) = (1.50, 0.50)$, monetized excess deficit share $\mu_{\text{mon}} = 0.00$, threshold $\bar{d}_{\text{mon}} = 0.04$, rate bias $0.00$.
+   - `"accommodating_fed"` (**Accommodating Fed**): $\iota_{\text{Fed}} = 0.45$, $(\Phi_\pi, \phi_y) = (0.85, 0.75)$, $\mu_{\text{mon}} = 0.25$ (on deficits $> 4\%$ GDP), rate bias $-0.01$.
+   - `"treasury_directed"` (**Treasury-Directed**): $\iota_{\text{Fed}} = 0.00$, $(\Phi_\pi, \phi_y) = (0.20, 0.50)$, $\mu_{\text{mon}} = 0.75$ (on deficits $> 3\%$ GDP), rate bias $-0.02$.
 
-#### Six Sliders (Combined Federal + State/Local Effective Rates) & Six Presets
-The **fiscal deficit** is a live endogenous readout, never a player slider.
+#### Six Sliders (Combined Federal + State/Local Effective Rates) & Six Presets (`PRESET_CODES`)
+The **fiscal deficit** is a live endogenous readout, never a player slider. Notice `tariff_wall` uses `independent_fed` to cleanly isolate tariff channels without monetary confounding, and `free_market` / `nordic_model` pair tax changes with realistic fiscal restraint.
 
-| Control (`key`) | Range (Step) | `status_quo` | `free_market` | `nordic_model` | `tariff_wall` | `state_socialism` | `command_economy` |
+| Control (`key`) | Range (Step) | `status_quo` (`sq`) | `free_market` (`fm`) | `nordic_model` (`nd`) | `tariff_wall` (`tw`) | `state_socialism` (`ss`) | `command_economy` (`cm`) |
 |---|---|---|---|---|---|---|---|
 | **`ownership`** | 4 civics | `private` | `private` | `mixed` | `private` | `state_led` | `command` |
 | **`prices`** | 3 civics | `market` | `market` | `market` | `market` | `targeted_caps` | `general_controls` |
-| **`money`** | 3 civics | `independent_fed` | `independent_fed` | `independent_fed` | `accommodating_fed` | `accommodating_fed` | `treasury_directed` |
-| **`labor_tax`** | `0.10–0.60` (`0.01`) | `0.28` | `0.21` | `0.40` | `0.28` | `0.44` | `0.52` |
+| **`money`** | 3 civics | `independent_fed` | `independent_fed` | `independent_fed` | **`independent_fed`** | `accommodating_fed` | `treasury_directed` |
+| **`labor_tax`** | `0.10–0.60` (`0.01`) | `0.28` | **`0.23`** | **`0.38`** | `0.28` | `0.44` | `0.52` |
 | **`corp_tax`** | `0.05–0.55` (`0.01`) | `0.25` | `0.15` | **`0.21`** | `0.25` | `0.45` | `0.55` |
-| **`consumption_tax`** | `0.00–0.30` (`0.01`) | `0.05` | `0.05` | **`0.24`** | `0.05` | `0.08` | `0.10` |
-| **`transfers`** | `0.06–0.24` (`0.005`) | `0.130` | `0.105` | **`0.200`** | `0.135` | `0.210` | `0.225` |
+| **`consumption_tax`** | `0.00–0.30` (`0.01`) | `0.05` | `0.05` | **`0.22`** | `0.05` | `0.08` | `0.10` |
+| **`transfers`** | `0.06–0.24` (`0.005`) | `0.130` | **`0.100`** | **`0.205`** | `0.135` | `0.210` | `0.225` |
 | **`public_invest`** | `0.02–0.12` (`0.005`) | `0.055` | `0.055` | **`0.075`** | `0.060` | `0.070` | `0.080` |
 | **`tariff_rate`** | `0.00–0.60` (`0.01`) | `0.03` | `0.00` | **`0.01`** | `0.45` | `0.20` | `0.50` |
 
-### 3.3 Exact Output & Zero-Residual 8-Channel Growth-Accounting Identity
+### 3.3 Exact Output, Sub-Step Ordering & Zero-Residual 8-Channel Waterfall
 National Real GDP is defined in exact hat form as $Y_t = Y_0 \cdot \hat{Y}_t^{\text{pot}} \cdot \exp(\text{gap}_t)$, where potential output hat is:
 
 $$\hat{Y}_t^{\text{pot}} = \hat{A}_{\text{tech},t} \cdot \hat{\Omega}_{\text{own},t} \cdot \hat{\Omega}_{\text{price},t} \cdot \hat{\Omega}_{\text{trade},t} \cdot \hat{K}_{p,t}^{\alpha} \cdot \hat{K}_{g,t}^{\alpha_g} \cdot \left(\hat{h}_t \hat{L}_t^{\text{pot}}\right)^{1-\alpha}$$
 
-Taking natural logs yields an **exact, zero-residual 8-bar decomposition** both per turn ($\Delta \ln Y_t = \ln Y_t - \ln Y_{t-1}$) and versus Status Quo in Year $t$:
+**Mandatory Sub-Step Evaluation Order (for `< 1e-12` Waterfall Identity):** At each quarterly sub-step (`q = 1..4` per annual turn), `engine.js` updates all end-of-quarter stocks and states (`N_hat`, `theta_SOE`, `A_hat`, `Kp_hat`, `Kg_hat`, `d_t`, `S_t`, `pi_mkt`, `pi_off`, `pi_e`, `m_overhang`, `f_bar`, `gap_t`, `h_hat`, `L_pot_hat`, `Omega_own`, `Omega_price`, `Omega_trade`, fiscal accounts, and debt `D_t`) **first**, and evaluates `Y_pot_hat`, `Y_hat`, `sectorYHat`, `sectorEmpHats`, and `waterfallVsSq`/`waterfallStep` **from those exact end-of-quarter values**. Taking natural logs therefore gives an exact zero-residual identity (`< 1e-12`):
 
 $$\ln\frac{Y_t^{\text{Pol}}}{Y_t^{\text{SQ}}} \equiv \underbrace{\Delta_{\text{SQ}}\ln\hat{A}_{\text{tech}}}_{\text{tech}} + \underbrace{\Delta_{\text{SQ}}\ln\hat{\Omega}_{\text{own}}}_{\text{ownership}} + \underbrace{\Delta_{\text{SQ}}\ln\hat{\Omega}_{\text{price}}}_{\text{prices}} + \underbrace{\Delta_{\text{SQ}}\ln\hat{\Omega}_{\text{trade}}}_{\text{trade}} + \underbrace{\alpha\Delta_{\text{SQ}}\ln\hat{K}_p}_{\text{privateCap}} + \underbrace{\alpha_g\Delta_{\text{SQ}}\ln\hat{K}_g}_{\text{publicCap}} + \underbrace{(1-\alpha)\Delta_{\text{SQ}}\ln(\hat{h}\hat{L}^{\text{pot}})}_{\text{labor}} + \underbrace{\Delta_{\text{SQ}}\text{gap}_t}_{\text{demand}}$$
 
-Each of the 20 BEA sectors $i \in \{1..20\}$ computes a raw sectoral hat $\tilde{Y}_{i,t}$ reflecting its capital share $\alpha_i$, SOE exposure $w_i$, imported intermediate input share $\mu_{M,i}^{\text{int}}$, export retaliation weight $\beta_i^{\text{retal}}$, price-cap weight, and cyclicality $\beta_i^{\text{cyc}}$, and is normalized to preserve exact aggregate additivity:
-
-$$Y_{i,t} = \tilde{Y}_{i,t} \cdot \frac{Y_t}{\sum_{j=1}^{20} \tilde{Y}_{j,t}}, \qquad \hat{Y}_{i,t} = \frac{Y_{i,t}}{Y_{\text{US},i,0}}$$
-
 ### 3.4 The Eight Structural Mechanisms (`web/js/sim/mechanisms.js`, $\Delta t = 0.25\text{ yr}$)
+Every constant below is loaded by key from `PARAMS_V1` (`web/js/sim/params.js`) — zero unregistered numeric literals in `mechanisms.js` or `engine.js`.
 
 1. **Short-Run Aggregate Demand & "Sugar High" ($\text{gap}_t$):**
-   - Fiscal impulse change: $\Delta f_t = 0.90\Delta s_{\text{pub\_inv},t} + 0.75\Delta s_{\text{transfers},t} - 0.55\Delta(R_{L,t}/P_t Y_t) - 0.60\Delta(R_{C,t}/P_t Y_t)$.
-   - Monetary real-rate stimulus: $\Delta m_{\text{ease},t} = -0.50\left((i_{\text{pol},t} - \pi_t^e) - r_0^*\right)$.
-   - State-dependent multiplier $\Psi_{\text{slack}}(g) = \frac{1.40}{1 + \exp(28 g)}$ (~1.2× in slack, ~0.70 at neutral, fading near full employment $g > +0.025$ into inflation), mean-reverting at $\lambda_{\text{gap}} = 0.55/\text{yr}$:
-     $$\text{gap}_{t+\Delta t} = \text{clamp}\!\left((1 - 0.55\Delta t)\text{gap}_t + \Psi_{\text{slack}}(\text{gap}_t)\Delta f_t + \Delta t\,\Delta m_{\text{ease},t},\; -0.15,\; +0.04\right)$$
-2. **Productive Public Capital ($\hat{K}_{g,t}$) & Basic R&D ($\hat{A}_{\text{tech},t}$):**
-   - Public capital stock ($\delta_g = 0.045/\text{yr}$, output elasticity $\alpha_g = 0.08$, congestion exponent $0.85$):
-     $$\hat{K}_{g,t+\Delta t} = (1 - \delta_g\Delta t)\hat{K}_{g,t} + \delta_g\Delta t\left(\frac{s_{\text{pub\_inv},t}\hat{Y}_t}{s_{\text{pub\_inv},0}}\right)^{0.85}$$
-   - Frontier TFP growth ($g_{A,0} = 0.011/\text{yr}$):
-     $$g_{A,t} = g_{A,0}\left(\frac{1-\theta_{\text{SOE},t}}{1-\theta_{\text{SOE},0}}\right)^{0.70}\left(\frac{1-\tau_{\text{corp},t}}{1-\tau_{\text{corp},0}}\right)^{0.30} + 0.0025\ln\!\left(\frac{\max(0.01, s_{\text{pub\_inv},t})}{s_{\text{pub\_inv},0}}\right)$$
-3. **Labor Supply, Hours vs. Productivity & Quintile Purchasing Power (`Today`):**
-   - Effective labor keep-share: $1 - \tau_{L,t}^{\text{eff}} = \frac{1 - \tau_{L,t} - 0.35\max(0, s_{\text{tr},t} - s_{\text{tr},0})}{1 + \tau_{C,t}}$.
-   - Extensive LFP ($\varepsilon_{\text{ext}} = 0.13$) and intensive hours ($\varepsilon_{\text{int}} = 0.20$, minus queuing loss $0.12 S_t$):
+   - Fiscal demand stance $f_t = w_{\text{fi}}\,s_{\text{pub\_inv},t} + w_{\text{ftr}}\,s_{\text{transfers},t} - w_{\text{fL}}(R_{L,t}/P_t Y_t) - w_{\text{fK}}(R_{K,t}/P_t Y_t)$ (`0.90, 0.75, 0.55, 0.60`), measured against an adapting baseline reference $\bar{f}_{t+\Delta t} = \bar{f}_t + \Delta t\,\lambda_{\bar{f}}(f_t - \bar{f}_t)$ (`fiscal_ref_adapt = 0.45`), giving impulse $\Delta f_t = f_t - \bar{f}_t$.
+   - Monetary real-rate stimulus: $\Delta m_{\text{ease},t} = -\kappa_m\left((i_{\text{pol},t} - \pi_t^e) - r_0^*\right)$ (`mon_gap_sens = 0.50`).
+   - State-dependent multiplier $\Psi_{\text{slack}}(g) = \frac{M_{\text{slack}}}{1 + \exp(k_{\text{slack}}\,g)}$ (`fiscal_mult_slack = 1.40`, `fiscal_mult_slope = 28`, so $\Psi(0) = 0.70$ at neutral, `~1.2×` in slack, fading near full employment into inflation), mean-reverting at $\lambda_{\text{gap}} = 0.55/\text{yr}$:
+     $$\text{gap}_{t+\Delta t} = \text{clamp}\!\left((1 - \lambda_{\text{gap}}\Delta t)\text{gap}_t + \Delta t\,\Psi_{\text{slack}}(\text{gap}_t)\Delta f_t + \Delta t\,\Delta m_{\text{ease},t},\; g_{\min},\; g_{\max}\right)$$
+     (`gap_min = -0.15`, `gap_max = +0.04`).
+2. **Productive Public Capital Intensity ($\hat{K}_{g,t}$) & Basic R&D ($\hat{A}_{\text{tech},t}$):**
+   - Public capital intensity relative to baseline trend ($\hat{K}_{g,t} \equiv 1.000$ on Status Quo, $\delta_g = 0.045/\text{yr}$, $\alpha_g = 0.09$, congestion concavity `0.85`):
+     $$\hat{K}_{g,t+\Delta t} = (1 - \delta_g\Delta t)\hat{K}_{g,t} + \delta_g\Delta t\left(\frac{s_{\text{pub\_inv},t}}{s_{\text{pub\_inv},0}}\right)^{0.85}$$
+   - Frontier TFP growth ($g_{A,0} = 0.0095/\text{yr}$, CBO 2025–2035 nonfarm MFP baseline; `rd_spillover = 0.0045`):
+     $$g_{A,t} = g_{A,0}\left(\frac{1-\theta_{\text{SOE},t}}{1-\theta_{\text{SOE},0}}\right)^{0.70}\left(\frac{1-\tau_{\text{corp},t}}{1-\tau_{\text{corp},0}}\right)^{0.30} + \kappa_{\text{rd}}\ln\!\left(\frac{\max(0.01, s_{\text{pub\_inv},t})}{s_{\text{pub\_inv},0}}\right)$$
+     $$\hat{A}_{\text{tech},t+\Delta t} = \hat{A}_{\text{tech},t}\,\exp(g_{A,t}\Delta t)$$
+3. **Labor Supply, Okun Unemployment, Hours vs. Productivity & Quintile `Today`:**
+   - Effective labor keep-share: $1 - \tau_{L,t}^{\text{eff}} = \frac{1 - \tau_{L,t} - \kappa_{\text{tr}}\max(0, s_{\text{tr},t} - s_{\text{tr},0})}{1 + \tau_{C,t}}$ (`transfer_work_drag = 0.35`).
+   - Extensive LFP (`labor_ext_elas = 0.13`, `calibrated` split) and intensive hours (`labor_int_elas = 0.20`, `calibrated` split of Chetty `0.33`, minus queuing loss `queue_hours_drag = 0.12`):
      $$\hat{L}_t^{\text{pot}} = \hat{N}_t\left(\frac{1-\tau_{L,t}^{\text{eff}}}{1-\tau_{L,0}^{\text{eff}}}\right)^{0.13}, \qquad \hat{h}_t = \left(\frac{1-\tau_{L,t}^{\text{eff}}}{1-\tau_{L,0}^{\text{eff}}}\right)^{0.20}(1 - 0.12 S_t)$$
-   - Always report **`GDP per Hour`** $= Y_t / (L_t h_t)$ separately from **`Hours per Worker`** $= h_t$.
-   - Quintile real purchasing power ($q \in \{\text{Q1}..\text{Q5}\}$):
-     $$W_{\text{paper},q,t} = \frac{\omega_{y,q} W_{\text{agg},t}(1 - m_{\tau,q}\tau_{L,t}) + \omega_{\text{tr},q}\text{Transfers}_t}{P_t \cdot \frac{1+\tau_{C,t}}{1+\tau_{C,0}} \cdot \hat{P}_{M,t}^{\gamma_{M,q}}}, \qquad \text{Today}_{q,t} = W_{\text{paper},q,t}(1 - 0.60 S_t)$$
-     where Q1 receives 32% of transfers and faces higher tradable-goods exposure ($\gamma_{M,\text{Q1}} = 1.50\,\bar{s}_{M,\text{cons}}$).
+   - **Okun Unemployment & Employment (`employed`, `unemployment`):**
+     $$u_t = \text{clamp}\!\left(u_0 - \beta_{\text{okun}}\,\text{gap}_t + \kappa_{u,\text{pc}} S_t,\; 0.025,\; 0.25\right), \qquad \hat{L}_t^{\text{emp}} = \hat{L}_t^{\text{pot}}\,\frac{1 - u_t}{1 - u_0}$$
+     (`okun_beta = 0.45`, `pc_unemp_drag = 0.08`).
+   - **Exact Productivity × Hours Decomposition:**
+     $$\text{totalHoursHat}_t \equiv \hat{L}_t^{\text{emp}}\,\hat{h}_t, \qquad \text{gdpPerHourHat}_t \equiv \frac{\hat{Y}_t}{\text{totalHoursHat}_t}$$
+     Guarantees $\hat{Y}_t \equiv \text{gdpPerHourHat}_t \times \text{totalHoursHat}_t$ to machine precision.
+   - **Quintile Real Purchasing Power (`Today_q`, `Paper_med`):**  
+     High inflation erodes real take-home purchasing power via registered wage-lag/shoe-leather factor $1 / (1 + \kappa_{\pi,w}\max(0, \pi_t^{\text{mkt}} - 0.03))$ (`infl_wage_drag = 0.35`), so monetized stimulus produces a genuine Year 5–10 hangover in `Today` as well as `Tomorrow`:
+     $$W_{\text{paper},q,t} = \frac{\omega_{y,q} W_{\text{agg},t}(1 - m_{\tau,q}\tau_{L,t}) + \omega_{\text{tr},q}\text{Transfers}_t}{P_t \cdot \frac{1+\tau_{C,t}}{1+\tau_{C,0}} \cdot \hat{P}_{M,t}^{\gamma_{M,q}} \cdot \left(1 + \kappa_{\pi,w}\max(0, \pi_t^{\text{mkt}} - 0.03)\right)}, \qquad \text{Today}_{q,t} = W_{\text{paper},q,t}(1 - \kappa_{S}\,S_t)$$
+     normalized by each quintile's $t=0$ value (`Today_med = Today_Q3`, `Today_Q1 = Today_Q1`, `shortage_welfare_wt = 0.60`).
 4. **Ownership / SOE Misallocation ($\hat{\Omega}_{\text{own},t}$) & Soft-Budget Drain:**
-   - $\Omega_{\text{own}}(\theta) = 1 - 0.15\theta - 0.28\theta^2$, normalized by $\Omega_{\text{own}}(\theta_0)$; soft-budget fiscal subsidy $s_{\text{SOE}}(\theta) = 0.025\theta + 0.055\theta^2$ (share of GDP).
-5. **Price Controls, Repressed Inflation & Shortages ($\hat{\Omega}_{\text{price},t}, S_t$):**
+   - $\Omega_{\text{own}}(\theta) = 1 - c_{\text{soe},1}\theta - c_{\text{soe},2}\theta^2$ (`0.15, 0.28`), normalized by $\Omega_{\text{own}}(\theta_0)$; soft-budget Treasury subsidy $s_{\text{SOE}}(\theta) = b_{\text{soe},1}\theta + b_{\text{soe},2}\theta^2$ (`0.025, 0.055`, share of GDP).
+5. **Price Controls, Repressed Inflation, Inflation TFP Drag & Shortages ($\hat{\Omega}_{\text{price},t}, S_t$):**
    - Official inflation $\pi_t^{\text{off}} = (1 - \chi_{\text{pc}}\beta_{\text{ctrl}})\pi_t^{\text{mkt}}$.
-   - Repressed price gap $d_t = \text{clamp}(d_{t-\Delta t}(1 - 0.15\Delta t) + \Delta t(\pi_t^{\text{mkt}} - \pi_t^{\text{off}}) + 0.12\chi_{\text{pc}}\beta_{\text{ctrl}},\, 0,\, 0.55)$ (decays smoothly to `0` under `prices === "market"`).
-   - Supply distortion $\hat{\Omega}_{\text{price},t} = (1 - d_t)^{0.55}$; **Shortage Index** $S_t = \beta_{\text{ctrl}}(1 - (1 - d_t)^{0.90})$. When $S_t > 0.01$, UI prints **Paper Purchasing Power** alongside shortage-adjusted **`Today`**.
-6. **Private Capital ($\hat{K}_{p,t}$), Fiscal Laffer Curves & Debt Crowding Out:**
-   - Taxable-base ETI revenues: $R_{L,t}$ (`ETI = 0.25`), $R_{K,t}$ (`ETI = 0.85`), $R_{C,t}$ (`ETI = 0.10`), plus customs $R_{\tau,t} = \tau_{m,t} P_t M_t$.
-   - Public debt $b_t = D_t / (P_t Y_t)$ rolls average coupon at `0.22/yr`; real 10-year yield $r_{\text{real},t} = r_0^* + 0.030(b_t - b_0) + 0.07\max(0, b_t - 1.30)^2$.
-   - User cost $u_{K,t} = \frac{r_{\text{real},t} + \delta_K + \pi_{\text{exprop}}}{1 - 0.75\tau_{\text{corp},t}}$; private investment $\hat{I}_{p,t} = \hat{Y}_t\frac{1-\theta_{\text{SOE},t}}{1-\theta_{\text{SOE},0}}(u_{K,0}/u_{K,t})^{0.85}$, plus state investment replacement $0.55\theta_{\text{SOE},t}\hat{Y}_t$.
-7. **Monetary Policy & Inflation ($\pi_t^{\text{mkt}}, \pi_t^e$):**
-   - Taylor policy rate: $i_{\text{pol},t} = \max(0,\, r_0^* + \pi_t^{\text{mkt}} + \phi_\pi(\pi_t^{\text{mkt}} - \pi^*) + \phi_y\text{gap}_t + \text{bias}_{\text{money}})$.
-   - Adaptive/anchored expectations: $\dot{\pi}_t^e = 0.60\iota_{\text{Fed}}(\pi^* - \pi_t^e) + (0.75(1 - \iota_{\text{Fed}}) + 0.30\,\mathbb{I}[\pi_t^{\text{mkt}} > 0.06])(\pi_t^{\text{mkt}} - \pi_t^e)$.
-   - Market inflation: $\pi_t^{\text{mkt}} = \pi_t^e + 0.28\text{gap}_t + 3.0\,\mu_{\text{mon},t}\max(0, \text{def}_t - \bar{d}_{\text{mon}}) + \Delta\pi_{\text{tariff},t}$.
-8. **RoW Tariff & Trade Boundary ($\hat{\Omega}_{\text{trade},t}, \hat{M}_t, \hat{X}_t$):**
-   - Duty pass-through `0.92` minus RER appreciation offset `0.30`: $\hat{P}_{M,t} = \left(\frac{1+\tau_{m,t}}{1+\tau_{m,0}}\right)^{0.92 - 0.30}$.
-   - Import demand $\hat{M}_t = \hat{Y}_t \hat{P}_{M,t}^{-\sigma_{M,t}}$ with $\sigma_{M,t}$ ramping `1.5 -> 3.0` over 8 quarters; export demand under tit-for-tat retaliation ($\tau_{x,t} = 0.85(\tau_{m,t} - \tau_{m,0})$): $\hat{X}_{i,t} = [(1 + \beta_i^{\text{retal}}\tau_{x,t})e_{\text{RER},t}]^{-3.0}$.
-   - Net trade/input efficiency $\hat{\Omega}_{\text{trade},t}$ combines immediate imported-intermediate cost drag ($-\bar{\mu}_M^{\text{int}}\ln\hat{P}_{M,t}$), export retaliation drag, and gradual 3-year time-to-build domestic import substitution (surfaced in the HUD pipeline queue as *"Onshoring: N turns"*).
+   - Repressed price gap (all terms properly multiplied by $\Delta t$, decaying fast when controls are lifted):
+     $$d_{t+\Delta t} = \text{clamp}\!\left(d_t(1 - \delta_{d}\,\Delta t) + \Delta t\left[(\pi_t^{\text{mkt}} - \pi_t^{\text{off}}) + \kappa_{\text{pc}}\chi_{\text{pc}}\beta_{\text{ctrl}}\right],\; 0,\; 0.55\right)$$
+     where $\delta_d = 0.20$ when $\chi_{\text{pc}} > 0$ else $0.80$, $\kappa_{\text{pc}} = 0.10$.
+   - Supply & price-signal distortion (properly scaled by controlled basket $\beta_{\text{ctrl}}$ plus high-inflation price-dispersion TFP drag `infl_tfp_drag = 0.18` above `0.03`):
+     $$\hat{\Omega}_{\text{price},t} = \frac{(1 - \beta_{\text{ctrl}}\,d_t)^{0.55}}{1 + \kappa_{\pi,A}\max(0, \pi_t^{\text{mkt}} - 0.03)}, \qquad S_t = \beta_{\text{ctrl}}\left(1 - (1 - d_t)^{0.90}\right)$$
+6. **Solow Balanced-Growth Private Capital ($\hat{K}_{p,t}$), Fiscal Accounts & Debt Crowding Out:**
+   - Balanced-growth trend rate: $g_{\text{bgp}} = \frac{g_{A,0}}{1 - \alpha_k} + n_0 \approx 0.0196/\text{yr}$ (`n_0 = 0.0052`).
+   - Taxable revenues (using explicit `tax_bases_pct_gdp` from `macro_baseline.json`, **no double-counting** of labor supply elasticity inside `R_L` — avoidance/shifting `eti_labor_avoid = 0.12` applies on top of endogenous hours/LFP so total labor ETI $\approx 0.25$–$0.33$):
+     - $R_{L,t}/(P_t Y_t) = B_{L,0}\,\tau_{L,t}\left(\frac{1-\tau_{L,t}}{1-\tau_{L,0}}\right)^{0.12}$ (scaled by labor-share factor $\hat{h}\hat{L}^{\text{emp}}/\hat{Y}$),
+     - $R_{K,t}/(P_t Y_t) = B_{K,0}\,\tau_{\text{corp},t}\left(\frac{1-\tau_{\text{corp},t}}{1-\tau_{\text{corp},0}}\right)^{0.85}$,
+     - $R_{C,t}/(P_t Y_t) = B_{C,0}\,\tau_{C,t}\left(\frac{1+\tau_{C,0}}{1+\tau_{C,t}}\right)^{0.10}$,
+     - $R_{\tau,t}/(P_t Y_t) = B_{M,0}\,\tau_{m,t}\,\hat{M}_t / \hat{Y}_t$, plus `other_fixed_rev`.
+   - Primary outlays = `transfers + public_invest + other_fixed_gov_spending + s_SOE(theta) - s_SOE(theta_0)`. Debt rolls coupon at `debt_roll = 0.22/yr`.
+   - Real 10-year yield with **hyperinflation debt-repudiation floor**:
+     $$b_{\text{crowd}} = \begin{cases} \max(-0.20,\; b_t - b_0) & \text{if } \pi_t^e < 0.035 \\ \max(0,\; b_t - b_0) & \text{otherwise} \end{cases}, \qquad r_{\text{real},t} = r_0^* + 0.030\,b_{\text{crowd}} + 0.07\max(0, b_t - 1.30)^2$$
+   - User cost with Feldstein (1999) inflation risk (`infl_usercost_risk = 0.15`):
+     $$u_{K,t} = \frac{r_{\text{real},t} + \delta_K + \pi_{\text{exprop}} + 0.15\max(0, \pi_t^{\text{mkt}} - 0.03)}{1 - 0.75\tau_{\text{corp},t}}$$
+   - Solow balanced-growth private capital law (normalized by $\text{norm}_0 = (1-\theta_0) + 0.70\theta_0$ so $\hat{I}_{p,0} \equiv 1$ at $t=0$):
+     $$\hat{K}_{p,t+\Delta t} = (1 - \delta_K\Delta t)\hat{K}_{p,t} + (\delta_K + g_{\text{bgp}})\Delta t \cdot \hat{Y}_t \cdot \frac{(1 - \theta_{\text{SOE},t})(u_{K,0}/u_{K,t})^{0.85} + 0.70\theta_{\text{SOE},t}}{\text{norm}_0}$$
+7. **Monetary Policy (Standard Taylor Total Response) & Inflation ($\pi_t^{\text{mkt}}, \pi_t^e$):**
+   - Standard Taylor (1993) total-response rule ($\Phi_\pi$ already includes the `1.0` Fisher term):
+     $$i_{\text{pol},t} = \max\!\left(0,\; r_0^* + \pi^* + \Phi_\pi(\pi_t^{\text{mkt}} - \pi^*) + \phi_y\,\text{gap}_t + \text{bias}_{\text{money}}\right)$$
+   - Smoothed monetization overhang EMA (`mon_ema_rate = 0.65`, `mon_infl_coeff = 1.80`):
+     $$m_{\text{mon},t} = \mu_{\text{mon}}\max(0, \text{def}_t - \bar{d}_{\text{mon}}), \qquad m_{\text{over},t+\Delta t} = m_{\text{over},t} + \Delta t\cdot 0.65(m_{\text{mon},t} - m_{\text{over},t})$$
+   - Inflation expectations: $\pi^e_{t+\Delta t} = \pi^e_t + \Delta t\left[0.60\iota_{\text{Fed}}(\pi^* - \pi_t^e) + (0.75(1-\iota_{\text{Fed}}) + 0.30\,\mathbb{I}[\pi_t^{\text{mkt}} > 0.06])(\pi_t^{\text{mkt}} - \pi_t^e)\right]$.
+   - Market inflation: $\pi_t^{\text{mkt}} = \text{clamp}(\pi_t^e + 0.28\,\text{gap}_t + 1.80\,m_{\text{over},t} + \Delta\pi_{\text{tariff},t},\; -0.05,\; 1.50)$.
+8. **RoW Tariff & Trade Boundary ($\hat{\Omega}_{\text{trade},t}, \hat{M}_t, \hat{X}_t$) — RER on Exports Only:**
+   - Import border-to-domestic pass-through stays strictly at cited `tariff_passthrough = 0.92` (Amiti et al. 2019; Fajgelbaum et al. 2020):
+     $$\hat{P}_{M,t} = \left(\frac{1 + \tau_{m,t}}{1 + \tau_{m,0}}\right)^{0.92}$$
+   - Real exchange rate appreciation hits **exports** (`rer_offset = 0.30`): $e_{\text{RER},t} = \left(\frac{1+\tau_{m,t}}{1+\tau_{m,0}}\right)^{0.30}$.
+   - Import demand: $\hat{M}_t = \hat{Y}_t\,\hat{P}_{M,t}^{-\sigma_{M,t}}$ where $\sigma_{M,t}$ ramps smoothly from `1.5` to `armington_sigma = 3.0` over 8 quarters. (Tariff customs revenue $R_{\tau} \propto \tau_m (1+\tau_m)^{-0.92\times 3.0}$ naturally peaks inside the realistic corridor around $\tau_m \approx 0.57$!)
+   - Export demand under tit-for-tat retaliation ($\tau_{x,t} = 0.85\max(0, \tau_{m,t} - \tau_{m,0})$): $\hat{X}_{i,t} = \left[(1 + \beta_i^{\text{retal}}\tau_{x,t})\,e_{\text{RER},t}\right]^{-3.0}$.
+   - Sector trade efficiency $\hat{\Omega}_{\text{trade},i,t}$ combines immediate imported-intermediate cost drag $-\mu_{M,i}^{\text{int}}\ln\hat{P}_{M,t}$, export-retaliation volume loss, and gradual 3-year time-to-build domestic import substitution (tracked in `pipeline` as *"Domestic onshoring: N turns"*). Aggregate $\hat{\Omega}_{\text{trade},t} = \prod_i \hat{\Omega}_{\text{trade},i,t}^{s_{Y,i,0}}$.
 
-### 3.5 Side-by-Side `Today` & `Tomorrow` Metrics (No `min()` Composite)
-- **`Today`** (vs. Status Quo Year $t$): Shortage-adjusted real median household purchasing power (`Today_med`), accompanied by `Bottom 20% (Today_Q1)`, `Paper Income`, `GDP per Hour`, and `Hours Worked`.
-- **`Tomorrow`** (vs. Status Quo Year $t$): Potential per-capita output discounted for fiscal debt overhang, unanchored inflation expectations, and repressed price imbalances:
-  $$\text{Tomorrow}_t = \frac{Y_t^{\text{pot}} / N_t}{Y_0 / N_0} \cdot \exp\!\left(-0.30\max(0, b_t - 1.00) - 0.60\max(0, b_t - 1.45)^2\right) \cdot \frac{1}{1 + 1.2\max(0, \pi_t^e - 0.02) + 1.0\,d_t}$$
+### 3.5 Side-by-Side `Today` & `Tomorrow` Readouts (With Decomposed `tomorrowParts`)
+- **`Today`** (vs. Status Quo Year $t$): `todayMed` (shortage- and inflation-adjusted real median purchasing power), accompanied by `todayQ1` (Bottom 20%), `paperMed`, `gdpPerHourHat`, and `totalHoursHat`.
+- **`Tomorrow`** (vs. Status Quo Year $t$): Exposed both as product `tomorrow` and as its three explicit factors `tomorrowParts`:
+  - `potentialOutput` $= (\hat{Y}_t^{\text{pot}} / \hat{N}_t)$,
+  - `debtFactor` $= \exp(-0.30\max(0, b_t - 1.00) - 0.60\max(0, b_t - 1.45)^2)$,
+  - `stabilityFactor` $= 1 / (1 + 1.20\max(0, \pi_t^e - 0.02) + 1.00\,d_t)$,
+  - `tomorrow = potentialOutput * debtFactor * stabilityFactor`.
 
-### 3.6 Shift-Share Regional Incidence (`web/js/sim/regional.js`)
-Every state $s \in \{1..49\}$ (`states.json`, plus exact off-map residual `AK_HI = nation - sum49(states)`) and all 524 CBSAs (`cities.json`) already ship complete, non-null 20-sector `gdp_by_industry` ($Y_{r,i,0}$). Regional output projects via Bartik shift-share plus a **mean-zero regional trade-exposure tilt** $\tilde{\xi}_{r,i,t}$ calibrated from verified domestic-destination/origin FAF5 `(import + export) / GDP` in `trade.json` (`pipeline/sources/faf5.py:178-183` confirmed imports use `dms_dest` and exports use `dms_orig`, NOT port of entry):
+### 3.6 Explicit Sectoral Hats, Employment Hats & Shift-Share Regional Incidence (`regional.js`)
+1. **Sectoral Output Hats (`sectorHats[20]`):**
+   $$\tilde{Y}_{i,t} = \hat{A}_{\text{tech},t}\cdot\hat{\Omega}_{\text{own},t}^{w_{\text{SOE},i}}\cdot\hat{\Omega}_{\text{price},t}^{w_{\text{pc},i}}\cdot\hat{\Omega}_{\text{trade},i,t}\cdot\hat{K}_{p,t}^{\alpha_i}\cdot\hat{K}_{g,t}^{\alpha_g}\cdot\left(\hat{h}_t\hat{L}_t^{\text{pot}}\right)^{1-\alpha_i}\cdot\exp(\beta_{\text{cyc},i}\,\text{gap}_t)$$
+   Normalized identically to national GDP: $Y_{i,t} = Y_{i,0}\tilde{Y}_{i,t}\cdot\frac{Y_t}{\sum_j Y_{j,0}\tilde{Y}_{j,t}}$, $\hat{Y}_{i,t} = Y_{i,t}/Y_{i,0}$.
+2. **Sectoral Employment Hats (`sectorEmpHats[20]`):**
+   $$\tilde{L}_{i,t} = \frac{\hat{Y}_{i,t}}{\hat{Y}_t}, \qquad \hat{L}_{i,t}^{\text{emp}} = \hat{L}_t^{\text{emp}}\cdot\frac{\tilde{L}_{i,t}}{\sum_{j=1}^{20} s_{L,j,0}\,\tilde{L}_{j,t}}$$
+   (Used to project ACS worker-count city yields `food, production, science, culture` while `gold` scales with projected BEA GDP.)
+3. **FAF5 Regional Trade-Exposure Tilt (`\tilde{\xi}_{r,i,t}`):**  
+   Verified against `pipeline/sources/faf5.py:178-183` and `web/data/trade.json`: FAF5 zone `import` uses `dms_dest` (domestic destination) and `export` uses `dms_orig` (domestic origin), NOT port of entry (e.g., Laredo = `$3.5B` vs. Detroit = `$93.6B`, Chicago = `$172.1B`).
+   - Zone denominator: `zoneGdp_z = sum(city.gdp for city in z.cities)` (for zones with no mapped CBSA, sum of state rest-of-state GDP share = `state.gdp - sum(state CBSA gdps)`, floored at `0.1 * state.gdp`).
+   - Zone merchandise trade openness: `tradeOpen_z = clamp((z.totals_musd.import + z.totals_musd.export) * 1e6 / zoneGdp_z, 0, 2.0)`.
+   - Each CBSA inherits its FAF5 zone's `tradeOpen`; each state takes the GDP-weighted mean of its zones; `AK_HI` takes the national mean.
+   - Raw tilt: $\xi_{r,i,t} = \gamma_{\text{tilt}}\cdot(\text{tradeOpen}_r - \overline{\text{tradeOpen}})\cdot\ln\hat{\Omega}_{\text{trade},i,t}$ (`regional_trade_tilt = 0.50`), centered per sector across the 49 states + `AK_HI` with weights $Y_{s,i,0}$ so $\sum_{s \cup \text{AK\_HI}} Y_{s,i,0}\tilde{\xi}_{s,i,t} \equiv 0$.
+   - Regional GDP: $Y_{r,i,t} = Y_{r,i,0}\cdot\hat{Y}_{i,t}(1 + \tilde{\xi}_{r,i,t})$, $Y_{r,t} = \sum_{i=1}^{20} Y_{r,i,t}$ ($\sum_{s=1}^{49} Y_{s,t} + Y_{\text{AK\_HI},t} \equiv Y_{\text{US},t}$ within `< 1e-12`).
+4. **Regional Shortage Intensity (`S_{r,t}`):**
+   $$S_{r,t} = \text{clamp}\!\left(S_t \cdot \frac{\sum_{i=1}^{20} s_{r,i,0}\,w_{\text{pc},i}}{\bar{w}_{\text{pc}}},\; 0,\; 1\right)$$
+   so agriculture-, energy-, real-estate-, and retail-heavy regions exhibit hotter shortage heat than professional-services hubs under price controls.
+5. **Hex Grid Projection (`4,807` US cells):** Precomputed `Int16Array` cell→CBSA and cell→state index tables map regional values to the `10,530`-cell grid in `< 1 ms` (non-US cells remain `null`).
 
-$$Y_{r,i,t} = Y_{r,i,0} \cdot \hat{Y}_{i,t}\,(1 + \tilde{\xi}_{r,i,t}), \qquad Y_{r,t} = \sum_{i=1}^{20} Y_{r,i,t}, \qquad \sum_{s \cup \text{AK\_HI}} Y_{s,i,0}\tilde{\xi}_{s,i,t} \equiv 0$$
+### 3.7 Complete Scalar-Only `PARAMS_V1` Registry (`web/js/sim/params.js`)
+All parameters are strictly scalar numbers (`{ value, range, basis, unit, label, group, cite }`) exported and deeply frozen in `web/js/sim/params.js` in Wave 0. Zero array-valued parameters; zero unregistered magic constants in `mechanisms.js`/`engine.js`.
+- **Cited (`basis: "cited"` — 9 literature anchors verified in Wave 3 gate, auto-downgrade if unverified):** `eti_labor_total (0.25)`, `labor_supply_total (0.33)`, `inv_usercost_elas (0.85)`, `debt_yield_slope (0.030)`, `tariff_passthrough (0.92)`, `armington_sigma (3.0)`, `fiscal_mult_neutral (0.70)`, `pub_cap_elas (0.09)`, `taylor_pi_indep (1.50)`, `taylor_y_indep (0.50)`.
+- **Calibrated (`basis: "calibrated"`):** Every remaining structural, civic-table, dynamic-lag, Phillips/monetization, SOE, price-control, Okun, quintile, and Tomorrow constant (full complete list committed in `web/js/sim/params.js`).
+- **Tunable Scope:** Forms, signs, and contracts are frozen; `calibrated` values may be refined within their declared `range` during Wave 1/3 with a logged diff; `cited` values and test thresholds are fixed.
 
-By linearity, $\sum_{s=1}^{49} Y_{s,t} + Y_{\text{AK\_HI},t} \equiv Y_{\text{US},t}$ to machine precision (`< 1e-12`). Per-hex lens arrays (`4,807` US cells out of `10,530`) project in `< 1 ms` via precomputed `Int16Array` cell→metro and cell→state lookup tables (metros take their CBSA incidence; non-metro US hexes take their state incidence; non-US cells remain `null`).
-
-### 3.7 `PARAMS_V1` Provenance Registry (`web/js/sim/params.js`)
-Every entry is frozen (`Object.freeze`) as `{ value, range, basis, unit, label, cite }`.
-
-- **`basis: "cited"` (9 parameters, each tied to a published table/section):**
-  1. `eti_labor = 0.25` (`[0.12, 0.40]`) — Saez, Slemrod & Giertz (2012), *JEL* 50(1), Sec. 5.
-  2. `labor_ext_elas = 0.13` & `labor_int_elas = 0.20` (combined `0.33`, `[0.20, 0.50]`) — Chetty (2012), *Econometrica* 80(3), Table I.
-  3. `inv_usercost_elas = 0.85` (`[0.50, 1.20]`) — Hassett & Hubbard (2002), *Handbook of Public Econ* Vol. 3; Zwick & Mahon (2017), *AER*.
-  4. `debt_yield_slope = 0.030` (`[0.02, 0.045]`) — Laubach (2009), *RESTAT* 91(4), Table 2 (`3–4 bps/pp`).
-  5. `tariff_passthrough = 0.92` (`[0.80, 1.00]`) — Amiti, Redding & Weinstein (2019), *JEP* 33(4); Fajgelbaum et al. (2020), *QJE* 135(1).
-  6. `armington_sigma = 3.0` (`[2.0, 4.5]`) — Feenstra et al. (2018), *RESTAT* 100(1).
-  7. `fiscal_mult_neutral = 0.70` / `fiscal_mult_slack = 1.35` — Ramey (2019), *JEP* 33(2); Auerbach & Gorodnichenko (2012), *AEJ:Policy*.
-  8. `pub_cap_elas = 0.08` (`[0.05, 0.12]`) — Bom & Ligthart (2014), *J. Econ. Surveys* 28(5).
-  9. `taylor_pi = 1.5`, `taylor_y = 0.5` — Taylor (1993), *Carnegie-Rochester Conference Series*.
-- **`basis: "calibrated"` (11 structural/accounting parameters):**
-  - National-account pins: `alpha_k = 0.34`, `depr_k = 0.065`, `depr_kg = 0.045`, `tfp_base = 0.011`, `debt_roll = 0.22` (BEA NIPA & CBO 2025).
-  - Structural calibrations (explicitly labeled as calibrated functional forms, not direct regressions): `soe_linear = 0.15`, `soe_quad = 0.28` (motivated by Megginson & Netter 2001; Hsieh & Klenow 2009), `soe_bailout = [0.025, 0.055]` (Kornai et al. 2003), `price_cap_elas = [0.55, 0.35]`, `shortage_weight = 0.60` (Weitzman 1991), `rer_offset = 0.30`, `retal_ratio = 0.85`, `innov_tax_elas = 0.30`, `rd_spillover = 0.0025`, `eti_corp = 0.85`, `eti_cons = 0.10`.
-
-### 3.8 Self-Contained `web/data/macro_baseline.json` (v0.1, ~5 KB)
-Because `data/raw/` and `data/interim/` are not shipped locally, v0.1 ships a self-contained, sourced `web/data/macro_baseline.json` validated by `pipeline/build/macro.py` + `tests/test_macro.py`:
+### 3.8 Self-Contained `web/data/macro_baseline.json` (Committed in Wave 0)
+Shipped at `web/data/macro_baseline.json` (~5 KB, zero raw pipeline downloads required). Units convention: `gdp_usd` is in **USD**, while `*_musd` fields (`goods_imports_musd`, `goods_exports_musd`, `services_imports_musd`, `services_exports_musd`) are in **million USD (`* 1e6 = USD`)** matching `trade.json`. Includes `tax_bases_pct_gdp` reconciling the 6 combined rate sliders to CBO FY2025 federal receipts/outlays and 2025–2035 Debt/GDP (`119.8%` at Year 10):
 
 ```json
 {
@@ -219,6 +247,14 @@ Because `data/raw/` and `data/interim/` are not shipped locally, v0.1 ships a se
       "public_invest": 0.055,
       "tariff_rate": 0.03
     },
+    "tax_bases_pct_gdp": {
+      "labor_base": 0.54,
+      "corp_base": 0.11,
+      "consumption_base": 0.42,
+      "goods_import_base": 0.107,
+      "other_fixed_rev": 0.0661,
+      "other_fixed_gov_spending": 0.1035
+    },
     "federal_accounts_pct_gdp": {
       "receipts_total": 0.171,
       "indiv_and_payroll": 0.147,
@@ -236,8 +272,8 @@ Because `data/raw/` and `data/interim/` are not shipped locally, v0.1 ships a se
       "real_neutral_rate": 0.021,
       "inflation_target": 0.02,
       "initial_inflation": 0.022,
-      "tfp_growth_yr": 0.011,
-      "pop_growth_yr": 0.0055,
+      "tfp_growth_yr": 0.0095,
+      "pop_growth_yr": 0.0052,
       "pop_growth_taper_yr": 0.0001,
       "goods_imports_musd": 3134841.1,
       "goods_exports_musd": 2045950.5,
@@ -283,56 +319,63 @@ Because `data/raw/` and `data/interim/` are not shipped locally, v0.1 ships a se
 ```
 
 ### 3.9 Non-Circular Automated Verification Invariants (`tests/js/*.test.js`)
-Tests assert structural properties, accounting identities, signs, interior optima, and qualitative orderings—never circular pre-baked percentage targets:
-1. **Turn-0 Identity & Null Safety:** Turn 0 reproduces shipped `nation`, `states` (49 + `AK_HI`), and `cities` (524, including the 4 micros with `employed: null` / null yields) within `< 1e-12`; `null` lens cells stay `null`.
-2. **Spatial & Waterfall Conservation:** For all turns `1..20`, `|sum49(states.gdp) + akHi.gdp - nation.gdp| / nation.gdp < 1e-12`, and the 8 waterfall log-bars sum to `ln(Y_pol / Y_sq)` within `< 1e-12`.
-3. **Status Quo CBO Tracking:** Over 10 years, `status_quo` real GDP grows `1.6%–2.2%/yr`, inflation remains `1.8%–2.5%`, shortages `=== 0`, and Debt/GDP tracks into `114%–124%`.
+
+**Wave 1 (`tests/js/sim.test.js`, `tests/js/codec.test.js` — National Core & Codec):**
+1. **Zero Magic Numbers & Parameter Registry Audit:** Static AST/regex check verifying `mechanisms.js` and `engine.js` contain no unregistered numeric literals outside `{0, 1, 2, 0.25, 1e-12}` and all `PARAMS_V1` entries are scalar with valid `range`, `basis`, `cite`.
+2. **Turn-0 Identity & Exact Accounting Identities:** Turn 0 matches `nation.json` within `< 1e-12`; for all turns `1..20`, `|sum(sectorGdp) - gdp| / gdp < 1e-12`, `|gdpHat - gdpPerHourHat * totalHoursHat| < 1e-12`, `|tomorrow - potentialOutput * debtFactor * stabilityFactor| < 1e-12`, and `|sum(waterfallVsSq) - ln(Y_pol / Y_sq)| < 1e-12`.
+3. **Status Quo CBO Tracking:** Over 10 years, `status_quo` real GDP CAGR is in `[1.6%, 2.2%]`, inflation in `[1.8%, 2.5%]`, shortages `=== 0`, `Kg_hat === 1.0`, and Debt/GDP in `[114%, 124%]`.
 4. **Two-Sided Balance Assertions:**
-   - *Sugar High then Hangover*: `treasury_directed` + `+4%` `transfers` lifts real GDP and `Today` above Status Quo in Years 1–2, then pushes `Today` & `Tomorrow` below Status Quo and inflation `> 8%` by Years 7–10.
+   - *Sugar High then Hangover*: `treasury_directed` + `+4%` `transfers` lifts real `GDP` and `Today` above Status Quo in Years 1–2, then pushes `Today` & `Tomorrow` below Status Quo and inflation `> 8%` by Years 7–10.
    - *Barro Public-Capital Interiority*: Cutting `public_invest` to `2.0%` yields lower Year-15 `Tomorrow` and lower `GDP/hr` than `5.5%`.
-   - *Nordic Litmus*: At Year 10, `nordic_model` satisfies `Today_Q1 > SQ.Today_Q1`, `shortage === 0`, `GDP_per_hour >= 0.98 * SQ.GDP_per_hour`, and `hours < SQ.hours`.
-5. **Laffer Interiority & Qualitative Orderings:** Tax/tariff revenue peaks strictly inside `(0, max)` for `labor_tax`, `corp_tax`, and `tariff_rate`; Year-10 orderings satisfy `shortage(command) > shortage(state_socialism) > shortage(status_quo) === 0`, `GDP_per_hour(free_market) > GDP_per_hour(state_socialism) > GDP_per_hour(command)`, and under `tariff_wall` export-heavy farm states and import-input manufacturing metros underperform `status_quo`.
-6. **Codec Round-Trip, Fuzzing & Performance:** `#sim=` codec round-trips presets + mid-run schedules within `1e-9`; 200 seeded corner-case 20-turn schedules produce zero `NaN`/`Infinity`/negative stocks and execute in `< 5 ms` per 20-turn run in Node 26.
+   - *Nordic Litmus*: At Year 10, `nordic_model` satisfies `Today_Q1 > SQ.Today_Q1`, `shortage === 0`, `GDP_per_hour >= 0.98 * SQ.GDP_per_hour`, and `totalHoursHat < SQ.totalHoursHat`.
+5. **Unclamped Laffer Concavity & Qualitative Orderings:** Unclamped revenue functions for `labor_tax`, `corp_tax`, and `tariff_rate` are concave with interior peaks inside empirical literature corridors (`labor_tax ∈ [0.50, 0.78]`, `corp_tax ∈ [0.35, 0.65]`, `tariff_rate ∈ [0.35, 0.75]`). Year-10 qualitative orderings: `shortage(cm) > shortage(ss) > shortage(sq) === 0`; `gdpPerHourHat(fm) > gdpPerHourHat(ss) > gdpPerHourHat(cm)`.
+6. **Codec & Fuzzing:** `#sim=` codec round-trips all presets + custom schedules with integer slider steps and mid-run `~` diffs identically; 200 seeded corner-case 20-turn runs produce zero `NaN`/`Infinity`/negative stocks in `< 5 ms` per run on Node 26.
+
+**Wave 2 (`tests/js/regional.test.js` — Regional & Hex Incidence):**
+1. **Exact State + `AK_HI` Conservation & Null Safety:** Every turn `1..20`, `|sum49(states.gdp) + akHi.gdp - nation.gdp| / nation.gdp < 1e-12`; all 524 CBSAs project cleanly without mutating `cities.json` (preserving `null` yields on the 4 `employed: null` micros); non-US hex cells stay `null`.
+2. **Regional Incidence Ordering:** Under `tariff_wall`, export-intensive Farm Belt states and import-input manufacturing metros lose relative to `status_quo`; under `state_socialism` / `command_economy`, regional shortage `S_r` is non-uniform (higher in agriculture/energy/real-estate/retail-heavy metros than professional-services hubs).
 
 ---
 
 ## 4. Civ IV / Civ V UX, Map Feedback & X Shareability
 
 ### 4.1 Simulation Map Lenses (`web/js/ext/econSim/lenses.js`)
-Three runtime lenses (each emitted as a new object `{ id, rev, values, ... }` per turn so `app.setLens()` triggers cleanly without mutating `lenses.json` or polluting `localStorage` `recentLenses`):
+Three **sim-session-only** runtime lenses (each emitted as a new object `{ id, rev, sourceLine, values, ... }` per turn; never registered in `lenses.json`, never written to `#lens=`, never polluting `recentLenses`, and always supplying `sourceLine` so legends never show `"ACS 2024 5-year"`):
 
 1. **`sim-prosperity` (Default Active Sim Lens):**  
-   Regional Real GDP delta vs. Status Quo in Year `t` (`format: "signed_pct"`). Diverging brick → parchment → teal ramp (`#7a1f2b`, `#c2463d`, `#e8a07a`, `#efe6d2`, `#8fcbb8`, `#2e9c8a`, `#0f5e57`), **fixed symmetric domain `[-0.30, +0.30]`** across all turns and scenarios so screenshots of different regimes are directly comparable with `0%` anchored on neutral parchment.
+   Regional Real GDP delta vs. Status Quo in Year `t` (`format: "signed_pct"`). Diverging brick → parchment → teal ramp (`#7a1f2b`, `#c2463d`, `#e8a07a`, `#efe6d2`, `#8fcbb8`, `#2e9c8a`, `#0f5e57`). Provisional fixed domain `[-0.50, +0.20]` with parchment stop positioned at `0%` (final domain & ramp stops confirmed from Wave 1's 6-preset Year-1/5/10 summary table prior to Wave 2).
 2. **`sim-shortage` (Shortage Heat Lens):**  
-   Regional Shortage Index (`format: "pct"`, sequential dark slate → amber → crimson, fixed domain `[0, 0.50]`). Visually lights up rationing severity under `targeted_caps` and `general_controls`.
-3. **`sim-trade-exposure` (Merchandise Trade Exposure Lens):**  
-   FAF5 Zone `(import + export) / GDP` (`format: "pct"`, sequential gold/teal ramp). Works at Turn 0 as an Explore-mode teaser. Legend `note` states: *"Merchandise freight only (FAF5 domestic destination/origin); excludes services exports; major wholesale gateways are slightly elevated."*
+   Regional Shortage Index `S_r` (`format: "pct"`, sequential dark slate → amber → crimson, fixed domain `[0, 0.50]`).
+3. **`sim-trade-exposure` (Merchandise Trade Exposure Lens — Sim Session Only):**  
+   FAF5 Zone `(import + export) / zone GDP` (`format: "pct"`, sequential gold/teal ramp). Kept strictly inside the simulation session (preserves lazy loading and zero Explore-mode branding bleed). Legend `note`: *"Merchandise freight only (FAF5 domestic destination/origin); excludes services exports; major wholesale gateways are slightly elevated."*
 
 ### 4.2 Map Entities, Banners & Overlays
-- **City Banners (`render/banners.js` via `state.simView`):** Display projected `population`, `growth` chevron (vs. SQ or YoY), and zoomed-in (`Rpx > 24`) projected yields. Baseline `state.cities` array order and `city.population < minPop` visibility cutoff stay untouched so banners never flicker or jump across turns.
+- **City Banners (`render/banners.js` via `state.simView`):** Display projected `population`, `growth` (`gdpVsSq`), and zoomed-in (`Rpx > 24`) projected `yields` (`gold` from projected BEA GDP; `food, production, science, culture` from ACS worker counts × `sectorEmpHats`). Baseline `state.cities` array order and `city.population < minPop` visibility cutoff stay untouched so banners never flicker across turns.
 - **Shortage Pips Overlay (`ext/econSim/overlays.js`):** Registered via `app.registerOverlay({ id: "sim-shortage-pips", z: 95, space: "screen", snapshot: true, draw })`. Strictly `z < 100` so `main.js:731` captures it into off-screen Share Cards, and independent of `state.cityBadges` (owned by City View).
 - **FAF5 Domestic Trade Arcs (`ext/layers/`):** Left unmodified in v0.1 because `trade.json` arcs represent domestic interstate freight only (scaling international port glyphs by import volume is planned for v0.2).
 
 ### 4.3 Coexisting Simulation HUD & Civics Modal (Never a Mode, Never a Dock)
 Because `app/api.js` enforces one exclusive mode (`city` vs. `advisor`) and Advisors/City View own the `"left"` and `"right"` docks, **EconSim runs as a persistent session, never a mode and never a dock**:
 - **Top-Bar Trigger:** `app.ui.addTopButton({ id: "btn-sim", label: "Simulate", ... })` launches or toggles the simulation session. `#turn` (`Turn 2025 · ACS 2025 1-year`) updates to `Turn 2035 · <Preset>` while active and restores verbatim on exit.
+- **Thin Entry Point (`ext/econSim/index.js`):** Registers `#sim=` immediately on install; while the rest of `econSim/` is lazy-loading on a cold `#sim=...` URL, `get()` returns the captured pending raw hash string so intermediate hash writes never erase `#sim=`.
 - **Simulation HUD Strip (`ext/econSim/hud.js`):** Fixed horizontal strip below `#topbar` inset by CSS `--dock-left` and `--dock-right` (matching `#lens-area` in `web/css/style.css:285`), allowing players to inspect City View or Advisors *while* running a simulation. Contains:
-  - **Turn Controls:** Preset/Civics button, `Step +1 yr`, `Play 10 yrs` autoplay (paced by measured `renderStatic()` completion rather than a continuous rAF loop, preserving the idle-map contract), `Reset`, Turn scrubber (`2025..2045`), and quick lens switcher (`Prosperity | Shortages | Trade`).
-  - **Headline Strip with Sparklines:** `GDP vs SQ`, `Today` (median, with `Paper` shown alongside when `S > 1%`), `Bottom 20%`, `Tomorrow`, `Inflation`, `Debt/GDP`, `Shortages` — each with an inline SVG sparkline plus a dotted Status Quo baseline ghost. Also displays `GDP/hr` vs. `Hours` tooltip/sub-row.
+  - **Turn Controls:** Preset/Civics button, `Step +1 yr`, `Play 10 yrs` autoplay (paced after `renderStatic()` finishes, preserving the idle-map contract), `Reset`, Turn scrubber (`2025..2045`), and quick lens switcher (`Prosperity | Shortages | Trade`).
+  - **Headline Strip with Sparklines:** `GDP vs SQ`, `Today` (median, with `Paper` shown alongside when `S > 1%`), `Bottom 20%`, `Tomorrow` (with hover breakdown of `tomorrowParts`), `Inflation`, `Debt/GDP`, `Shortages` — each with an inline SVG sparkline plus a dotted Status Quo baseline ghost, plus a `GDP/hr` vs. `Hours` indicator.
   - **Pipeline Queue Row:** Surfaces delayed effects in transit (e.g., *"Onshoring: 3 turns"*, *"SOE transition: 2 turns"*, *"Inflation pass-through: arriving"*).
   - **3-Line Turn Report & 8-Bar Waterfall Drawer (`waterfall.js`):** Auto-generated 3-line summary of the largest channel drivers this turn + expandable exact 8-bar growth-accounting waterfall (`ln(Y_pol / Y_sq)`).
-- **Civics & Model Book Modal (`ext/econSim/civics.js`):** Centered Civ IV–style modal (patterned on `#pedia`; its `keydown` Esc handler calls `e.preventDefault()` so `main.js:1101` does not dismiss underlying views). Tab 1: **Civics & Fiscal/Trade Sliders** (3 Civic columns, 6 Sliders, live Deficit readout, 6 Preset buttons, explicit scope/definition banner). Tab 2: **Model Book** (read-only equations, `PARAMS_V1` table with `cited`/`calibrated` badges, and primary literature citations).
+- **Civics & Model Book Modal (`ext/econSim/civics.js`):** Centered Civ IV–style modal (patterned on `#pedia`; registers a **capture-phase** `keydown` Esc listener calling `e.preventDefault()` & `e.stopImmediatePropagation()` so `main.js:1101` never dismisses underlying views). Tab 1: **Civics & Fiscal/Trade Sliders** (3 Civic columns, 6 Sliders, live Deficit readout, 6 Preset buttons, explicit scope/definition banner). Tab 2: **Model Book** (read-only equations, complete `PARAMS_V1` table with `cited`/`calibrated` badges, and primary literature citations).
 
 ### 4.4 Viral X Share Loop (`shareCard.js` & `codec.js`)
-- **Off-Screen 1600×900 Share Card:** Reuses `web/js/app/share.js:composeImage` via `app.registerShareDecorator` to display:
+- **Off-Screen 1600×900 Share Card (Fail-Closed):** Reuses `web/js/app/share.js:composeImage` via `app.registerShareDecorator` setting `info.simClaimed = true`, brand overrides from `brand.js`, and a custom `info.decorate(ctx, geom)` painter rendering:
   - Active preset/custom regime name & simulated year (`2035`);
-  - 5 headline deltas vs. Status Quo (`GDP`, `Today`, `Bottom 20%`, `Tomorrow`, `Inflation` or `Shortages`);
+  - 5 headline deltas vs. Status Quo (`GDP`, `Today`, `Bottom 20%`, `Tomorrow`, `Inflation`/`Shortages`);
   - Fixed lens ramp + selected city/state delta;
-  - Prominent **`SIMULATION — not a forecast`** label, `PARAMS_V1` tag, and `brand.js` URL.
+  - Prominent **`SIMULATION — not a forecast`** badge, `PARAMS_V1` tag, and `brand.js` URL.
 - **Deterministic Replay URL (`#sim=`):**
-  - Compact codec: `#sim=1-nordic` (preset at default year), `#sim=1-nordic-t10`, or `#sim=1-c-<base36 packed levers>-t10_t4-<diff>` for custom mid-run policy shifts.
-  - Registered with `{ history: false }` so stepping turns uses `history.replaceState` instead of stacking Back-button entries.
-  - Cold-boot preservation via `api.js` unclaimed-key retention guarantees shared `#sim=` links survive boot and replay identically (within cross-engine floating-point tolerance).
+  - Non-colliding grammar using `.` for fields, `~` for mid-run policy changes, short hyphen-free preset codes (`sq, fm, nd, tw, ss, cm`), and integer slider step indices (exact round-trip with zero float drift):
+    - Preset run: `#sim=1.nd.10` (schema v1, `nordic_model`, turn 10, default lens) or `#sim=1.nd.10.sh` (with shortage lens).
+    - Custom / mid-run schedule: `#sim=1.c.<packedIntSteps>.10.pr~4.<packedIntSteps>`.
+  - Registered with `{ history: false }` so stepping turns uses `history.replaceState`.
 
 ---
 
@@ -342,88 +385,112 @@ Because `app/api.js` enforces one exclusive mode (`city` vs. `advisor`) and Advi
 
 ```text
 web/js/sim/                     # Pure ES modules, DOM-free, zero external imports
-  params.js                     # PARAMS_V1 frozen registry ({value, range, basis, unit, label, cite})
-  presets.js                    # 3 Civic tables, 6 Sliders, 6 Preset definitions
+  types.js                      # SIM_VERSION, SECTOR_KEYS, frozen JSDoc typedefs, validators (Wave 0)
+  params.js                     # PARAMS_V1 scalar registry + CIVICS, SLIDERS, PRESETS, PRESET_CODES (Wave 0)
   baseline.js                   # Normalizes nation/states/cities/trade/macro_baseline → TypedArray BaselineData
-  mechanisms.js                 # 8 pure mechanism functions (quarterly step building blocks)
+  mechanisms.js                 # 8 pure mechanism functions (zero magic literals)
   engine.js                     # stepQuarter(), run(baseline, schedule, opts) → Trajectory
   regional.js                   # Shift-share + FAF5 mean-zero trade tilt → states, cities, hex arrays
-  codec.js                      # Deterministic #sim= encode/decode (presets + mid-run diffs)
+  codec.js                      # Deterministic #sim= encode/decode ('.' fields, '~' mid-run diffs)
   book.js                       # Structured Model Book sections rendered from PARAMS_V1
 
 web/js/ext/econSim/             # UI & map extension (lazy-loaded on click or #sim= presence)
-  index.js                      # Thin install(app): top button + #sim= hash key + lazy loader
+  index.js                      # Thin install(app): top button + #sim= pending-safe hash key + lazy loader
   brand.js                      # Single source of truth for product name, tagline, URL, disclaimer
-  session.js                    # Simulation state machine, autoplay scheduler, simView publisher
+  session.js                    # Simulation state machine, replay hydration, autoplay scheduler, simView publisher
   projection.js                 # Builds app.state.simView adapter from Trajectory[turn]
-  lenses.js                     # Builds rev-tagged Prosperity, Shortage, Trade Exposure lenses
+  lenses.js                     # Builds rev-tagged Prosperity, Shortage, Trade Exposure lenses (with sourceLine)
   overlays.js                   # Shortage pips overlay (z=95, snapshot: true)
   hud.js                        # Fixed sim strip (sparklines, pipeline queue, turn report, controls)
-  civics.js                     # Civ IV Civics modal + read-only Model Book tab
+  civics.js                     # Civ IV Civics modal (capture-phase Esc) + read-only Model Book tab
   waterfall.js                  # 8-bar exact growth-accounting SVG/HTML waterfall
-  shareCard.js                  # Registers share decorator for 1600×900 simulation cards
+  shareCard.js                  # Registers fail-closed share decorator & info.decorate(ctx, geom) painter
 
 web/css/econsim.css             # Injected lazily like advisors.css (advisors/index.js:44-51)
-web/data/macro_baseline.json    # Self-contained v0.1 fiscal/quintile/20-sector baseline (~5 KB)
-pipeline/build/macro.py         # Validator/check(web_dir) for macro_baseline.json against nation.json
-tests/test_macro.py             # Python unittest validating macro_baseline.json contract & sector keys
+web/data/macro_baseline.json    # Self-contained v0.1 fiscal/quintile/20-sector baseline (~5 KB, Wave 0)
+pipeline/build/macro.py         # Validator/check(web_dir) for macro_baseline.json against nation.json (Wave 1)
+tests/test_macro.py             # Python unittest validating macro_baseline.json contract & sector keys (Wave 1)
 tests/js/                       # Plain-ESM Node >= 22.7 test suite (run via `node --test tests/js/*.test.js`)
-  sim.test.js                   # Turn-0 identity, conservation, CBO tracking, balance, Laffer, fuzzing
-  regional.test.js              # State+AK_HI conservation, 524 CBSAs null-safety, hex projection
-  codec.test.js                 # Deterministic #sim= round-trip + replay tolerance
+  core_hooks.test.js            # Wave 0: macro_baseline, PARAMS_V1, api.js hash, lenses.js signed_pct
+  sim.test.js                   # Wave 1: zero-magic check, identities, CBO, balance, Laffer, fuzzing, perf
+  codec.test.js                 # Wave 1: #sim= round-trip + mid-run diffs
+  regional.test.js              # Wave 2: State+AK_HI conservation, 524 CBSAs null-safety, hex & trade tilt
 ```
 
-### 5.2 Core Hooks (Verified Line-Level Diff Budget: ~55 LOC across 7 Files)
+### 5.2 Core Hooks (Verified Line-Level Diff Budget: ~80–110 LOC across 6 Core Files in Wave 0)
 
 Baseline `app.data.{nation,states,cities,counties,lenses,trade}` is **never mutated**, and `state.cities` is **never cloned or re-sorted** (baseline city objects are identity keys in `world.js:97`, `main.js:66`, `banners.js:605`, and `advisors/core/data.js:209`). Instead, the session publishes `app.state.simView` (`null` when sim is off).
 
 | File | Exact Lines | Minimal Core Change | Trap Solved |
 |---|---|---|---|
-| `web/js/app/api.js` | `:68-197` (`createHashState`) | Preserve unclaimed non-core hash keys through `write()`/`format()` (captured on init & `applyCurrent`, dropped on `register`); add optional `history: true` flag to `register(key, {get, set, history})` excluding `history: false` keys from `sig()` (`:94`) & `hashSig()` (`:95-99`). | Prevents `main.js:1259`'s 350 ms write from erasing `#sim=` before extensions load; prevents 1 history entry per turn. |
-| `web/js/main.js` | `:120`, `:775-792`, `:1177` | `:120` cache key uses `${state.lens ? `${state.lens.id}@${state.lens.rev ?? 0}` : "terrain"}`; `:1177` `invalidate()` also calls `rebuildMinimap()`; `:775-792` add `app.registerShareDecorator(fn)` transforming `{ info, fileName }`. | Static map & minimap refresh under stable `lens.id` + incrementing `rev` (without leaking `@rev` into `#lens=`); sim share cards. |
-| `web/js/render/banners.js` | `:128-169`, `:613` | `measure(ctx, city, yields, nation, L, simView)` reads `population`, `growth`, `yields` through `simView?.city?.(city)` and checks `m.rev === rev` at `:133` (automatically invalidating sprite LRU at `:516`). Keep `:606` (`city.population < minPop`) on baseline order. | Eliminates stale banner sprites without mutating or re-sorting `state.cities`. |
+| `web/js/app/api.js` | `:68-197` (`createHashState`) | Preserve unclaimed non-core hash keys through `write()`/`format()` (captured on init & `applyCurrent`, dropped on `register`); support `register(key, {get, set, history = true})` excluding `history: false` keys from `sig()` (`:94`) & `hashSig()` (`:95-99`). | Prevents `main.js:1259`'s 350 ms write from erasing `#sim=` before extensions load; prevents 1 history entry per turn. |
+| `web/js/main.js` | `:120`, `:618-628`, `:775-792`, `:1177` | `:120` cache key uses `${state.lens ? `${state.lens.id}@${state.lens.rev ?? 0}` : "terrain"}`; `:618` omits lenses with `rev != null` from `#lens=` and `:626-628` preserves active rev-lenses on Back/Forward; `:1177` `invalidate()` calls `rebuildMinimap()`; `:775-792` adds `app.registerShareDecorator(fn)` with fail-closed `isSim` tagging. | Static cache & minimap refresh under stable `lens.id` + `rev`; prevents `#lens=sim-*` Back/Forward wipe; fail-closed share attribution. |
+| `web/js/render/banners.js` | `:128-169`, `:613` | `measure(ctx, city, yields, nation, L, simView)` reads `population`, `growth`, `yields` through `simView?.city?.(city)` and checks `m.rev === rev` at `:133` (invalidating sprite LRU at `:516`). Keeps `:606` (`city.population < minPop`) on baseline order. | Eliminates stale banner sprites without mutating or re-sorting `state.cities`. |
 | `web/js/ext/cityView/bannerFocus.js` | `:47` | Forward `simView: app.state.simView` in synthetic `st` passed to `drawBanners`. | Prevents City View `focusRect()` from thrashing `banners.js` `metrics`/sprite cache on every frame when open during sim. |
-| `web/js/ui/lenses.js` | `:20,:24`, `:184,:220` | Key `histCache` by `${lens.id}@${lens.rev ?? 0}` & `cat:${l.id}@${l.rev ?? 0}` (evict when `size > 64`); add `"signed_pct"` format case (and use `Math.abs(v)` in `:20,:24` so negative values format symmetrically as `+4.2%` / `−12.3%`). | Prevents frozen legend histograms across turns and asymmetric negative `%` formatting. |
-| `web/js/app/share.js` | `:61-185` (`composeImage`) | Support optional overrides on `info`: `{ title, subtitle, credit, site, badge, stats }`, defaulting to current Explore strings. | Clean brand separation and 5-stat sim strip on 1600×900 PNGs. |
-| `web/js/ext/index.js` | `:6` (`MODULES`) | Append `"./econSim/index.js"`. | Registers thin lazy-loading EconSim entry point. |
+| `web/js/ui/lenses.js` | `:15-28`, `:184,:202,:220` | Key `histCache` by `${lens.id}@${lens.rev ?? 0}` & `cat:${l.id}@${l.rev ?? 0}` (evict when `size > 64`); honor `lens.sourceLine` override in `sourceLine()`; add `case "signed_pct":` ONLY in `formatLensValue` without altering existing `pct`/`float` cases. | Prevents frozen histograms, prevents `"ACS 2024 5-year"` legend leak on sim lenses, keeps Explore formatting 100% unchanged. |
+| `web/js/app/share.js` | `:61-185` (`composeImage`) | Support optional `info.{title, subtitle, credit, site, badge, decorate(ctx, geom)}` with exact current Explore defaults; **fail closed** (throw/abort before drawing) if `info.isSim && !info.simClaimed`. | Guarantees simulated maps can never render a Karpathy-branded or Census-credited PNG; gives `shareCard.js` full 5-stat strip control. |
 
-**Explicitly Untouched in v0.1:** `ui/topbar.js` (never re-call `renderTopbar` — it stacks `ResizeObserver`s), `ui/yieldReport.js` (stays on baseline; `#yields` reports remain baseline Explorer), `ext/advisors/core/data.js` (baseline memos stay valid; Advisors display a "2025 baseline" chip), `ext/cityView/index.js`, `ui/pedia.js`, and `render/art/city.js`.
+*(Note: `web/js/ext/index.js` is left untouched in Wave 0 so Explore boots with zero missing-module errors until Wave 1/2 lands `web/js/ext/econSim/index.js`.)*
 
-**Explore-Mode Zero-Regression Guarantee:** When the simulation is closed, `app.state.simView === null` and `lens.rev` is `undefined` (`0`). Every core hook takes its original branch; neither `macro_baseline.json` nor `web/js/sim/*` is fetched until the user clicks **Simulate** or opens a `#sim=` link.
+**Explicitly Untouched in v0.1:** `ui/topbar.js` (never re-call `renderTopbar` — it stacks `ResizeObserver`s), `ui/yieldReport.js` (stays on baseline), `ext/advisors/core/data.js` (baseline memos stay valid; Advisors display a "2025 baseline" chip), `ext/cityView/index.js`, `ui/pedia.js`, and `render/art/city.js`.
 
-### 5.3 Frozen Module Contracts (Wave 1 / Wave 2 Interface Boundary)
+**Explore-Mode Zero-Regression Guarantee:** When the simulation is closed, `app.state.simView === null` and `lens.rev` is `undefined` (`0`). Every core hook takes its exact original branch; neither `macro_baseline.json` nor `web/js/sim/*` is fetched until the user clicks **Simulate** or opens a `#sim=` link.
 
-All parallel workers in Waves 1 and 2 build strictly against these contracts:
+### 5.3 Frozen Module Contracts (Committed in `web/js/sim/types.js`)
+
+All parallel workers in Waves 1 and 2 build strictly against `web/js/sim/types.js` and `web/js/sim/params.js`:
 
 ```js
 /**
  * @typedef {"private"|"mixed"|"state_led"|"command"} OwnershipCivic
  * @typedef {"market"|"targeted_caps"|"general_controls"} PricesCivic
  * @typedef {"independent_fed"|"accommodating_fed"|"treasury_directed"} MoneyCivic
+ * @typedef {"status_quo"|"free_market"|"nordic_model"|"tariff_wall"|"state_socialism"|"command_economy"} PresetId
+ * @typedef {"sq"|"fm"|"nd"|"tw"|"ss"|"cm"} PresetCode
+ * @typedef {"prosperity"|"shortage"|"trade_exposure"} SimLensMetric
  *
  * @typedef {Object} PolicyPackage
  * @property {OwnershipCivic} ownership
  * @property {PricesCivic} prices
  * @property {MoneyCivic} money
- * @property {number} labor_tax        // 0.10 .. 0.60
- * @property {number} corp_tax         // 0.05 .. 0.55
- * @property {number} consumption_tax  // 0.00 .. 0.30
- * @property {number} transfers        // 0.06 .. 0.24 (share of GDP)
- * @property {number} public_invest    // 0.02 .. 0.12 (share of GDP)
- * @property {number} tariff_rate      // 0.00 .. 0.60
+ * @property {number} labor_tax        // 0.10 .. 0.60 (step 0.01)
+ * @property {number} corp_tax         // 0.05 .. 0.55 (step 0.01)
+ * @property {number} consumption_tax  // 0.00 .. 0.30 (step 0.01)
+ * @property {number} transfers        // 0.06 .. 0.24 (step 0.005)
+ * @property {number} public_invest    // 0.02 .. 0.12 (step 0.005)
+ * @property {number} tariff_rate      // 0.00 .. 0.60 (step 0.01)
  *
- * // Schedule maps turn index (0 = initial policy applied for Turn 0->1, k = policy change starting Turn k->k+1)
  * @typedef {Array<{ turn: number, policy: PolicyPackage }>} PolicySchedule
  *
  * @typedef {Object} ParamSpec
- * @property {number} value
- * @property {[number, number]} range
- * @property {"cited"|"calibrated"} basis
+ * @property {number} value            // strictly scalar number (no arrays)
+ * @property {[number, number]} range  // [min, max] containing value
+ * @property {"cited"|"calibrated"|"assumption"} basis
  * @property {string} unit
  * @property {string} label
+ * @property {string} group
  * @property {string} cite
  *
- * // Exact 8-channel log-decomposition: sum(values) === ln(Y_pol / Y_sq) within < 1e-12
+ * @typedef {Object} BaselineData
+ * @property {number} year0                       // 2025
+ * @property {number} gdp0                        // USD (nation.nation.gdp)
+ * @property {number} pop0
+ * @property {number} employed0
+ * @property {number} unemp0
+ * @property {Float64Array} sectorGdp0            // length 20, ordered by SECTOR_KEYS
+ * @property {Float64Array} sectorGdpShares0      // length 20, sums to 1.0
+ * @property {Float64Array} sectorJobShares0      // length 20, sums to 1.0
+ * @property {Float64Array} sectorAlphaK          // length 20
+ * @property {Float64Array} sectorImportInput     // length 20
+ * @property {Float64Array} sectorImportComp      // length 20
+ * @property {Float64Array} sectorExportShare     // length 20
+ * @property {Float64Array} sectorRetalWeight     // length 20
+ * @property {Float64Array} sectorSoeWeight       // length 20
+ * @property {Float64Array} sectorPriceCapWeight  // length 20
+ * @property {Float64Array} sectorCycBeta         // length 20
+ * @property {object} macro                       // normalized baseline_2025 + tax_bases_pct_gdp + quintiles
+ * @property {object} [regional]                  // optional precomputed state/city/cell TypedArrays (regional.js)
+ *
  * @typedef {Object} WaterfallChannels
  * @property {number} tech        // Δln(A_tech)
  * @property {number} ownership   // Δln(Ω_own)
@@ -434,74 +501,88 @@ All parallel workers in Waves 1 and 2 build strictly against these contracts:
  * @property {number} labor       // (1 - α) * Δln(h * L_pot)
  * @property {number} demand      // Δgap
  *
+ * @typedef {Object} TomorrowParts
+ * @property {number} potentialOutput   // (Y_pot_hat / N_hat)
+ * @property {number} debtFactor        // exp(-w1*max(0, b-1) - w2*max(0, b-1.45)^2)
+ * @property {number} stabilityFactor   // 1 / (1 + w3*max(0, pi_e-0.02) + w4*d_t)
+ *
  * @typedef {Object} PipelineItem
- * @property {string} id          // e.g. "onshoring", "soe_transition", "inflation_passthrough"
- * @property {string} label       // e.g. "Domestic onshoring"
- * @property {number} turnsLeft   // 0 = arriving now, >0 = turns remaining
+ * @property {string} id
+ * @property {string} label
+ * @property {number} turnsLeft
  * @property {"positive"|"negative"|"mixed"} tone
  *
  * @typedef {Object} NationalTurnState
- * @property {number} turn                 // 0 .. horizon
- * @property {number} year                 // 2025 + turn
- * @property {number} gdp                  // real GDP (2025 USD)
- * @property {number} gdpPot               // real potential GDP (2025 USD)
+ * @property {number} turn
+ * @property {number} year
+ * @property {number} gdp
+ * @property {number} gdpPot
+ * @property {number} gdpHat
  * @property {number} population
+ * @property {number} popHat
  * @property {number} employed
- * @property {number} unemployment         // 0..1
- * @property {number} hoursHat             // h_t / h_0
- * @property {number} gdpPerHourHat        // (Y_t / (L_t*h_t)) / base
- * @property {number} todayMed             // shortage-adjusted real median purchasing power index (1.0 at t=0)
- * @property {number} todayQ1              // shortage-adjusted bottom-quintile purchasing power index (1.0 at t=0)
- * @property {number} paperMed             // unadjusted paper median purchasing power index
- * @property {number} tomorrow             // forward prosperity index (1.0 at t=0)
- * @property {number} inflationMkt         // true market inflation rate (fraction)
- * @property {number} inflationOff         // official reported CPI inflation (fraction)
- * @property {number} inflationExp         // expected inflation (fraction)
- * @property {number} policyRate           // nominal central bank rate
- * @property {number} realRate10y          // real 10-year Treasury yield
- * @property {number} debtGdp              // public debt / nominal GDP
- * @property {number} deficitGdp           // fiscal deficit / nominal GDP (>0 = deficit)
+ * @property {number} unemployment
+ * @property {number} hoursHat             // per-worker hours hat h_t / h_0
+ * @property {number} totalHoursHat        // (employed / employed0) * hoursHat
+ * @property {number} gdpPerHourHat        // gdpHat / totalHoursHat (exact product identity)
+ * @property {number} todayMed             // shortage- & inflation-adjusted median real purchasing power (1.0 at t=0)
+ * @property {number} todayQ1              // bottom-20% real purchasing power (1.0 at t=0)
+ * @property {number} paperMed             // pre-shortage paper median real purchasing power
+ * @property {number} tomorrow             // potentialOutput * debtFactor * stabilityFactor
+ * @property {TomorrowParts} tomorrowParts
+ * @property {number} inflationMkt
+ * @property {number} inflationOff
+ * @property {number} inflationExp
+ * @property {number} policyRate
+ * @property {number} realRate10y
+ * @property {number} debtGdp
+ * @property {number} deficitGdp
  * @property {number} revenuesGdp
  * @property {number} outlaysGdp
- * @property {number} shortage             // S_t in [0, 1]
- * @property {number} repressedGap         // d_t in [0, 0.55]
- * @property {number} outputGap            // gap_t in [-0.15, +0.04]
- * @property {number} thetaSoe             // effective SOE share
- * @property {number} kpHat                // private capital hat
- * @property {number} kgHat                // public capital hat
- * @property {number} importsHat           // real imports hat
- * @property {number} exportsHat           // real exports hat
- * @property {Float64Array} sectorHats     // length 20, ordered by SECTOR_KEYS
+ * @property {number} shortage
+ * @property {number} repressedGap
+ * @property {number} outputGap
+ * @property {number} thetaSoe
+ * @property {number} kpHat
+ * @property {number} kgHat
+ * @property {number} importsHat
+ * @property {number} exportsHat
+ * @property {Float64Array} sectorHats     // length 20, real sector output hats Y_{i,t}/Y_{i,0}
  * @property {Float64Array} sectorGdp      // length 20, sums identically to gdp
+ * @property {Float64Array} sectorEmpHats  // length 20, sector employment hats L_{i,t}/L_{i,0}
  * @property {Float64Array} quintileToday  // length 5 (Q1..Q5)
- * @property {WaterfallChannels} waterfallVsSq  // exact log-diff vs Status Quo in same year
- * @property {WaterfallChannels} waterfallStep  // exact log-diff vs Turn t-1
+ * @property {WaterfallChannels} waterfallVsSq
+ * @property {WaterfallChannels} waterfallStep
  * @property {PipelineItem[]} pipeline
- * @property {string[]} drivers            // top 3 plain-language turn report lines
+ * @property {string[]} drivers
  *
  * @typedef {Object} Trajectory
  * @property {string} modelVersion         // "PARAMS_V1"
- * @property {string} presetId             // preset key or "custom"
+ * @property {string} presetId             // PresetId | "custom"
  * @property {PolicySchedule} schedule
- * @property {number} horizon              // e.g. 10 or 20
- * @property {NationalTurnState[]} turns   // length horizon + 1 (active policy)
- * @property {NationalTurnState[]} sqTurns // length horizon + 1 (same-year Status Quo counterfactual)
+ * @property {number} horizon
+ * @property {NationalTurnState[]} turns
+ * @property {NationalTurnState[]} sqTurns
  *
- * // Main entry point (web/js/sim/engine.js):
- * // run(baseline, schedule, { horizon = 10, presetId = "custom", params = PARAMS_V1 } = {}) → Trajectory
+ * // Codec contract (web/js/sim/codec.js):
+ * // encodeSimHash({ presetId, schedule, turn, lens? }) → string   (e.g. "1.nd.10" or "1.c.<steps>.10.pr~4.<steps>")
+ * // decodeSimHash(raw) → { version, presetId, schedule, turn, lens } | null
+ *
+ * // Model Book contract (web/js/sim/book.js):
+ * // buildModelBook(params = PARAMS_V1) → Array<{ id, title, summary, equations: string[], params: Array<{key} & ParamSpec> }>
  *
  * // Published on app.state.simView while simulation is active (null when closed):
  * @typedef {Object} SimView
- * @property {number} rev                  // monotonic integer > 0, increments every turn/policy update
- * @property {number} turn                 // current displayed turn (0..horizon)
- * @property {number} year                 // 2025 + turn
+ * @property {number} rev
+ * @property {number} turn
+ * @property {number} year
  * @property {string} presetId
  * @property {PolicyPackage} policy
  * @property {NationalTurnState} nation
  * @property {NationalTurnState} sqNation
  * @property {(city: object) => ({ population: number, growth: number, gdp: number, gdpVsSq: number, shortage: number, yields: object } | null)} city
  * @property {(stateIdx: number) => ({ population: number, gdp: number, gdpVsSq: number, shortage: number } | null)} state
- * @property {(metric: "prosperity"|"shortage"|"trade_exposure") => (Array<number|null>)} cells // length world.grid.size (10530)
+ * @property {(metric: SimLensMetric) => (Array<number|null>)} cells
  */
 ```
 
@@ -519,21 +600,21 @@ All parallel workers in Waves 1 and 2 build strictly against these contracts:
 
 | Phase | Codename | Scope & Headline Deliverables |
 |---|---|---|
-| **v0.1 (MVP)** | *"One Nation, Six Regimes"* | Dynamic 20-sector national engine (8 balanced channels) + shift-share regional incidence + FAF5 trade tilt; 9 Civ IV controls + 6 presets; `Today`/`Tomorrow` + `Bottom 20%` + `GDP/hr` vs `Hours`; exact 8-bar waterfall + pipeline queue + 3-line turn report; 3 lenses (`Prosperity`, `Shortage`, `Trade Exposure`); banner projection + shortage pips overlay (`z=95`); read-only Model Book; upgraded 1600×900 Share Card + deterministic `#sim=` replay URL + Play 10 Years autoplay; full `node --test` + Python `macro_baseline` test suites. |
+| **v0.1 (MVP)** | *"One Nation, Six Regimes"* | Dynamic 20-sector national engine (8 balanced channels) + shift-share regional incidence + FAF5 trade tilt; 9 Civ IV controls + 6 presets; `Today`/`Tomorrow` (decomposed) + `Bottom 20%` + `GDP/hr` vs `Total Hours`; exact 8-bar waterfall + pipeline queue + 3-line turn report; 3 sim-only lenses (`Prosperity`, `Shortage`, `Trade Exposure`); banner projection + shortage pips overlay (`z=95`); read-only Model Book; fail-closed 1600×900 Share Card + deterministic `#sim=` replay URL + Play 10 Years autoplay; full `node --test` + Python `macro_baseline` test suites. |
 | **v0.2** | *"Depth & Polish"* | Domestic interstate/inter-metro migration; tweakable Model Book elasticity dials (flagged `"Custom Rules"` on share cards); per-turn Advisor one-liners (reusing `advisors/index.js` emblems/roles) + sim columns in Explorer (`data.js:addFields`); City View simulated projection; Shapley run-level policy attribution; scaled port glyphs by import volume; Labour Civic column; swipe-divider A/B map compare; Playwright browser E2E CI. |
 | **v0.5** | *"Scenario Lab & Federalism"* | State-by-state policy packages (California vs. Texas vs. Florida experiments + interstate capital/labor migration); Housing & Land Civic column (with calibrated supply elasticity proxy); deterministic threshold crisis events (bond-market revolt, rationing queues); seeded external shocks (oil shock, pandemic, productivity boom); Alaska & Hawaii hex insets (ported cleanly in `geo.py`/`world.py`). |
 | **v1.0** | *"Flagship Launch"* | Economist-reviewed parameter sign-off; custom landing page + static OG preview cards per preset for X links; curated scenario gallery; mobile/phone responsive HUD polish. |
 
 **Explicit v0.1 Non-Goals:** Inter-state migration, wealth tax / top surtax, Labour & Housing civic columns, state-level federalism, random events, split-screen compare, Advisors/City View simulated projections, Alaska/Hawaii map insets, mobile phone HUD polish, Playwright/npm.
 
-### 6.2 v0.1 Wave Execution Plan (Clean File Ownership)
+### 6.2 v0.1 Wave Execution Plan (Zero File-Ownership Collisions)
 
-| Wave | Mode | Workstreams & Owned Files | Gate to Advance |
+| Wave | Mode | Workstreams & Exclusive File Ownership | Gate to Advance |
 |---|---|---|---|
-| **Wave 0** | Serial (1 worker) | Apply the ~55 LOC core hooks across `api.js`, `main.js`, `banners.js`, `bannerFocus.js`, `lenses.js`, `share.js`, `ext/index.js` (stubbed/guarded so missing `econSim` is harmless). Confirm Explore mode zero regressions. | Existing `mp4.test.js` + `pipeline check` green; cold-load `#sim=test` preserved in browser; Explore mode byte-identical behavior with `simView = null`. |
-| **Wave 1** | Parallel (3 workers) | **W1-Data:** `web/data/macro_baseline.json`, `pipeline/build/macro.py`, `tests/test_macro.py`.<br>**W1-Engine:** `web/js/sim/{params,presets,baseline,mechanisms,engine,codec,book}.js` + `tests/js/{sim,codec}.test.js`.<br>**W1-UI Shell:** `web/js/ext/econSim/{index,brand,session,hud,civics,waterfall}.js` + `web/css/econsim.css` wired against a mock `Trajectory`. | `py -m pipeline check` (0 FAIL), `py -m unittest tests/test_macro.py` green, `node --test tests/js/*.test.js` 100% green including all CBO, balance, Laffer, and `< 5 ms` perf assertions. |
-| **Wave 2** | Parallel (3 workers) | **W2-Regional:** `web/js/sim/regional.js`, `web/js/ext/econSim/{projection,lenses}.js`, `tests/js/regional.test.js`.<br>**W2-Overlays & Integration:** `web/js/ext/econSim/overlays.js`, wire real `engine.js` + `regional.js` into `session.js`/`hud.js`/`civics.js`.<br>**W2-Share & Replay:** `web/js/ext/econSim/shareCard.js`, wire `#sim=` cold-load replay + autoplay pacing. | All unit/integration tests green; live browser smoke of all 6 presets, 3 lenses, City View/Advisors coexistence, `#sim=` cold-reload replay, and 1600×900 PNG download. |
-| **Wave 3** | Verification & Polish | Calibration sanity pass; Model Book copy polish; **2 independent adversarial reviews** (Left-leaning macro skeptic checking Nordic/Demand/Public-Cap fairness + Trade economist checking FAF5/Tariff pass-through); `app.stats()` render timing benchmark; final branding pass in `brand.js` & `web/index.html`. | Zero blockers from red-team reviewers; static render & autoplay timing verified; clean `git diff v0.0-karpathy-baseline` audit. |
+| **Wave 0** | Serial (1 worker) | `docs/PLAN_AND_ROADMAP.md`, `web/data/macro_baseline.json`, `web/js/sim/{params,types}.js`, 6 core hook files (`api.js`, `main.js`, `banners.js`, `bannerFocus.js`, `lenses.js`, `share.js`), `tests/js/core_hooks.test.js`. *(Leaves `ext/index.js` untouched until Wave 1/2.)* | `node --test tests/js/core_hooks.test.js` + `mp4.test.js` green; `py -m pipeline check` 51 pass / 0 fail; Explore mode zero regression. |
+| **Wave 1** | Parallel (3 workers) | **W1-Data:** `pipeline/build/macro.py`, `tests/test_macro.py` (validates Wave 0 `macro_baseline.json` against `nation.json`).<br>**W1-Engine:** `web/js/sim/{baseline,mechanisms,engine,codec,book}.js` + `tests/js/{sim,codec}.test.js`. *(Produces 6-preset Year-1/5/10 sign-off table for Prosperity lens ramp!)*<br>**W1-UI Shell:** `web/js/ext/econSim/{index,brand,hud,civics,waterfall}.js`, `web/css/econsim.css` (wired against a mock `Trajectory` + `session` stub contract). | `py -m pipeline check` (0 FAIL), `py -m unittest tests/test_macro.py` green, `node --test tests/js/{core_hooks,sim,codec}.test.js` 100% green including zero-magic-literal, CBO, balance, Laffer, and `< 5 ms` perf checks; human sign-off on 6-preset table & Prosperity domain. |
+| **Wave 2** | Parallel (3 workers) | **W2-Regional:** `web/js/sim/regional.js`, `web/js/ext/econSim/{projection,lenses}.js`, `tests/js/regional.test.js`.<br>**W2-Integration:** `web/js/ext/econSim/{session,overlays}.js`, `web/js/ext/index.js`, wire real `engine.js` + `regional.js` + `#sim=` cold-load replay + autoplay pacing into `hud.js`/`civics.js`.<br>**W2-Share:** `web/js/ext/econSim/shareCard.js` ONLY (pure `registerShareDecorator` + `info.decorate(ctx, geom)` painter; zero edits to `session.js`). | All `tests/js/*.test.js` green (incl. `regional.test.js` exact conservation & trade-tilt ordering); live browser smoke of all 6 presets, 3 lenses, City View/Advisors coexistence, `#sim=` cold-reload replay, and fail-closed 1600×900 PNG download. |
+| **Wave 3** | Verification & Polish | Calibration sanity pass; Model Book copy polish; **primary literature citation verification** (any unverified `"cited"` entry automatically downgraded to `"calibrated"`); **2 independent adversarial reviews** (Left-leaning macro skeptic checking Nordic/Demand/Public-Cap fairness + Trade economist checking FAF5/Tariff pass-through); `app.stats()` render timing benchmark; final branding pass in `brand.js` & `web/index.html`. | Zero blockers from red-team reviewers; all citations verified or downgraded; static render & autoplay timing verified; Explore before/after PNG regression check; clean `git diff v0.0-karpathy-baseline` audit. |
 
 ---
 
@@ -541,7 +622,7 @@ All parallel workers in Waves 1 and 2 build strictly against these contracts:
 
 1. **Product Name & Hosting URL (`web/js/ext/econSim/brand.js` + `web/index.html`):**  
    Choose final simulator title, short tagline, and hosting URL before sharing any PNGs or links on X so `karpathy.ai/usaciv` and *"atlas of the real economy"* never appear on simulation outputs. (v0.1 ships placeholder config isolated in `brand.js`.)
-2. **Primary Literature Verification & External Economist Sign-Off (Pre-X Launch):**  
-   Verify every `"basis": "cited"` entry in `PARAMS_V1` directly against its published table/page and budget one independent economist review prior to public X announcement.
+2. **External Economist Sign-Off (Pre-X Launch):**  
+   After Wave 3's internal citation audit and adversarial reviews, budget one independent external macroeconomist review before public launch on X.
 3. **Optional Upstream Windows Test Fix (User-Gated):**  
    `pipeline/__main__.py:131` (`>=` vs `>` mtime check causing `tests/test_builders.py:test_staleness` to fail on Windows NTFS) and `uv.lock` regeneration from earlier `uv run` can be addressed in a dedicated housekeeping commit if the user approves touching baseline pipeline files.
