@@ -46,8 +46,17 @@ export function renderToCanvas(target, cam, w, state, nation, opts = {}) {
   const hitsOut = {};
   const app = opts.app ?? null;
   drawStatic(ctx, vp, w, {
-    lens: state.lens, showResources: state.showResources, resourceFilter: state.resourceFilter, selectedCity: state.selectedCity, hits: hitsOut,
-    layers: opts.staticLayers || [], app, snapshot: true,
+    lens: opts.lens !== undefined ? opts.lens : state.lens,
+    showResources: state.showResources,
+    resourceFilter: state.resourceFilter,
+    selectedCity: state.selectedCity,
+    hits: hitsOut,
+    layers: opts.staticLayers || [],
+    app,
+    snapshot: true,
+    colors: opts.colors,
+    dim: opts.dim,
+    simView: opts.simView !== undefined ? opts.simView : (state.simView ?? null),
   });
 
   const s = tmp.scale;

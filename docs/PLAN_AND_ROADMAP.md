@@ -665,6 +665,28 @@ Per the logged-diff calibration guardrail, all 14 refinements signed off after W
 | `command_economy` | Y5 | -52.1% | -38.3% | -22.3% | -69.3% | -52.6% | -80.6% | 11.5% | 193.8% | 45.5% |
 | `command_economy` | Y10 | -63.9% | -53.5% | -22.5% | -81.2% | -71.1% | -87.4% | 66.6% | 178.7% | 48.2% |
 
+### 6.4 `v0.2.0` ("Depth & Polish") Release Log (`PARAMS_V2`)
+
+Shipped as a backward-compatible evolution over `v0.1.0` (`v01_golden.json` bitwise identity `maxAbsDiff = 0.0` for all 6 frozen v0.1 presets and `status_quo`/`free_market`/`tariff_wall` under default `PARAMS_V2`), verified across **92/92 Node ESM tests**, **51/51 `py -m pipeline check`**, **0 CRLF**, and live Docker headless Edge QA (**0 page/console/HTTP errors**):
+
+- **4th Civic Column (`CIVICS.labour`) & `PARAMS_V2` Registry (`web/js/sim/{params,mechanisms,engine}.js`):** Added mutually exclusive `At-Will Market` (`flexible_market`), `Sectoral Bargaining` (`collective_bargaining`), and `Strict Job Protection` (`rigid_mandates`) transitioning with `labour_halflife_yr = 1.5`, driving structural NAIRU, reallocation TFP (`omegaLab` folded into exact 8-channel `< 1e-15` waterfall), and zero-sum pre-tax quintile wage compression + Q1 insider-outsider incidence (`142` scalar params, `0` dead keys, strictly `3` `"cited"` + `139` `"calibrated"`).
+- **Zero-Sum Domestic Migration & City/State Micro Incidence (`web/js/sim/{baseline,regional}.js`, `web/js/ext/econSim/{projection,placeCard,mapCues}.js`, `web/js/ext/cityView/*`):** Cumulative Rosen–Roback interstate/inter-metro migration (`|sum49 + AK_HI| < 1e-10`, `|sum524 + rural| === 0`), Turn-0-exact micro projections (`gdp`, `population`, `employed`, `unemployment`, `median_income`, `median_rent`, `home_value`, `rent_burden`, `gdp_by_industry`) preserving null masking on the 4 null-employed micros and BEA withheld/negative agriculture cells, in-place `.es-place` Place Card (`panel:render` hook), scroll-preserving live City View overlay (`2025 BASELINE` medal eyebrow + simulated source footers), and zoomed-in footprint borders, distress hatch, migration chevrons, and collision-culled port callout pills (`±X% vs '25`).
+- **Advisors Council Medallions & Explorer Sim Columns (`web/js/sim/council.js`, `web/js/ext/advisors/{core/data.js,views/explorer.js}`, `web/js/ext/econSim/hud.js`):** Full-row clickable Council one-liners using the 6 shipped advisor medallions (`economy`, `commerce`, `people`, `prosperity`, `knowledge`, `energy`) and live `syncSimFields` injection of 5 `lens: null` Explorer columns (`sim_gdp_vs_sq`, `sim_shortage`, `sim_net_mig`, `sim_unemp`, `sim_rent_vs_sq`) on States & Metros only (never Counties), removed cleanly on Exit.
+- **10 Tweakable Model Book Dials & 3-Mode Waterfall / 4-Pillar Shapley Drawer (`web/js/sim/{shapley,book}.js`, `web/js/ext/econSim/{dials,civics,waterfall}.js`):** Interactive elasticity sliders with violet `Custom` / `Custom Rules (N)` badges, live `"cited" → "custom"` provenance downgrade (`3 → 2` when overriding `debt_yield_slope`), `#sim=2.…!rules` persistence (`parseRulesSig(formatRulesSig(...))` canonical snapping), and a 3-mode drawer (`By channel` `log pts` | `By policy pillar` exact 16-coalition Shapley `< 1e-12` residual across `GDP / Today (Med) / Tomorrow`, lazily skipped when hidden | `This year` YoY step).
+- **Swipe-Divider Split View, `sim-growth` Lens, `sim2` Codec & Compare Share Card (`web/js/sim/codec.js`, `web/js/ext/econSim/{splitView,lenses,shareCard,brand,session}.js`):** Zero-jank canvas clip Split View (`#sim=2.cm.10.gr*fm`, draggable gold divider `15%–85%`, A/B plaques, HUD `B` sub-lines, A-vs-B legend subtitle, refused cleanly inside City View), 1600×900 fail-closed Split Share Card PNG + `isSim === false` Explore-lens baseline badge, and backward-compatible `#sim=1.…` legacy replay preserving `v1 link` across dial edits and Share Cards.
+- **Wave 3 Red-Team Closeout (Carbon `#114`, Fable 5.2 CLI `#117` B1–B2 & S1–S14, `tooling-ops` `#113`):** Corrected `debt_yield_slope` citation to `Laubach (2009), JEEA 7(4), 858–885`; preserved `isV1Legacy` across `applyRules()` and Share Card badges; enforced strict `rulesSig` string validation in `createSimView`; added `labour_civic` + Command ceiling (`pc_gap_max`, `gap_max`) disclosures; added port pill collision culling + `±X% vs '25` labels; lifted dial `"Default"` label cleanly above tick line and tightened modal title to `"Model Book — Rules & Sources"`; fixed capture-phase modal key handling so Model Book keyboard scrolling works without panning the map.
+
+**Verified v0.2 6-Preset Year 10 Summary (Active Policy vs. Same-Year Status Quo, `PARAMS_V2`):**
+
+| Preset (v0.2 Year 10 vs SQ) | Labour Civic | GDP | GDP/hr | Today Med | Today Q1 | Tomorrow | Infl | Unemp | Debt/GDP | Shortage | Shapley |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `status_quo` | `flexible_market` | +0.0% | +0.0% | +0.0% | +0.0% | +0.0% | 2.0% | 4.9% | 119.5% | 0.0% | 0.34 ms |
+| `free_market` | `flexible_market` | +4.0% | +1.7% | +2.4% | -13.5% | +2.6% | 2.0% | 4.9% | 124.2% | 0.0% | 4.63 ms |
+| `nordic_model` | `collective_bargaining` | -7.0% | +4.7% | -12.5% | +19.9% | -3.3% | 2.0% | 5.4% | 106.3% | 0.0% | 5.95 ms |
+| `tariff_wall` | `flexible_market` | -2.4% | -2.4% | -4.7% | -5.8% | +2.7% | 2.0% | 4.9% | 102.6% | 0.0% | 3.96 ms |
+| `state_socialism` | `rigid_mandates` | -30.4% | -19.0% | -33.0% | -3.2% | -46.8% | 4.4% | 8.0% | 146.2% | 8.1% | 5.46 ms |
+| `command_economy` | `rigid_mandates` | -66.6% | -55.8% | -82.6% | -72.6% | -89.2% | 75.1% | 9.4% | 183.7% | 48.2% | 7.10 ms |
+
 ---
 
 ## 7. Open Decisions & Pre-Launch Checklist

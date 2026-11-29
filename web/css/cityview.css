@@ -428,3 +428,53 @@ button.cv-cmp-n:hover { color: #fff3cf; text-decoration-color: var(--gold); }
   .cv-tabs button { flex: 1 1 auto; padding: 5px 4px; }
   .cv-tabs button:not(.on) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
+
+/* ---------- EconSim live overlay inside City View (Explore untouched when .cv-sim is absent) ---------- */
+[data-cv-sim-banner]:empty { display: none; }
+.cv-sim-strip {
+  margin-top: 8px; padding: 7px 9px; border-radius: 5px;
+  background: linear-gradient(180deg, rgba(30, 46, 64, .92), rgba(14, 22, 32, .92));
+  border: 1px solid rgba(201, 164, 92, .62);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 185, .1);
+}
+.cv-sim-head {
+  font: 600 10.5px var(--serif); letter-spacing: .12em; text-transform: uppercase;
+  color: var(--gold-bright);
+}
+.cv-sim-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.cv-sim-chip {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 3px;
+  font: 600 10.5px var(--sans); font-variant-numeric: tabular-nums;
+  border: 1px solid rgba(201, 164, 92, .38); background: rgba(0, 0, 0, .3); color: var(--ink);
+}
+.cv-sim-chip.pos { border-color: rgba(100, 198, 168, .55); background: rgba(34, 102, 86, .3); color: #8ee8cc; }
+.cv-sim-chip.neg { border-color: rgba(232, 128, 104, .58); background: rgba(138, 48, 38, .32); color: #f6a48e; }
+.cv-sim-shortage {
+  margin-top: 6px; padding: 4px 7px; border-radius: 4px; font-size: 11px;
+  color: #f8cf7a; background: rgba(168, 108, 22, .25); border: 1px solid rgba(240, 182, 90, .65);
+}
+.cv-sim-shortage.severe {
+  color: #ffb2a6; background: rgba(170, 40, 36, .36); border-color: rgba(239, 116, 100, .82);
+}
+.cv-sim-delta {
+  display: inline-block; font: 600 10.5px var(--sans); font-variant-numeric: tabular-nums;
+  color: var(--ink-dim); margin-top: 1px;
+}
+.cv-sim-delta.pos { color: #8ee8cc; }
+.cv-sim-delta.neg { color: #f6a48e; }
+.cv-sim-ind-delta { font: 600 10px var(--sans); margin-left: 4px; font-variant-numeric: tabular-nums; }
+.cv-sim-ind-delta.pos { color: #8ee8cc; }
+.cv-sim-ind-delta.neg { color: #f6a48e; }
+.cv-dock.cv-sim .cv-ranks::before,
+.cv-dock.cv-sim #cv-districts h3::after,
+.cv-dock.cv-sim #cv-compare h3::after {
+  content: "2025 baseline";
+  flex: none; height: auto; background: rgba(0, 0, 0, .24);
+  font: 600 9.5px var(--sans); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ink-dim); padding: 1px 6px; border-radius: 3px;
+  border: 1px solid rgba(201, 164, 92, .24);
+}
+.cv-dock.cv-sim .cv-ranks { position: relative; padding-top: 18px; }
+.cv-dock.cv-sim .cv-ranks::before { position: absolute; top: 0; right: 0; }
+.cv-dock.cv-sim #cv-districts h3::after,
+.cv-dock.cv-sim #cv-compare h3::after { margin-left: auto; }

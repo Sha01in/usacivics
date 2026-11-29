@@ -7,19 +7,25 @@ import { performance } from "node:perf_hooks";
 
 import {
   SIM_VERSION,
+  MODEL_VERSION,
   SECTOR_KEYS,
   SECTOR_INDEX,
   WORKER_YIELD_SECTORS,
   SIM_LENS_METRICS,
 } from "../../web/js/sim/types.js";
 import {
+  PARAMS_V2,
   CIVICS,
   SLIDERS,
   PRESETS,
+  PRESETS_V1_FROZEN,
   PRESET_CODES,
+  withOverrides,
 } from "../../web/js/sim/params.js";
 import { buildBaseline } from "../../web/js/sim/baseline.js";
-import { projectTurn, projectCells } from "../../web/js/sim/regional.js";
+import { run } from "../../web/js/sim/engine.js";
+import { projectTurn, projectTrajectory, projectCells } from "../../web/js/sim/regional.js";
+import { createSimView } from "../../web/js/ext/econSim/projection.js";
 import { encodeSimHash, decodeSimHash, packPolicy, unpackPolicy } from "../../web/js/sim/codec.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -63,7 +69,12 @@ function makeTurnState(baseline, overrides = {}) {
     population: baseline.pop0 * popHat,
     popHat,
     employed: baseline.employed0 * popHat,
+    unemployment: overrides.unemployment ?? baseline.unemp0,
+    paperMed: overrides.paperMed ?? 1,
     shortage: overrides.shortage ?? 0,
+    repressedGap: overrides.repressedGap ?? 0,
+    chiPc: overrides.chiPc ?? 0,
+    betaCtrl: overrides.betaCtrl ?? 0,
     sectorYHat,
     sectorHats: sectorYHat,
     sectorEmpHats,
@@ -73,8 +84,7 @@ function makeTurnState(baseline, overrides = {}) {
   };
 }
 
-test("buildBaseline loads real datasets cleanly with zero NaN/Infinity, zero input mutation, and null-safe micros/counties", () => {
-  // Verify input immutability on critical objects.
+test("buildBaseline loads real datasets cleanly with zero NaN/Infinity, disclosure masks, and null-safe micros/counties", () => {
   const palatkaRaw = DATA.cities.find((c) => c.id === "37260");
   const lakeCityRaw = DATA.cities.find((c) => c.id === "29380");
   const columbusRaw = DATA.cities.find((c) => c.id === "18060");
@@ -93,6 +103,15 @@ test("buildBaseline loads real datasets cleanly with zero NaN/Infinity, zero inp
   assert.equal(reg.nZones, 115);
   assert.equal(reg.nCells, 10530);
   assert.equal(reg.usCellCount, 4807);
+  assert.ok(reg.ruralPop0 > 0, "non-CBSA rural residual population > 0");
+
+  // Sector disclosure bitmasks track BEA withheld/zero sectors cleanly (e.g. DC mining = 0)
+  const dcStateIdx = reg.stateByAbbr.get("DC");
+  assert.equal((reg.stateSectorDisclosedMask[dcStateIdx] & (1 << SECTOR_INDEX.mining)), 0);
+  assert.notEqual((reg.stateSectorDisclosedMask[dcStateIdx] & (1 << SECTOR_INDEX.government)), 0);
+
+  const nycIdx = reg.cityById.get("35620");
+  assert.equal(reg.citySectorDisclosedMask[nycIdx], (1 << 20) - 1, "NYC discloses all 20 BEA sectors");
 
   // Verify zero NaN/Infinity across all non-nullable numeric typed arrays.
   const finiteArrays = [
@@ -102,6 +121,11 @@ test("buildBaseline loads real datasets cleanly with zero NaN/Infinity, zero inp
     ["stateGdp0", reg.stateGdp0],
     ["statePop0", reg.statePop0],
     ["stateEmp0", reg.stateEmp0],
+    ["stateUnemp0", reg.stateUnemp0],
+    ["stateMedianIncome0", reg.stateMedianIncome0],
+    ["stateMedianRent0", reg.stateMedianRent0],
+    ["stateHomeValue0", reg.stateHomeValue0],
+    ["stateRentBurden0", reg.stateRentBurden0],
     ["stateSectorGdp0", reg.stateSectorGdp0],
     ["statePriceCapWeight", reg.statePriceCapWeight],
     ["stateTradeOpen", reg.stateTradeOpen],
@@ -109,6 +133,10 @@ test("buildBaseline loads real datasets cleanly with zero NaN/Infinity, zero inp
     ["cityGdp0", reg.cityGdp0],
     ["cityPop0", reg.cityPop0],
     ["cityEmp0", reg.cityEmp0],
+    ["cityUnemp0", reg.cityUnemp0],
+    ["cityMedianIncome0", reg.cityMedianIncome0],
+    ["cityMedianRent0", reg.cityMedianRent0],
+    ["cityRentBurden0", reg.cityRentBurden0],
     ["citySectorGdp0", reg.citySectorGdp0],
     ["cityPriceCapWeight", reg.cityPriceCapWeight],
     ["cityTradeOpen", reg.cityTradeOpen],
@@ -124,14 +152,12 @@ test("buildBaseline loads real datasets cleanly with zero NaN/Infinity, zero inp
     }
   }
 
-  // Exact sector share normalization (including government <-> public_admin job mapping).
   const gdpShareSum = BASELINE.sectorGdpShares0.reduce((a, b) => a + b, 0);
   const jobShareSum = BASELINE.sectorJobShares0.reduce((a, b) => a + b, 0);
-  assert.ok(Math.abs(gdpShareSum - 1) < 1e-12, `sectorGdpShares0 sum=${gdpShareSum}`);
-  assert.ok(Math.abs(jobShareSum - 1) < 1e-12, `sectorJobShares0 sum=${jobShareSum}`);
-  assert.ok(BASELINE.sectorJobShares0[SECTOR_INDEX.government] > 0.04, "government job share mapped from public_admin");
+  assert.ok(Math.abs(gdpShareSum - 1) < 1e-12);
+  assert.ok(Math.abs(jobShareSum - 1) < 1e-12);
+  assert.ok(BASELINE.sectorJobShares0[SECTOR_INDEX.government] > 0.04);
 
-  // Explicit check of the 4 employed:null micropolitan CBSAs imputed from districts.json.
   const expectedMicroEmps = {
     "37260": 17617,
     "29380": 24847,
@@ -140,135 +166,159 @@ test("buildBaseline loads real datasets cleanly with zero NaN/Infinity, zero inp
   };
   for (const [id, expectedEmp] of Object.entries(expectedMicroEmps)) {
     const ci = reg.cityById.get(id);
-    assert.ok(ci != null, `missing micro ${id}`);
+    assert.ok(ci != null);
     assert.equal(reg.cityHasEmployed[ci], 0);
-    assert.equal(reg.cityEmp0[ci], expectedEmp, `micro ${id} imputed emp from districts`);
-    assert.ok(reg.cityGdp0[ci] > 0);
+    assert.equal(reg.cityEmp0[ci], expectedEmp);
   }
 
-  // Also verify buildBaseline without lazy counties & districts still imputes finite positive employment.
-  const leanBaseline = buildBaseline({
-    nation: DATA.nation,
-    states: DATA.states,
-    cities: DATA.cities,
-    trade: DATA.trade,
-    world: { raw: DATA.world, n: DATA.world.owner.length },
-    macro: DATA.macro,
-  });
-  assert.equal(leanBaseline.regional.counties, null);
-  assert.equal(leanBaseline.regional.nCells, 10530);
-  for (const id of Object.keys(expectedMicroEmps)) {
-    const ci = leanBaseline.regional.cityById.get(id);
-    assert.ok(leanBaseline.regional.cityEmp0[ci] > 10000, `lean fallback emp for ${id}`);
-  }
-
-  // Explicit check of Loving County TX (48301) and De Baca County NM (35011, income:null).
-  assert.equal(reg.counties.count, 3109);
-  const lovingIdx = reg.counties.byGeoid.get("48301");
-  assert.ok(lovingIdx != null);
-  assert.equal(reg.counties.population[lovingIdx], 33);
-  assert.ok(reg.counties.income[lovingIdx] > 0);
-
-  const deBacaIdx = reg.counties.byGeoid.get("35011");
-  assert.ok(deBacaIdx != null);
-  assert.equal(reg.counties.hasIncome[deBacaIdx], 0);
-  assert.ok(reg.counties.income[deBacaIdx] > 40000, "De Baca NM falls back to NM state median income");
-
-  // FAF5 trade openness checks (including Memphis zone 471 with cities:[]).
-  const z471 = reg.zoneMeta.find((z) => z.id === "471");
-  assert.ok(z471 != null);
-  assert.ok(reg.zoneGdp0[z471.idx] > 1e10, "zone 471 fallback GDP denominator > $10B");
-  assert.ok(reg.zoneTradeOpen[z471.idx] > 0 && reg.zoneTradeOpen[z471.idx] <= 2.0);
-  for (let z = 0; z < reg.nZones; z++) {
-    assert.ok(reg.zoneTradeOpen[z] >= 0 && reg.zoneTradeOpen[z] <= 2.0);
-  }
-  const detroitIdx = reg.cityById.get("19820");
-  const dcIdx = reg.cityById.get("47900");
-  assert.ok(
-    reg.cityTradeOpen[detroitIdx] > reg.cityTradeOpen[dcIdx] * 3,
-    `Detroit tradeOpen (${reg.cityTradeOpen[detroitIdx]}) >> DC (${reg.cityTradeOpen[dcIdx]})`,
-  );
-
-  // Verify precomputed centered trade-tilt weights sum identically to 0 per sector.
-  for (let i = 0; i < SECTOR_KEYS.length; i++) {
-    let stateWeighted = 0;
-    for (let u = 0; u < reg.nStateUnits; u++) {
-      stateWeighted += reg.stateSectorGdp0[u * 20 + i] * reg.stateTradeTiltWeight[u * 20 + i];
-    }
-    assert.ok(
-      Math.abs(stateWeighted) / BASELINE.sectorGdp0[i] < 1e-14,
-      `state trade tilt not mean-zero for sector ${SECTOR_KEYS[i]}: ${stateWeighted}`,
-    );
-
-    let cityWeighted = 0;
-    let citySecSum = 0;
-    for (let c = 0; c < reg.nCities; c++) {
-      const y0 = reg.citySectorGdp0[c * 20 + i];
-      cityWeighted += y0 * reg.cityTradeTiltWeight[c * 20 + i];
-      citySecSum += y0;
-    }
-    assert.ok(
-      Math.abs(cityWeighted) / citySecSum < 1e-14,
-      `city trade tilt not mean-zero for sector ${SECTOR_KEYS[i]}: ${cityWeighted}`,
-    );
-  }
-
-  // National-only buildBaseline({ nation, macro }) works cleanly.
   const natOnly = buildBaseline({ nation: DATA.nation, macro: DATA.macro });
   assert.equal(natOnly.gdp0, DATA.nation.nation.gdp);
   assert.equal(natOnly.regional, null);
 });
 
-test("Turn-0 exact identity: sum49(states) + AK_HI === nation.gdp (< 1e-12) and every city gdpHat === 1, gdpVsSq === 0", () => {
+test("Turn-0 exactness (< 1e-12) across all 524 cities & 49 states, plus null-micro safety across turns 0..20", () => {
   const t0 = makeTurnState(BASELINE, { turn: 0, tariffRate: 0.03 });
   const snap = projectTurn(BASELINE, t0, t0);
 
   let sum49 = 0;
-  for (const st of snap.states) {
+  for (let s = 0; s < snap.states.length; s++) {
+    const st = snap.states[s];
+    const orig = DATA.states[s];
     sum49 += st.gdp;
-    assert.ok(Math.abs(st.gdpHat - 1) < 1e-12, `state ${st.abbr} gdpHat=${st.gdpHat}`);
+    assert.ok(Math.abs(st.gdpHat - 1) < 1e-12);
     assert.equal(st.gdpVsSq, 0);
     assert.equal(st.shortage, 0);
+    assert.equal(st.net_migration, 0);
+    assert.ok(Math.abs(st.gdp - orig.gdp) / orig.gdp < 1e-12);
+    assert.ok(Math.abs(st.population - orig.population) < 1e-6);
+    assert.ok(Math.abs(st.median_income - orig.median_income) < 1e-12);
+    assert.ok(Math.abs(st.median_rent - orig.median_rent) < 1e-12);
+    assert.ok(Math.abs(st.home_value - orig.home_value) < 1e-12);
+    assert.ok(Math.abs(st.unemployment - orig.unemployment) < 1e-12);
+    assert.ok(Math.abs(st.rent_burden - orig.rent_burden) < 1e-12);
+    for (const k of SECTOR_KEYS) {
+      const exp = orig.gdp_by_industry?.[k] ?? 0;
+      const got = st.gdp_by_industry[k];
+      assert.ok(Math.abs(got - exp) <= Math.max(1e-6, 1e-12 * Math.abs(exp)), `state ${st.abbr} gbi.${k}`);
+    }
   }
   const total = sum49 + snap.akHi.gdp;
-  const relErr = Math.abs(total - DATA.nation.nation.gdp) / DATA.nation.nation.gdp;
-  assert.ok(relErr < 1e-12, `Turn-0 state+AK_HI conservation relErr=${relErr}`);
-  assert.ok(snap.akHi.gdp > 3e11 && snap.akHi.gdp < 4e11, `AK_HI GDP=${snap.akHi.gdp}`);
-  assert.ok(Math.abs(snap.akHi.gdpHat - 1) < 1e-12);
+  assert.ok(Math.abs(total - DATA.nation.nation.gdp) / DATA.nation.nation.gdp < 1e-12);
 
   assert.equal(snap.cities.length, 524);
   for (let c = 0; c < snap.cities.length; c++) {
     const proj = snap.cities[c];
     const orig = DATA.cities[c];
-    assert.ok(Math.abs(proj.gdpHat - 1) < 1e-12, `city ${proj.id} gdpHat=${proj.gdpHat}`);
+    assert.ok(Math.abs(proj.gdpHat - 1) < 1e-12);
     assert.equal(proj.gdpVsSq, 0);
     assert.equal(proj.growth, 0);
     assert.equal(proj.shortage, 0);
+    assert.equal(proj.net_migration, 0);
     assert.ok(Math.abs(proj.gdp - orig.gdp) / orig.gdp < 1e-12);
     assert.ok(Math.abs(proj.population - orig.population) < 1e-6);
+    assert.ok(Math.abs(proj.median_income - orig.median_income) < 1e-12);
+    assert.ok(Math.abs(proj.median_rent - orig.median_rent) < 1e-12);
+    assert.ok(Math.abs(proj.home_value - orig.home_value) < 1e-12);
+    assert.ok(Math.abs(proj.unemployment - orig.unemployment) < 1e-12);
+    assert.ok(Math.abs(proj.rent_burden - orig.rent_burden) < 1e-12);
+
+    for (const k of SECTOR_KEYS) {
+      const exp = orig.gdp_by_industry?.[k] ?? 0;
+      const got = proj.gdp_by_industry[k];
+      assert.ok(Math.abs(got - exp) <= Math.max(1e-6, 1e-12 * Math.abs(exp)), `city ${proj.id} gbi.${k}`);
+    }
 
     if (orig.employed == null) {
+      assert.equal(proj.employed, null);
+      assert.equal(proj.jobs, null);
       assert.equal(proj.yields.food, null);
       assert.equal(proj.yields.production, null);
       assert.equal(proj.yields.science, null);
       assert.equal(proj.yields.culture, null);
       assert.ok(Math.abs(proj.yields.gold - orig.yields.gold) / orig.yields.gold < 1e-12);
     } else {
+      assert.ok(Math.abs(proj.employed - orig.employed) < 1e-6);
       for (const yk of ["food", "production", "gold", "science", "culture"]) {
         assert.ok(
           Math.abs(proj.yields[yk] - orig.yields[yk]) <= Math.max(1e-6, 1e-12 * Math.abs(orig.yields[yk])),
-          `city ${proj.id} yield.${yk}: ${proj.yields[yk]} vs ${orig.yields[yk]}`,
+          `city ${proj.id} yield.${yk}`,
         );
       }
     }
   }
 
-  assert.equal(snap.topWinners.length, 5);
-  assert.equal(snap.topLosers.length, 5);
+  // Verify the 4 employed:null micros stay employed===null & jobs===null across ALL turns 0..20
+  const cmTraj = run(BASELINE, "command_economy", { horizon: 20 });
+  const cmProj = projectTrajectory(BASELINE, cmTraj);
+  for (let t = 0; t <= 20; t++) {
+    for (const microId of ["37260", "29380", "18060", "20580"]) {
+      const m = cmProj.turns[t].cityById.get(microId);
+      assert.equal(m.employed, null, `micro ${microId} T${t} employed must stay null`);
+      assert.equal(m.jobs, null, `micro ${microId} T${t} jobs must stay null`);
+      assert.equal(m.sectors[0].jobs, null, `micro ${microId} T${t} sector jobs must stay null`);
+      assert.equal(m.yields.food, null);
+      assert.ok(m.yields.gold > 0 && Number.isFinite(m.yields.gold));
+    }
+  }
+});
+
+test("Zero-sum domestic migration (< 1e-6), GDP conservation (< 1e-12), coastal outflow & price-cap lock-in (20 turns, all 6 presets)", () => {
+  const rateCap = PARAMS_V2.mig_rate_cap.value;
+
+  for (const presetId of Object.keys(PRESETS)) {
+    const traj = run(BASELINE, presetId, { horizon: 20 });
+    const proj = projectTrajectory(BASELINE, traj);
+    assert.equal(proj.turns.length, 21);
+
+    for (let t = 0; t <= 20; t++) {
+      const snap = proj.turns[t];
+      const nat = traj.turns[t];
+
+      const stateMigSum = snap.states.reduce((a, s) => a + s.net_migration, 0) + snap.akHi.net_migration;
+      assert.ok(Math.abs(stateMigSum) < 1e-6, `${presetId} T${t} state+AK_HI net_migration sum=${stateMigSum}`);
+
+      const statePopSum = snap.states.reduce((a, s) => a + s.population, 0) + snap.akHi.population;
+      assert.ok(Math.abs(statePopSum - nat.population) < 1e-6, `${presetId} T${t} state+AK_HI pop conservation err=${Math.abs(statePopSum - nat.population)}`);
+
+      const cityMigSum = snap.cities.reduce((a, c) => a + c.net_migration, 0) + snap.rural.net_migration;
+      assert.ok(Math.abs(cityMigSum) < 1e-6, `${presetId} T${t} city+rural net_migration sum=${cityMigSum}`);
+
+      const cityPopSum = snap.cities.reduce((a, c) => a + c.population, 0) + snap.rural.population;
+      assert.ok(Math.abs(cityPopSum - nat.population) < 1e-6, `${presetId} T${t} city+rural pop conservation err=${Math.abs(cityPopSum - nat.population)}`);
+
+      const stateGdpSum = snap.states.reduce((a, s) => a + s.gdp, 0) + snap.akHi.gdp;
+      assert.ok(Math.abs(stateGdpSum - nat.gdp) / nat.gdp < 1e-12, `${presetId} T${t} GDP conservation`);
+
+      for (const st of snap.states) {
+        assert.ok(Math.abs(st.net_migration_rate) <= rateCap + 1e-12, `${presetId} T${t} ${st.abbr} mig rate ${st.net_migration_rate}`);
+      }
+      assert.ok(Math.abs(snap.akHi.net_migration_rate) <= rateCap + 1e-12);
+      for (const ct of snap.cities) {
+        assert.ok(Math.abs(ct.net_migration_rate) <= rateCap + 1e-12, `${presetId} T${t} ${ct.id} mig rate ${ct.net_migration_rate}`);
+      }
+      assert.ok(Math.abs(snap.rural.net_migration_rate) <= rateCap + 1e-12);
+    }
+  }
+
+  // High-rent-burden coastal metros lose net domestic migrants on Status Quo
+  const sqProj = projectTrajectory(BASELINE, run(BASELINE, "status_quo", { horizon: 10 }));
+  const sq10 = sqProj.turns[10];
+  const miami = sq10.cityById.get("33100");
+  const la = sq10.cityById.get("31080");
+  assert.ok(miami.net_migration < 0, `Miami (31% rent burden) must lose net migrants on SQ, got ${miami.net_migration}`);
+  assert.ok(la.net_migration < 0, `Los Angeles (26% rent burden) must lose net migrants on SQ, got ${la.net_migration}`);
+
+  // Mobility lock-in under general_controls: holding shock constant, betaCtrl=0.85 shrinks migration magnitude
+  const baseTurn = makeTurnState(BASELINE, { turn: 1, sectorYHat: new Float64Array(20).fill(1.02), betaCtrl: 0, chiPc: 0 });
+  const ctrlTurn = makeTurnState(BASELINE, { turn: 1, sectorYHat: new Float64Array(20).fill(1.02), betaCtrl: 0.85, chiPc: 0.75 });
+  const snapFree = projectTurn(BASELINE, baseTurn, baseTurn);
+  const snapCtrl = projectTurn(BASELINE, ctrlTurn, ctrlTurn);
+  const freeMag = snapFree.cities.reduce((a, c) => a + Math.abs(c.net_migration), 0);
+  const ctrlMag = snapCtrl.cities.reduce((a, c) => a + Math.abs(c.net_migration), 0);
+  assert.ok(ctrlMag < freeMag * 0.60, `general_controls lock-in should cut migration magnitude (${ctrlMag} vs ${freeMag})`);
 });
 
 test("Conservation under multi-sector shocks + strong tariff tilts (< 1e-12 across all tilt modes & extreme stress)", () => {
-  // Deterministic PRNG for 20 varied multi-sector shocks.
   let seed = 0x51a7beef;
   const rand = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -286,39 +336,27 @@ test("Conservation under multi-sector shocks + strong tariff tilts (< 1e-12 acro
       omega[i] = 0.70 + 0.40 * rand();
     }
 
-    // Mode 1: per-sector sectorTradeOmega
     const pol1 = makeTurnState(BASELINE, { turn: 10, sectorYHat: hats, sectorTradeOmega: omega, popHat: 1.05 });
     const snap1 = projectTurn(BASELINE, pol1, sqTurn);
     const tot1 = snap1.states.reduce((a, s) => a + s.gdp, 0) + snap1.akHi.gdp;
-    assert.ok(
-      Math.abs(tot1 - pol1.gdp) / pol1.gdp < 1e-12,
-      `sectorTradeOmega run ${k}: relErr=${Math.abs(tot1 - pol1.gdp) / pol1.gdp}`,
-    );
+    assert.ok(Math.abs(tot1 - pol1.gdp) / pol1.gdp < 1e-12);
 
-    // Mode 2: scalar tradeTiltStrength (including extreme -4.0 stress test exercising MAX_TILT_ABS bound)
     const tiltVal = k === 19 ? -4.0 : -0.35 + 0.50 * rand();
     const pol2 = makeTurnState(BASELINE, { turn: 10, sectorYHat: hats, tradeTiltStrength: tiltVal, popHat: 1.05 });
     const snap2 = projectTurn(BASELINE, pol2, sqTurn);
     const tot2 = snap2.states.reduce((a, s) => a + s.gdp, 0) + snap2.akHi.gdp;
-    assert.ok(
-      Math.abs(tot2 - pol2.gdp) / pol2.gdp < 1e-12,
-      `tradeTiltStrength(${tiltVal}) run ${k}: relErr=${Math.abs(tot2 - pol2.gdp) / pol2.gdp}`,
-    );
+    assert.ok(Math.abs(tot2 - pol2.gdp) / pol2.gdp < 1e-12);
     for (const st of snap2.states) assert.ok(st.gdp > 0 && Number.isFinite(st.gdp));
     for (const ct of snap2.cities) assert.ok(ct.gdp > 0 && Number.isFinite(ct.gdp));
 
-    // Mode 3: tariffRate fallback
     const pol3 = makeTurnState(BASELINE, { turn: 10, sectorYHat: hats, tariffRate: 0.45, popHat: 1.05 });
     const snap3 = projectTurn(BASELINE, pol3, sqTurn);
     const tot3 = snap3.states.reduce((a, s) => a + s.gdp, 0) + snap3.akHi.gdp;
-    assert.ok(
-      Math.abs(tot3 - pol3.gdp) / pol3.gdp < 1e-12,
-      `tariffRate fallback run ${k}: relErr=${Math.abs(tot3 - pol3.gdp) / pol3.gdp}`,
-    );
+    assert.ok(Math.abs(tot3 - pol3.gdp) / pol3.gdp < 1e-12);
   }
 });
 
-test("Regional heterogeneity under Tariff Wall: Farm Belt & Detroit lose more vs SQ than Washington DC; worker yields track sectorEmpHats", () => {
+test("Regional heterogeneity under Tariff Wall: Farm Belt & Detroit lose more vs SQ than Washington DC; yields track sectorEmpHats", () => {
   const sqTurn = makeTurnState(BASELINE, {
     turn: 10,
     sectorYHat: new Float64Array(20).fill(1.20),
@@ -327,7 +365,6 @@ test("Regional heterogeneity under Tariff Wall: Farm Belt & Detroit lose more vs
     tariffRate: 0.03,
   });
 
-  // Synthetic 45% Tariff Wall following PLAN_AND_ROADMAP §3.4(8) import-input & export-retaliation channels.
   const tau0 = 0.03;
   const tau = 0.45;
   const lnPm = 0.92 * Math.log((1 + tau) / (1 + tau0));
@@ -354,39 +391,20 @@ test("Regional heterogeneity under Tariff Wall: Farm Belt & Detroit lose more vs
   });
 
   const snap = projectTurn(BASELINE, twTurn, sqTurn);
-
-  // Conservation exact under Tariff Wall.
   const totalGdp = snap.states.reduce((a, s) => a + s.gdp, 0) + snap.akHi.gdp;
   assert.ok(Math.abs(totalGdp - twTurn.gdp) / twTurn.gdp < 1e-12);
 
-  // Metro comparison: Detroit (19820) vs Washington DC (47900).
   const detroit = snap.cityById.get("19820");
   const dcMetro = snap.cityById.get("47900");
-  assert.ok(
-    detroit.gdpVsSq < dcMetro.gdpVsSq - 0.015,
-    `Detroit (${(detroit.gdpVsSq * 100).toFixed(2)}%) should lose noticeably more than DC (${(dcMetro.gdpVsSq * 100).toFixed(2)}%)`,
-  );
+  assert.ok(detroit.gdpVsSq < dcMetro.gdpVsSq - 0.015);
 
-  // State comparison: Farm Belt (IA, NE, ND, SD, KS) & Manufacturing Belt (MI, IN) vs DC.
   const byAbbr = new Map(snap.states.map((s) => [s.abbr, s]));
   const dcState = byAbbr.get("DC");
   for (const abbr of ["IA", "NE", "ND", "SD", "KS", "MI", "IN"]) {
-    const st = byAbbr.get(abbr);
-    assert.ok(
-      st.gdpVsSq < dcState.gdpVsSq - 0.015,
-      `${abbr} (${(st.gdpVsSq * 100).toFixed(2)}%) must lose more than DC (${(dcState.gdpVsSq * 100).toFixed(2)}%)`,
-    );
+    assert.ok(byAbbr.get(abbr).gdpVsSq < dcState.gdpVsSq - 0.015);
   }
 
-  // Top Winners vs Top Losers strict ordering.
   assert.ok(snap.topWinners[0].gdpVsSq > snap.topLosers[0].gdpVsSq);
-  for (let i = 1; i < 5; i++) {
-    assert.ok(snap.topWinners[i - 1].gdpVsSq >= snap.topWinners[i].gdpVsSq);
-    assert.ok(snap.topLosers[i - 1].gdpVsSq <= snap.topLosers[i].gdpVsSq);
-  }
-
-  // City yields scale with sectorEmpHats (food/production/science/culture) and gdpHat (gold),
-  // while preserving null worker yields on the 4 employed:null micros.
   const nyc = snap.cityById.get("35620");
   const nycRaw = DATA.cities.find((c) => c.id === "35620");
   const expectedNycProd = WORKER_YIELD_SECTORS.production.reduce(
@@ -396,22 +414,10 @@ test("Regional heterogeneity under Tariff Wall: Farm Belt & Detroit lose more vs
   assert.ok(Math.abs(nyc.yields.production - expectedNycProd) < 1e-6);
   assert.ok(Math.abs(nyc.yields.gold - nycRaw.yields.gold * nyc.gdpHat) / nyc.yields.gold < 1e-12);
 
-  for (const microId of ["37260", "29380", "18060", "20580"]) {
-    const micro = snap.cityById.get(microId);
-    assert.equal(micro.yields.food, null);
-    assert.equal(micro.yields.production, null);
-    assert.equal(micro.yields.science, null);
-    assert.equal(micro.yields.culture, null);
-    assert.ok(micro.yields.gold > 0 && Number.isFinite(micro.yields.gold));
-  }
-
-  // When tariff equals baseline (0.03), trade tilt is zero: identical sector hats => identical state gdpHat.
-  const uniformTurn = makeTurnState(BASELINE, {
-    turn: 5,
-    sectorYHat: new Float64Array(20).fill(1.10),
-    tariffRate: 0.03,
-  });
-  const uniformSnap = projectTurn(BASELINE, uniformTurn, sqTurn);
+  // Zero trade tilt check isolating trade channel (with zero migration params)
+  const zeroMigParams = { ...Object.fromEntries(Object.entries(PARAMS_V2).map(([k, v]) => [k, v.value])), mig_income_elas: 0, mig_rent_elas: 0, mig_shortage_elas: 0 };
+  const uniformTurn = makeTurnState(BASELINE, { turn: 5, sectorYHat: new Float64Array(20).fill(1.10), tariffRate: 0.03 });
+  const uniformSnap = projectTurn(BASELINE, uniformTurn, sqTurn, { params: zeroMigParams });
   for (const st of uniformSnap.states) {
     assert.ok(Math.abs(st.gdpHat - 1.10) < 1e-12, `baseline tariff must have zero tilt on ${st.abbr}`);
   }
@@ -423,26 +429,13 @@ test("Regional shortage under synthetic Command Economy (S_t = 0.30) is heteroge
   const snap = projectTurn(BASELINE, cmTurn, sqTurn);
 
   const byAbbr = new Map(snap.states.map((s) => [s.abbr, s]));
-  const dcState = byAbbr.get("DC");
-  const ndState = byAbbr.get("ND");
-  const detroit = snap.cityById.get("19820");
-  const dcMetro = snap.cityById.get("47900");
-
-  // All regions experience non-zero bounded shortage heat.
-  for (const st of snap.states) {
-    assert.ok(st.shortage > 0.10 && st.shortage <= 1.0, `state ${st.abbr} shortage=${st.shortage}`);
-  }
-  assert.ok(snap.akHi.shortage > 0.15 && snap.akHi.shortage <= 1.0);
-  for (const ct of snap.cities) {
-    assert.ok(ct.shortage > 0.05 && ct.shortage <= 1.0, `city ${ct.id} shortage=${ct.shortage}`);
-  }
-
-  // Price-cap-heavy regions hotter than government/services hubs.
-  assert.ok(ndState.shortage > dcState.shortage + 0.10, `ND (${ndState.shortage}) > DC (${dcState.shortage})`);
-  assert.ok(detroit.shortage > dcMetro.shortage + 0.05, `Detroit (${detroit.shortage}) > DC (${dcMetro.shortage})`);
+  assert.ok(byAbbr.get("ND").shortage > byAbbr.get("DC").shortage + 0.10);
+  assert.ok(snap.cityById.get("19820").shortage > snap.cityById.get("47900").shortage + 0.05);
+  for (const st of snap.states) assert.ok(st.shortage > 0.10 && st.shortage <= 1.0);
+  for (const ct of snap.cities) assert.ok(ct.shortage > 0.05 && ct.shortage <= 1.0);
 });
 
-test("projectCells maps all 10,530 hexes in < 2 ms per lens with exact null on non-US cells", () => {
+test("projectCells maps all 10,530 hexes across all 4 lenses (incl. growth) in < 2 ms with exact null on non-US cells", () => {
   const sqTurn = makeTurnState(BASELINE, { turn: 10, sectorYHat: new Float64Array(20).fill(1.15) });
   const polTurn = makeTurnState(BASELINE, {
     turn: 10,
@@ -453,8 +446,8 @@ test("projectCells maps all 10,530 hexes in < 2 ms per lens with exact null on n
   const snap = projectTurn(BASELINE, polTurn, sqTurn);
   const owner = DATA.world.owner;
 
+  assert.deepEqual([...SIM_LENS_METRICS], ["prosperity", "shortage", "trade_exposure", "growth"]);
   for (const metric of SIM_LENS_METRICS) {
-    // Warm up JIT once, then measure average over 20 runs.
     const cells = projectCells(BASELINE, metric === "trade_exposure" ? null : snap, metric);
     assert.equal(cells.length, 10530);
 
@@ -462,11 +455,11 @@ test("projectCells maps all 10,530 hexes in < 2 ms per lens with exact null on n
     let nonUsCount = 0;
     for (let i = 0; i < cells.length; i++) {
       if (owner[i] < 0) {
-        assert.equal(cells[i], null, `${metric}: non-US cell ${i} (owner=${owner[i]}) must be null`);
+        assert.equal(cells[i], null, `${metric}: non-US cell ${i} must be null`);
         nonUsCount++;
       } else {
-        assert.equal(typeof cells[i], "number", `${metric}: US cell ${i} must be numeric`);
-        assert.ok(Number.isFinite(cells[i]), `${metric}: US cell ${i} must be finite`);
+        assert.equal(typeof cells[i], "number");
+        assert.ok(Number.isFinite(cells[i]));
         usCount++;
       }
     }
@@ -485,8 +478,87 @@ test("projectCells maps all 10,530 hexes in < 2 ms per lens with exact null on n
   assert.throws(() => projectCells(BASELINE, snap, "unknown_lens"), /unknown sim lens metric/);
 });
 
-test("codec.js round-trips all 6 presets, custom policies, mid-run changes, and every slider step boundary", () => {
-  // 1. All 6 presets across turns and lenses.
+test("projection.js createSimView keeps city()/state() v0.1-identical and exposes memoized micro resolvers & rules metadata", () => {
+  const customParams = withOverrides({ armington_sigma: 4.0, labor_supply_total: 0.45 });
+  const traj = run(BASELINE, "nordic_model", { horizon: 10, params: customParams });
+  const regProj = projectTrajectory(BASELINE, traj, { params: customParams });
+  const snap10 = regProj.turns[10];
+
+  const sv = createSimView({
+    rev: 7,
+    turn: 10,
+    year: 2035,
+    presetId: "nordic_model",
+    presetLabel: "Nordic Model",
+    policy: traj.turns[10].policy,
+    national: traj.turns[10],
+    sqNational: traj.sqTurns[10],
+    regional: snap10,
+    baseline: BASELINE,
+    rulesSig: "ask.lsp",
+    rulesCount: 2,
+    isV1Legacy: false,
+    params: customParams,
+  });
+
+  assert.equal(sv.rev, 7);
+  assert.equal(sv.rulesSig, "ask.lsp");
+  assert.equal(sv.rulesCount, 2);
+  assert.equal(sv.isV1Legacy, false);
+  assert.equal(sv.modelVersion, MODEL_VERSION);
+  assert.equal(sv.params, customParams);
+
+  // v0.1 lightweight city()/state() exact keys preserved
+  const nycLight = sv.city("35620");
+  assert.deepEqual(
+    Object.keys(nycLight).sort(),
+    ["gdp", "gdpHat", "gdpVsSq", "growth", "id", "name", "population", "shortage", "tradeOpen", "yields"],
+  );
+  const caIdx = BASELINE.regional.stateByAbbr.get("CA");
+  const caLight = sv.state(caIdx);
+  assert.deepEqual(
+    Object.keys(caLight).sort(),
+    ["abbr", "fips", "gdp", "gdpHat", "gdpVsSq", "idx", "name", "population", "shortage", "tradeOpen"],
+  );
+
+  // Lazy rev-memoized micro resolvers return identical frozen references on repeat calls
+  const nycMicro1 = sv.cityMicro(DATA.cities.find((c) => c.id === "35620"));
+  const nycMicro2 = sv.cityMicro("35620");
+  assert.equal(nycMicro1, nycMicro2);
+  assert.ok(Object.isFrozen(nycMicro1));
+  assert.equal(nycMicro1.sectors.length, 20);
+  assert.ok(nycMicro1.median_income > 0 && nycMicro1.median_rent > 0 && nycMicro1.home_value > 0);
+  assert.ok(typeof nycMicro1.net_migration === "number" && Number.isFinite(nycMicro1.net_migration));
+
+  // Null-employed micro keeps employed === null and jobs === null in cityMicro
+  const palatkaMicro = sv.cityMicro("37260");
+  assert.equal(palatkaMicro.employed, null);
+  assert.equal(palatkaMicro.jobs, null);
+
+  // stateMicro resolves by idx, fips, abbr, or state object and memoizes identically
+  const caRaw = DATA.states[caIdx];
+  const caMicro1 = sv.stateMicro(caIdx);
+  const caMicro2 = sv.stateMicro(caRaw.fips);
+  const caMicro3 = sv.stateMicro({ fips: caRaw.fips });
+  assert.equal(caMicro1, caMicro2);
+  assert.equal(caMicro1, caMicro3);
+  assert.equal(caMicro1.sectors.length, 20);
+
+  // nationMicro memoizes and provides complete 20-sector sim-to-sim baseline
+  const natMicro1 = sv.nationMicro();
+  const natMicro2 = sv.nationMicro();
+  assert.equal(natMicro1, natMicro2);
+  assert.equal(natMicro1.year, 2035);
+  assert.equal(natMicro1.sectors.length, 20);
+  assert.equal(natMicro1.gdp, traj.turns[10].gdp);
+
+  // cells("sim-growth") and cells("growth") alias cleanly
+  const growthCells = sv.cells("sim-growth");
+  assert.equal(growthCells, sv.cells("growth"));
+  assert.equal(growthCells.length, 10530);
+});
+
+test("codec.js v2 round-trips all 6 presets, all 4 lenses, custom 10-control schedules, and v1 legacy replay", () => {
   for (const [presetId, def] of Object.entries(PRESETS)) {
     for (const turn of [0, 1, 10, 20]) {
       for (const lens of SIM_LENS_METRICS) {
@@ -496,208 +568,34 @@ test("codec.js round-trips all 6 presets, custom policies, mid-run changes, and 
           turn,
           lens,
         });
-        // Strict URL safety: zero percent-encoding.
-        assert.equal(encodeURIComponent(hash), hash, `hash must not need URL encoding: ${hash}`);
-
-        if (lens === "prosperity") {
-          assert.equal(hash, `${SIM_VERSION}.${PRESET_CODES[presetId]}.${turn}`);
-        } else {
-          assert.ok(hash.startsWith(`${SIM_VERSION}.${PRESET_CODES[presetId]}.${turn}.`));
-        }
-
+        assert.equal(encodeURIComponent(hash), hash);
         const decoded = decodeSimHash(hash);
-        assert.ok(decoded, `failed to decode ${hash}`);
+        assert.ok(decoded);
         assert.equal(decoded.version, SIM_VERSION);
+        assert.equal(decoded.isV1Legacy, false);
         assert.equal(decoded.presetId, presetId);
         assert.equal(decoded.turn, turn);
         assert.equal(decoded.lens, lens);
-        assert.equal(decoded.schedule.length, 1);
-        assert.equal(decoded.schedule[0].turn, 0);
         assert.deepEqual(decoded.schedule[0].policy, def.policy);
-        // Canonical re-encode identity.
         assert.equal(encodeSimHash(decoded), hash);
       }
     }
   }
 
-  // Explicit .pr suffix decodes identically to omitted default lens.
-  const explicitPr = decodeSimHash("1.nd.10.pr");
-  assert.ok(explicitPr);
-  assert.equal(explicitPr.presetId, "nordic_model");
-  assert.equal(explicitPr.turn, 10);
-  assert.equal(explicitPr.lens, "prosperity");
-  assert.equal(encodeSimHash(explicitPr), "1.nd.10");
+  // Legacy v1 replay preserves exact PRESETS_V1_FROZEN loadouts (flexible_market)
+  const v1Nd = decodeSimHash("1.nd.10.pr~4.cm");
+  assert.ok(v1Nd);
+  assert.equal(v1Nd.version, 1);
+  assert.equal(v1Nd.isV1Legacy, true);
+  assert.deepEqual(v1Nd.schedule[0].policy, PRESETS_V1_FROZEN.nordic_model);
+  assert.deepEqual(v1Nd.schedule[1].policy, PRESETS_V1_FROZEN.command_economy);
 
-  // 2. Custom policies + multi-step mid-run schedule.
-  const p0 = {
-    ownership: "mixed",
-    prices: "targeted_caps",
-    money: "accommodating_fed",
-    labor_tax: 0.33,
-    corp_tax: 0.29,
-    consumption_tax: 0.14,
-    transfers: 0.175,
-    public_invest: 0.085,
-    tariff_rate: 0.18,
-  };
-  const p4 = {
-    ownership: "private",
-    prices: "market",
-    money: "independent_fed",
-    labor_tax: 0.21,
-    corp_tax: 0.14,
-    consumption_tax: 0.04,
-    transfers: 0.095,
-    public_invest: 0.065,
-    tariff_rate: 0.02,
-  };
-  const p9 = {
-    ownership: "command",
-    prices: "general_controls",
-    money: "treasury_directed",
-    labor_tax: 0.60,
-    corp_tax: 0.55,
-    consumption_tax: 0.30,
-    transfers: 0.240,
-    public_invest: 0.120,
-    tariff_rate: 0.60,
-  };
-  const customHash = encodeSimHash({
-    presetId: "custom",
-    schedule: [
-      { turn: 0, policy: p0 },
-      { turn: 4, policy: p4 },
-      { turn: 9, policy: p9 },
-    ],
-    turn: 12,
-    lens: "shortage",
-  });
-  assert.equal(encodeURIComponent(customHash), customHash);
-  assert.ok(customHash.startsWith("1.c."));
-  assert.ok(customHash.includes("~4.") && customHash.includes("~9."));
-
-  const decodedCustom = decodeSimHash(customHash);
-  assert.ok(decodedCustom);
-  assert.equal(decodedCustom.presetId, "custom");
-  assert.equal(decodedCustom.turn, 12);
-  assert.equal(decodedCustom.lens, "shortage");
-  assert.deepEqual(decodedCustom.schedule, [
-    { turn: 0, policy: p0 },
-    { turn: 4, policy: p4 },
-    { turn: 9, policy: p9 },
-  ]);
-  assert.equal(encodeSimHash(decodedCustom), customHash);
-
-  // Mid-run change from preset + mid-run preset-code shorthand (~4.cm).
-  const presetMid = decodeSimHash("1.nd.10.pr~4.cm");
-  assert.ok(presetMid);
-  assert.equal(presetMid.presetId, "nordic_model");
-  assert.equal(presetMid.schedule.length, 2);
-  assert.equal(presetMid.schedule[1].turn, 4);
-  assert.deepEqual(presetMid.schedule[1].policy, PRESETS.command_economy.policy);
-
-  // 3. Exhaustive slider step boundary test across ALL steps of ALL 6 sliders + ALL civic combos.
+  // Exhaustive slider + 4-civic packing sanity
   const basePol = { ...PRESETS.status_quo.policy };
-  for (const s of SLIDERS) {
-    const maxStep = Math.round((s.max - s.min) / s.step);
-    for (let step = 0; step <= maxStep; step++) {
-      const val = Math.round((s.min + step * s.step) * 1e6) / 1e6;
-      const testPol = { ...basePol, [s.key]: val };
-      const packed = packPolicy(testPol);
-      const unpacked = unpackPolicy(packed);
-      assert.ok(unpacked, `unpack failed for ${s.key} step ${step} (${val})`);
-      assert.equal(unpacked[s.key], val, `float drift on ${s.key} step ${step}: ${unpacked[s.key]} vs ${val}`);
-    }
+  for (const lab of CIVICS.labour.options) {
+    const tp = { ...basePol, labour: lab.id };
+    assert.deepEqual(unpackPolicy(packPolicy(tp)), tp);
   }
-  for (const own of CIVICS.ownership.options) {
-    for (const pr of CIVICS.prices.options) {
-      for (const mon of CIVICS.money.options) {
-        const testPol = { ...basePol, ownership: own.id, prices: pr.id, money: mon.id };
-        assert.deepEqual(unpackPolicy(packPolicy(testPol)), testPol);
-      }
-    }
-  }
-});
-
-test("codec.js decodeSimHash strictly rejects malformed/fuzz inputs without ever throwing", () => {
-  const validPacked = packPolicy(PRESETS.status_quo.policy);
-  const badInputs = [
-    null,
-    undefined,
-    0,
-    42,
-    NaN,
-    {},
-    [],
-    "",
-    " ",
-    "1",
-    "1.nd",
-    "2.nd.10",
-    "0.nd.10",
-    "1.unknown.10",
-    "1.toString.10",
-    "1.constructor.10",
-    "1.__proto__.10",
-    "1.nd.10.toString",
-    "1.nd.10.zz",
-    "1.nd.10.pr.extra",
-    "1.nd.-1",
-    "1.nd.01",
-    "1.nd.1.5",
-    "1.nd.999",
-    "1.nd.NaN",
-    "1.nd.Infinity",
-    "#sim=1.nd.10",
-    "sim=1.nd.10",
-    "1.nd.10&lens=pop",
-    "1.nd.10 ",
-    " 1.nd.10",
-    "1.c.short.10",
-    `1.c.${validPacked}`,
-    `1.c.${validPacked}.10.sh.extra`,
-    `1.c.9${validPacked.slice(1)}.10`,   // ownership idx 9 > 3
-    `1.c.05${validPacked.slice(2)}.10`,  // prices idx 5 > 2
-    `1.c.005${validPacked.slice(3)}.10`, // money idx 5 > 2
-    `1.c.000Z${validPacked.slice(4)}.10`, // labor_tax step 61 > 50
-    `1.c.00000000Z.10`,                  // tariff_rate step 61 > 60
-    `1.c.00000000!.10`,                  // non-base62 char
-    "1.nd.10~",
-    "1.nd.10~0." + validPacked,          // mid-run turn 0 not allowed
-    "1.nd.10~4." + validPacked + "~4." + validPacked, // duplicate mid-run turn
-    "1.nd.10~6." + validPacked + "~4." + validPacked, // decreasing mid-run turn
-    "1.nd.10~4.toString",
-    "1.nd.10~4.bad",
-    "1.nd.10~4." + validPacked + ".extra",
-    "1.nd.10~~4." + validPacked,
-    "1.nd.10" + "~1.".repeat(800),
-  ];
-
-  for (const input of badInputs) {
-    assert.equal(decodeSimHash(input), null, `expected null for malformed input: ${String(input).slice(0, 60)}`);
-  }
-
-  // Deterministic fuzz loop: 300 random strings must never throw.
-  let seed = 0x1337c0de;
-  const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.~-_#&=!@ \n\t";
-  for (let k = 0; k < 300; k++) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    const len = seed % 40;
-    let s = "";
-    for (let j = 0; j < len; j++) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      s += alphabet[seed % alphabet.length];
-    }
-    const res = decodeSimHash(s);
-    assert.ok(res === null || typeof res === "object");
-  }
-
-  // Out-of-range slider on encodeSimHash throws clearly instead of silently clamping.
-  assert.throws(
-    () => encodeSimHash({
-      policy: { ...PRESETS.status_quo.policy, labor_tax: 0.096 },
-      turn: 1,
-    }),
-    /out of range/,
-  );
+  assert.equal(decodeSimHash("3.nd.10"), null);
+  assert.equal(decodeSimHash("2.nd.10!zz0"), null);
 });

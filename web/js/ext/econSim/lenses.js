@@ -3,24 +3,28 @@
 // fresh rev-tagged object with explicit sourceLine override so legends never leak
 // "ACS 2024 5-year" onto simulated outputs.
 
+import { MODEL_VERSION } from "../../sim/types.js";
 import { projectCells } from "../../sim/regional.js";
 
 export const SIM_LENS_IDS = Object.freeze([
   "sim-prosperity",
   "sim-shortage",
   "sim-trade-exposure",
+  "sim-growth",
 ]);
 
 export const SIM_LENS_METRIC_TO_ID = Object.freeze({
   prosperity: "sim-prosperity",
   shortage: "sim-shortage",
   trade_exposure: "sim-trade-exposure",
+  growth: "sim-growth",
 });
 
 export const SIM_LENS_ID_TO_METRIC = Object.freeze({
   "sim-prosperity": "prosperity",
   "sim-shortage": "shortage",
   "sim-trade-exposure": "trade_exposure",
+  "sim-growth": "growth",
 });
 
 // Asymmetric fixed domain [-45%, +15%] paired with a 9-stop uniform-interval ramp
@@ -57,6 +61,23 @@ export const TRADE_EXPOSURE_RAMP = Object.freeze([
   "#143766", // 60%
 ]);
 
+// Fixed diverging domain [-40%, +40%] paired with a 9-stop uniform-interval ramp
+// (8 intervals of 10%) so 0.0% lands dead-on t = 0.50 -> ramp[4] ("#efe6d2" parchment)
+// and Legend Tick #3 ("0%"). Status Quo (~+20%) and Free Market (~+25%) read as
+// distinct positive teals while Command (~-55%) saturates into deep burgundy.
+export const GROWTH_DOMAIN = Object.freeze([-0.40, 0.40]);
+export const GROWTH_RAMP = Object.freeze([
+  "#4a0e17", // -40.0%
+  "#8a2330", // -30.0%
+  "#c84d3f", // -20.0%
+  "#e99a74", // -10.0%
+  "#efe6d2", //   0.0% (neutral parchment, t = 0.50, stop 4/8)
+  "#a8d5c6", // +10.0%
+  "#5cb2a2", // +20.0%
+  "#2a887c", // +30.0%
+  "#0f5a55", // +40.0%
+]);
+
 const LENS_SPECS = Object.freeze({
   "sim-prosperity": Object.freeze({
     id: "sim-prosperity",
@@ -70,10 +91,10 @@ const LENS_SPECS = Object.freeze({
     ramp: PROSPERITY_RAMP,
     format: "signed_pct",
     higher_is: "good",
-    source: "sim_params_v1",
-    sourceLine: "Simulated GDP vs. same-year Status Quo · PARAMS_V1",
+    usesModelVersion: true,
+    sourceBase: "Simulated GDP vs. same-year Status Quo",
     description: "Regional real GDP compared against the 2025 Status Quo path in the same year.",
-    caveat: "Same-year counterfactual (Active Policy vs. Status Quo) via 20-sector shift-share incidence and mean-zero FAF5 trade tilt. SIMULATION — not a forecast.",
+    caveat: "Same-year counterfactual (Active Policy vs. Status Quo) via 20-sector shift-share incidence and mean-zero FAF5 trade tilt. City banner chevrons show simulated GDP vs. Status Quo. SIMULATION — not a forecast.",
   }),
   "sim-shortage": Object.freeze({
     id: "sim-shortage",
@@ -87,8 +108,8 @@ const LENS_SPECS = Object.freeze({
     ramp: SHORTAGE_RAMP,
     format: "pct",
     higher_is: "bad",
-    source: "sim_params_v1",
-    sourceLine: "Simulated shelf & housing shortage · PARAMS_V1",
+    usesModelVersion: true,
+    sourceBase: "Simulated shelf & housing shortage",
     description: "Regional rationing and queuing severity under administrative price controls.",
     caveat: "Weighted by each region's baseline share of price-controlled sectors (housing, fuel, utilities, food, retail, health). Zero under Market Prices.",
   }),
@@ -104,10 +125,28 @@ const LENS_SPECS = Object.freeze({
     ramp: TRADE_EXPOSURE_RAMP,
     format: "pct",
     higher_is: "neutral",
+    usesModelVersion: false,
     source: "faf5_bea",
-    sourceLine: "FAF5.7.1 domestic-dest/orig freight ÷ BEA GDP",
+    sourceLine: "FAF5.7.1 domestic-dest/orig freight \u00f7 BEA GDP",
     description: "Baseline FAF5 international merchandise freight (imports + exports) relative to zone GDP.",
     caveat: "Merchandise freight only (excludes services like software/finance); wholesale hubs reflect first domestic consignee.",
+  }),
+  "sim-growth": Object.freeze({
+    id: "sim-growth",
+    metric: "growth",
+    name: "Growth since 2025",
+    icon: "g-prosperity",
+    emoji: "\u{1F4CA}",
+    unit: "real GDP change since 2025 baseline",
+    scale: "linear",
+    domain: GROWTH_DOMAIN,
+    ramp: GROWTH_RAMP,
+    format: "signed_pct",
+    higher_is: "good",
+    usesModelVersion: true,
+    sourceBase: "Simulated real GDP change since 2025",
+    description: "Cumulative regional real GDP change relative to the 2025 baseline.",
+    caveat: "Cumulative real GDP change since 2025 (gdpHat \u2212 1) via 20-sector shift-share incidence and mean-zero FAF5 trade tilt. Informative on both halves in Split View against Status Quo. SIMULATION — not a forecast.",
   }),
 });
 
@@ -116,6 +155,22 @@ function resolveCanonicalLensId(lensId) {
   if (Object.hasOwn(LENS_SPECS, lensId)) return lensId;
   if (Object.hasOwn(SIM_LENS_METRIC_TO_ID, lensId)) return SIM_LENS_METRIC_TO_ID[lensId];
   return null;
+}
+
+function resolveModelVersion(meta) {
+  if (typeof meta?.modelVersion === "string" && meta.modelVersion.trim()) {
+    return meta.modelVersion.trim();
+  }
+  if (typeof meta?.simView?.modelVersion === "string" && meta.simView.modelVersion.trim()) {
+    return meta.simView.modelVersion.trim();
+  }
+  return MODEL_VERSION;
+}
+
+function resolveRulesCount(meta) {
+  const raw = meta?.rulesCount ?? meta?.simView?.rulesCount ?? 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
 }
 
 /**
@@ -127,7 +182,7 @@ function resolveCanonicalLensId(lensId) {
  * @param {import("../../sim/types.js").BaselineData} baseline
  * @param {object|null} regional
  * @param {number} rev
- * @param {{ year?: number, presetLabel?: string }} [meta]
+ * @param {{ year?: number, presetLabel?: string, compareLabel?: string, modelVersion?: string, rulesCount?: number, simView?: object }} [meta]
  */
 export function buildSimLens(lensId, baseline, regional, rev = 1, meta = {}) {
   const canonicalId = resolveCanonicalLensId(lensId);
@@ -137,15 +192,31 @@ export function buildSimLens(lensId, baseline, regional, rev = 1, meta = {}) {
   const spec = LENS_SPECS[canonicalId];
   const numericRev = typeof rev === "number" && Number.isFinite(rev) ? rev : 1;
   const values = projectCells(baseline, regional, spec.metric);
+  const modelVersion = resolveModelVersion(meta);
+  const rulesCount = resolveRulesCount(meta);
 
   const prefixParts = [];
   if (meta && Number.isFinite(meta.year)) prefixParts.push(`Year ${meta.year}`);
-  if (meta && typeof meta.presetLabel === "string" && meta.presetLabel.trim()) {
-    prefixParts.push(meta.presetLabel.trim());
+  const presetStr = meta && typeof meta.presetLabel === "string" ? meta.presetLabel.trim() : "";
+  const compareStr = meta && typeof meta.compareLabel === "string" ? meta.compareLabel.trim() : "";
+  if (presetStr) {
+    prefixParts.push(compareStr ? `${presetStr} vs ${compareStr}` : presetStr);
+  } else if (compareStr) {
+    prefixParts.push(`vs ${compareStr}`);
   }
   const description = prefixParts.length && spec.metric !== "trade_exposure"
-    ? `${prefixParts.join(" · ")} — ${spec.description}`
+    ? `${prefixParts.join(" \u00b7 ")} \u2014 ${spec.description}`
     : spec.description;
+
+  const source = spec.usesModelVersion
+    ? `sim_${modelVersion.toLowerCase()}`
+    : spec.source;
+  let sourceLine = spec.usesModelVersion
+    ? `${spec.sourceBase} \u00b7 ${modelVersion}`
+    : spec.sourceLine;
+  if (spec.usesModelVersion && rulesCount > 0) {
+    sourceLine += ` \u00b7 Custom Rules (${rulesCount})`;
+  }
 
   return {
     id: spec.id,
@@ -162,8 +233,8 @@ export function buildSimLens(lensId, baseline, regional, rev = 1, meta = {}) {
     ramp: [...spec.ramp],
     format: spec.format,
     higher_is: spec.higher_is,
-    source: spec.source,
-    sourceLine: spec.sourceLine,
+    source,
+    sourceLine,
     description,
     caveat: spec.caveat,
     note: spec.caveat,

@@ -175,12 +175,12 @@ export function lensScale(lens) {
   return (v) => (v - d0) / (d1 - d0);
 }
 
-// Sets w.rgb / w.colors for the terrain view (lens = null) or a lens. `band` = [t0, t1] in normalised lens
-// units (0..1 along the ramp): cells whose value falls outside it are dimmed, and w.dim[i] is set.
-export function applyLens(w, lens, band = null) {
+// Pure colour computation for the terrain view (lens = null) or a lens, without mutating w.
+// `band` = [t0, t1] in normalised lens units (0..1 along the ramp): cells outside it are dimmed and dim[i] = 1.
+export function lensColors(w, lens, band = null) {
   const n = w.grid.size;
   const rgb = new Array(n);
-  const dim = new Uint8Array(n);
+  const dim = band ? new Uint8Array(n) : null;
   if (!lens) {
     for (let i = 0; i < n; i++) rgb[i] = w.terrainColors[i];
   } else {
@@ -204,9 +204,16 @@ export function applyLens(w, lens, band = null) {
       rgb[i] = shade(c, w.shadeK[i] * 0.6);
     }
   }
+  return { colors: rgb.map((c) => css(c)), dim, rgb };
+}
+
+// Sets w.rgb / w.colors for the terrain view (lens = null) or a lens. `band` = [t0, t1] in normalised lens
+// units (0..1 along the ramp): cells whose value falls outside it are dimmed, and w.dim[i] is set.
+export function applyLens(w, lens, band = null) {
+  const { colors, dim, rgb } = lensColors(w, lens, band);
   w.rgb = rgb;
-  w.dim = band ? dim : null;
-  w.colors = rgb.map((c) => css(c));
+  w.dim = dim;
+  w.colors = colors;
 }
 
 // --- state labels ---------------------------------------------------------------------------------------------

@@ -1,9 +1,10 @@
-// Fixed Simulation HUD Strip (#econsim-strip) + collapsible Waterfall/Winners drawer.
+// Fixed Simulation HUD Strip (#econsim-strip) + collapsible 3-mode Waterfall/Shapley drawer.
 // Coexists seamlessly with Advisors & City View (never a mode, never a dock).
 
 import { PRESETS } from "../../sim/params.js";
 import { BASELINE_YEAR } from "../../sim/types.js";
 import { esc, money } from "../../format.js";
+import { emblem } from "../advisors/core/emblems.js";
 import { SIM_BRAND } from "./brand.js";
 import { createWaterfallDrawer, renderSparklineSvg, formatSignedPct } from "./waterfall.js";
 
@@ -12,6 +13,7 @@ const SHORTAGE_SPLIT_THRESHOLD = 0.005;
 
 const LENS_BUTTONS = Object.freeze([
   { id: "prosperity", label: "Prosperity vs SQ" },
+  { id: "growth", label: "Growth vs 2025" },
   { id: "shortage", label: "Shortage Heat" },
   { id: "trade_exposure", label: "Trade Exposure" },
 ]);
@@ -19,6 +21,8 @@ const LENS_BUTTONS = Object.freeze([
 const LENS_ALIASES = Object.freeze({
   prosperity: "prosperity",
   "sim-prosperity": "prosperity",
+  growth: "growth",
+  "sim-growth": "growth",
   shortage: "shortage",
   "sim-shortage": "shortage",
   trade_exposure: "trade_exposure",
@@ -26,10 +30,28 @@ const LENS_ALIASES = Object.freeze({
   "sim-trade_exposure": "trade_exposure",
 });
 
+// Real USACiv Advisor medallion palette matching web/js/ext/advisors/index.js (DOM-free lookup).
+const COUNCIL_EMBLEM_META = Object.freeze({
+  energy: Object.freeze({ id: "energy", role: "Minister of Power", name: "Energy & Resources", color: "#d98a2b", dark: "#3a1f08" }),
+  economy: Object.freeze({ id: "economy", role: "Treasurer", name: "Economy", color: "#c9a43a", dark: "#3a2c08" }),
+  people: Object.freeze({ id: "people", role: "Keeper of the Census", name: "People", color: "#c46a4f", dark: "#3a140c" }),
+  prosperity: Object.freeze({ id: "prosperity", role: "Steward of the Hearth", name: "Prosperity & Housing", color: "#3f9c82", dark: "#082a22" }),
+  knowledge: Object.freeze({ id: "knowledge", role: "Royal Scholar", name: "Knowledge", color: "#4a86d6", dark: "#0a1c3a" }),
+  commerce: Object.freeze({ id: "commerce", role: "Master of Trade", name: "Commerce", color: "#2fa4b8", dark: "#062630" }),
+});
+
 function normalizeLensId(lensId) {
   if (lensId == null || lensId === "") return null;
   const key = String(lensId);
   return Object.hasOwn(LENS_ALIASES, key) ? LENS_ALIASES[key] : null;
+}
+
+function setBtnDisabled(btn, disabled) {
+  if (!btn) return;
+  const flag = Boolean(disabled);
+  btn.disabled = flag;
+  if (flag) btn.setAttribute?.("disabled", "");
+  else btn.removeAttribute?.("disabled");
 }
 
 function readShortage(st) {
@@ -105,8 +127,30 @@ function regimeDisplayName(presetId) {
   return PRESETS.status_quo.label;
 }
 
+function extractCompareStates(compareView, fallbackSq) {
+  if (!compareView || typeof compareView !== "object") return null;
+  const st = compareView.national
+    || compareView.nation
+    || compareView.turnState
+    || (Number.isFinite(compareView.gdpHat) ? compareView : null);
+  if (!st) return null;
+  const sq = compareView.sqNational
+    || compareView.sqNation
+    || compareView.sqTurnState
+    || fallbackSq
+    || st;
+  const label = compareView.presetLabel
+    || (compareView.presetId ? regimeDisplayName(compareView.presetId) : "Regime B");
+  return { st, sq, label };
+}
+
+function compareChipHtml(key, text, label) {
+  if (!text) return "";
+  return `<span class="es-card-b-sub" data-card-b="${esc(key)}" title="${esc(`Split View B (${label}): ${text}`)}">B ${esc(text)}</span>`;
+}
+
 /**
- * Create the fixed Simulation HUD Strip and collapsible Waterfall/Metros drawer.
+ * Create the fixed Simulation HUD Strip and collapsible 3-mode Waterfall/Shapley drawer.
  * @param {{
  *   onStep?: () => void,
  *   onPlayToggle?: () => void,
@@ -114,7 +158,10 @@ function regimeDisplayName(presetId) {
  *   onSetTurn?: (turn: number) => void,
  *   onOpenCivics?: () => void,
  *   onOpenBook?: () => void,
- *   onLensChange?: (lensId: "prosperity"|"shortage"|"trade_exposure") => void,
+ *   onLensChange?: (lensId: "prosperity"|"growth"|"shortage"|"trade_exposure") => void,
+ *   onToggleSplit?: () => void,
+ *   onOpenAdvisor?: (advisorId: string) => void,
+ *   onRequestShapley?: (metric: string, ctx: { turn: number|null, year: number|string }) => any,
  *   onShare?: () => void,
  *   onClose?: () => void,
  *   onSelectCity?: (cityOrItem: object) => void,
@@ -128,6 +175,9 @@ export function createSimHud({
   onOpenCivics,
   onOpenBook,
   onLensChange,
+  onToggleSplit,
+  onOpenAdvisor,
+  onRequestShapley,
   onShare,
   onClose,
   onSelectCity,
@@ -141,15 +191,18 @@ export function createSimHud({
   shell.className = "es-shell";
   root.appendChild(shell);
 
-  const drawer = createWaterfallDrawer({ onSelectCity });
+  const drawer = createWaterfallDrawer({ onSelectCity, onRequestShapley });
   root.appendChild(drawer.el);
 
   let activeLens = "prosperity";
   let playing = false;
+  let splitOpen = false;
   let drawerOpen = false;
   let currentTurn = 0;
   let currentHorizon = 10;
   let lastState = null;
+  let lastDrawerPayload = null;
+  let drawerDirty = false;
   let resizeObserver = null;
 
   shell.innerHTML = `
@@ -159,6 +212,8 @@ export function createSimHud({
           <span class="es-regime-dot" aria-hidden="true"></span>
           <span data-regime-name>${esc(PRESETS.status_quo.label)}</span>
         </button>
+        <button type="button" class="es-rules-badge" data-act="book" data-rules-badge hidden title="Custom Model Book rules active \u2014 click to inspect or reset dials">Custom Rules (0)</button>
+        <span class="es-v1-badge" data-v1-badge hidden title="v1 link \u00b7 replayed with PARAMS_V2">v1 link</span>
         <span class="es-year-badge" data-year-badge>
           <b>${BASELINE_YEAR}</b>
           <span class="es-year-turn">Turn 0</span>
@@ -183,6 +238,7 @@ export function createSimHud({
         ${LENS_BUTTONS.map((l) => `<button type="button" class="es-lens-pill${l.id === activeLens ? " active" : ""}" data-lens="${esc(l.id)}" aria-pressed="${l.id === activeLens}">${esc(l.label)}</button>`).join("")}
       </div>
       <div class="es-actions-right">
+        <button type="button" class="es-btn" data-act="split" aria-pressed="false" title="Compare two regimes side-by-side with a swipeable divider">Split View</button>
         <button type="button" class="es-btn" data-act="share" title="Share replay link or 1600x900 card">Share</button>
         <button type="button" class="es-btn es-btn-ghost" data-act="close" title="Exit simulation and return to Explore mode">Exit</button>
       </div>
@@ -198,10 +254,13 @@ export function createSimHud({
   `;
 
   const regimeNameEl = shell.querySelector("[data-regime-name]");
+  const rulesBadgeEl = shell.querySelector("[data-rules-badge]");
+  const v1BadgeEl = shell.querySelector("[data-v1-badge]");
   const yearBadgeEl = shell.querySelector("[data-year-badge]");
   const backBtnEl = shell.querySelector('[data-act="back"]');
   const playBtnEl = shell.querySelector('[data-act="play"]');
   const stepBtnEl = shell.querySelector('[data-act="step"]');
+  const splitBtnEl = shell.querySelector('[data-act="split"]');
   const scrubberEl = shell.querySelector("[data-turn-scrubber]");
   const scrubberMinEl = shell.querySelector("[data-scrubber-min]");
   const scrubberMaxEl = shell.querySelector("[data-scrubber-max]");
@@ -220,6 +279,23 @@ export function createSimHud({
     }
   }
 
+  function syncSplitButton() {
+    if (!splitBtnEl) return;
+    const disabled = activeLens === "trade_exposure";
+    setBtnDisabled(splitBtnEl, disabled);
+    const pressed = Boolean(splitOpen && !disabled);
+    splitBtnEl.setAttribute("aria-pressed", String(pressed));
+    splitBtnEl.classList.toggle("active", pressed);
+    splitBtnEl.setAttribute(
+      "title",
+      disabled
+        ? "Split View is unavailable on the Trade Exposure lens"
+        : pressed
+          ? "Close side-by-side Split View"
+          : "Compare two regimes side-by-side with a swipeable divider",
+    );
+  }
+
   // Keep --econsim-h synced when Advisors/City View narrows the strip and rows wrap (UI-2).
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(() => {
@@ -235,6 +311,7 @@ export function createSimHud({
         btn.classList.remove("active");
         btn.setAttribute("aria-pressed", "false");
       });
+      syncSplitButton();
       return;
     }
     const normalized = normalizeLensId(lensId);
@@ -244,6 +321,7 @@ export function createSimHud({
         btn.classList.remove("active");
         btn.setAttribute("aria-pressed", "false");
       });
+      syncSplitButton();
       return;
     }
     activeLens = normalized;
@@ -252,6 +330,7 @@ export function createSimHud({
       btn.classList.toggle("active", on);
       btn.setAttribute("aria-pressed", String(on));
     });
+    syncSplitButton();
   }
 
   function setPlaying(isPlaying) {
@@ -262,10 +341,19 @@ export function createSimHud({
     }
   }
 
+  function setSplitOpen(open) {
+    splitOpen = Boolean(open);
+    syncSplitButton();
+  }
+
   function setDrawerOpen(open) {
     drawerOpen = Boolean(open);
     drawer.el.hidden = !drawerOpen;
     if (drawerBtnEl) drawerBtnEl.setAttribute("aria-expanded", String(drawerOpen));
+    if (drawerOpen && drawerDirty && lastDrawerPayload) {
+      drawer.update(lastDrawerPayload);
+      drawerDirty = false;
+    }
     syncBodyMetrics();
   }
 
@@ -273,7 +361,7 @@ export function createSimHud({
     setDrawerOpen(!drawerOpen);
   }
 
-  function renderMetrics(turns, sqTurns, turnIdx) {
+  function renderMetrics(turns, sqTurns, turnIdx, compareView = null) {
     const st = turns[turnIdx] || null;
     const sq = sqTurns[turnIdx] || st || null;
 
@@ -299,6 +387,7 @@ export function createSimHud({
 
     const slicePol = turns.slice(0, turnIdx + 1);
     const sliceSq = sqTurns.length ? sqTurns.slice(0, turnIdx + 1) : slicePol;
+    const cmp = extractCompareStates(compareView, sq);
 
     // 1. GDP vs SQ + GDP/hr & Hours split
     const gdpVsSq = relDelta(st.gdpHat ?? 1, sq?.gdpHat ?? 1);
@@ -311,6 +400,9 @@ export function createSimHud({
       { color: sparkColorFor(gdpCls), ariaLabel: "GDP trajectory vs Status Quo" },
     );
     const gdpTag = Number.isFinite(st.gdp) ? money(st.gdp) : "vs SQ";
+    const gdpB = cmp
+      ? compareChipHtml("gdp", formatSignedPct(relDelta(cmp.st.gdpHat ?? 1, cmp.sq?.gdpHat ?? 1), 1), cmp.label)
+      : "";
 
     // 2. Today (Median & Q1; Paper vs Shortage-Adjusted side-by-side when shortage > 0.005)
     const shortage = readShortage(st);
@@ -325,6 +417,9 @@ export function createSimHud({
       sliceSq.map((t) => t.todayMed ?? 1),
       { color: sparkColorFor(showPaperSplit && todayMedVsSq < -0.005 ? "danger" : todayCls), ariaLabel: "Today median purchasing power vs Status Quo" },
     );
+    const todayB = cmp
+      ? compareChipHtml("today", formatSignedPct(relDelta(cmp.st.todayMed ?? 1, cmp.sq?.todayMed ?? 1), 1), cmp.label)
+      : "";
 
     const todayValHtml = showPaperSplit
       ? `<div class="es-paper-split" data-paper-split>` +
@@ -353,6 +448,9 @@ export function createSimHud({
       sliceSq.map((t) => t.tomorrow ?? 1),
       { color: sparkColorFor(tmrwCls), ariaLabel: "Tomorrow sustainability index vs Status Quo" },
     );
+    const tmrwB = cmp
+      ? compareChipHtml("tomorrow", formatSignedPct(relDelta(cmp.st.tomorrow ?? 1, cmp.sq?.tomorrow ?? 1), 1), cmp.label)
+      : "";
 
     // 4. Inflation (Market vs Official when price controls bite)
     const inflMkt = readInflationMkt(st);
@@ -369,6 +467,9 @@ export function createSimHud({
       sliceSq.map((t) => readInflationMkt(t)),
       { color: sparkColorFor(inflCls || "pos"), ariaLabel: "Inflation trajectory vs Status Quo" },
     );
+    const inflB = cmp
+      ? compareChipHtml("inflation", `${(readInflationMkt(cmp.st) * 100).toFixed(1)}%`, cmp.label)
+      : "";
 
     // 5. Debt / GDP + Deficit readout
     const debtGdp = Number.isFinite(st.debtGdp) ? st.debtGdp : 0.998;
@@ -384,6 +485,9 @@ export function createSimHud({
       sliceSq.map((t) => t.debtGdp ?? 1),
       { color: sparkColorFor(debtCls), ariaLabel: "Debt to GDP ratio vs Status Quo" },
     );
+    const debtB = cmp
+      ? compareChipHtml("debt", `${Math.round((Number.isFinite(cmp.st.debtGdp) ? cmp.st.debtGdp : 0.998) * 100)}%`, cmp.label)
+      : "";
 
     // 6. Shortages (amber / brick alert when active)
     const shortDanger = shortage >= 0.10;
@@ -400,22 +504,25 @@ export function createSimHud({
       sliceSq.map((t) => readShortage(t)),
       { color: sparkColorFor(shortValCls || "pos"), minRange: 0.05, ariaLabel: "Shortage index vs Status Quo" },
     );
+    const shortB = cmp
+      ? compareChipHtml("shortage", `${(readShortage(cmp.st) * 100).toFixed(1)}%`, cmp.label)
+      : "";
 
     metricsGridEl.innerHTML =
       `<div class="es-card" data-card="gdp" title="Real GDP vs Same-Year Status Quo (${esc(gdpTag)}). Exact identity: GDP = (GDP/hr) x (Total Hours).">` +
-        `<div class="es-card-head"><span class="es-card-lbl">GDP vs SQ</span><span class="es-card-tag">${esc(gdpTag)}</span></div>` +
+        `<div class="es-card-head"><span class="es-card-lbl">GDP vs SQ</span><span class="es-card-tag">${gdpB || esc(gdpTag)}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${gdpCls}">${esc(formatSignedPct(gdpVsSq, 1))}</span><span class="es-spark-wrap">${gdpSpark}</span></div>` +
         `<div class="es-card-sub">GDP/hr <b class="${deltaClass(prodVsSq, 0.001)}">${esc(formatSignedPct(prodVsSq, 1))}</b> \u00b7 Hours <b class="${deltaClass(hrsVsSq, 0.001)}">${esc(formatSignedPct(hrsVsSq, 1))}</b></div>` +
       `</div>` +
 
       `<div class="es-card${showPaperSplit ? " es-card-warn" : ""}" data-card="today" title="Real Median & Bottom 20% cash purchasing power vs Same-Year Status Quo${showPaperSplit ? " (Paper vs Shortage-Adjusted)" : ""}">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Today</span><span class="es-card-tag">${showPaperSplit ? "Paper vs Real" : "Median vs SQ"}</span></div>` +
+        `<div class="es-card-head"><span class="es-card-lbl">Today</span><span class="es-card-tag">${todayB || (showPaperSplit ? "Paper vs Real" : "Median vs SQ")}</span></div>` +
         `<div class="es-card-main">${todayValHtml}<span class="es-spark-wrap">${todaySpark}</span></div>` +
         `<div class="es-card-sub">Bottom 20% Q1 <b class="${q1Cls}">${esc(formatSignedPct(todayQ1VsSq, 1))}</b></div>` +
       `</div>` +
 
       `<div class="es-card" data-card="tomorrow" title="${esc(tmrwTitle)}">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Tomorrow</span><span class="es-card-tag">Sustainability</span></div>` +
+        `<div class="es-card-head"><span class="es-card-lbl">Tomorrow</span><span class="es-card-tag">${tmrwB || "Sustainability"}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${tmrwCls}">${esc(formatSignedPct(tmrwVsSq, 1))}</span><span class="es-spark-wrap">${tmrwSpark}</span></div>` +
         `<div class="es-tmrw-parts">` +
           `<span class="es-factor-chip" data-tmrw-pot title="Potential Output per capita vs SQ">Pot <b class="${potCls}">${esc(formatSignedPct(potVsSq, 0))}</b></span>` +
@@ -425,19 +532,19 @@ export function createSimHud({
       `</div>` +
 
       `<div class="es-card${inflCls === "danger" ? " es-card-danger" : inflCls === "warn" ? " es-card-warn" : ""}" data-card="inflation" title="Market-clearing annual inflation (4-quarter average) vs Status Quo">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Inflation</span><span class="es-card-tag">${hasPriceGap ? "Market CPI" : "Annual"}</span></div>` +
+        `<div class="es-card-head"><span class="es-card-lbl">Inflation</span><span class="es-card-tag">${inflB || (hasPriceGap ? "Market CPI" : "Annual")}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${inflCls}">${esc((inflMkt * 100).toFixed(1))}%</span><span class="es-spark-wrap">${inflSpark}</span></div>` +
         `<div class="es-card-sub">${inflSub}</div>` +
       `</div>` +
 
       `<div class="es-card" data-card="debt" title="Public Debt to GDP and endogenous annual fiscal deficit">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Debt / GDP</span><span class="es-card-tag">SQ ${esc(fmtPp(debtDiff, 0))}</span></div>` +
+        `<div class="es-card-head"><span class="es-card-lbl">Debt / GDP</span><span class="es-card-tag">${debtB || `SQ ${esc(fmtPp(debtDiff, 0))}`}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${debtCls}">${Math.round(debtGdp * 100)}%</span><span class="es-spark-wrap">${debtSpark}</span></div>` +
         `<div class="es-card-sub">${defLabel}</div>` +
       `</div>` +
 
       `<div class="es-card${shortCardCls}" data-card="shortage" title="Rationing & queue severity from administrative price ceilings">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Shortages</span><span class="es-card-tag">${shortDanger ? "ALERT" : shortWarn ? "ACTIVE" : "Clear"}</span></div>` +
+        `<div class="es-card-head"><span class="es-card-lbl">Shortages</span><span class="es-card-tag">${shortB || (shortDanger ? "ALERT" : shortWarn ? "ACTIVE" : "Clear")}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${shortValCls}">${esc((shortage * 100).toFixed(1))}%</span><span class="es-spark-wrap">${shortSpark}</span></div>` +
         `<div class="es-card-sub">${esc(shortStatus)}</div>` +
       `</div>`;
@@ -459,7 +566,41 @@ export function createSimHud({
         .join("");
   }
 
-  function renderTurnReport(st, turnIdx, presetLabel) {
+  function renderTurnReport(st, turnIdx, presetLabel, councilLines = null) {
+    const validCouncil = Array.isArray(councilLines)
+      ? councilLines.filter((item) => item && typeof item.text === "string" && item.text.trim()).slice(0, 3)
+      : [];
+
+    if (validCouncil.length > 0) {
+      const clickable = typeof onOpenAdvisor === "function";
+      reportEl.innerHTML = `<ul class="es-report-list">${validCouncil
+        .map((item) => {
+          const advId = String(item.advisorId || "economy");
+          const meta = COUNCIL_EMBLEM_META[advId] || {
+            id: advId,
+            role: item.role || "Advisor",
+            color: "#c9a43a",
+            dark: "#3a2c08",
+          };
+          const role = item.role || meta.role;
+          const svg = emblem(meta, 18);
+          if (clickable) {
+            return `<li class="es-council-line" data-council-advisor="${esc(meta.id)}">` +
+              `<button type="button" class="es-council-btn es-council-row-btn" data-advisor-id="${esc(meta.id)}" title="Open ${esc(role)} Advisor: ${esc(item.text)}" aria-label="Open ${esc(role)} Advisor: ${esc(item.text)}">` +
+                `<span class="es-council-emblem" aria-hidden="true">${svg}</span>` +
+                `<span class="es-council-text">${esc(item.text)}</span>` +
+              `</button>` +
+            `</li>`;
+          }
+          return `<li class="es-council-line" data-council-advisor="${esc(meta.id)}" title="${esc(`${role}: ${item.text}`)}">` +
+            `<span class="es-council-emblem" title="${esc(role)}" aria-hidden="true">${svg}</span>` +
+            `<span class="es-council-text">${esc(item.text)}</span>` +
+          `</li>`;
+        })
+        .join("")}</ul>`;
+      return;
+    }
+
     const lines = readTurnReport(st);
     const displayLines = lines.length
       ? lines
@@ -477,7 +618,7 @@ export function createSimHud({
   }
 
   /**
-   * Update the HUD and Waterfall drawer from a Trajectory + turn + RegionalSnapshot.
+   * Update the HUD and Waterfall drawer from a Trajectory + turn + RegionalSnapshot + v0.2 metadata.
    * Gracefully handles Turn 0, null/empty states, or partial snapshots.
    */
   function update(state = null) {
@@ -497,20 +638,30 @@ export function createSimHud({
     const yearNow = st?.year ?? year0 + turnIdx;
     const horizon = Number.isFinite(traj?.horizon) ? traj.horizon : Math.max(10, maxTurn);
     const scrubMax = Math.max(horizon, maxTurn, turnIdx);
+    const rulesCount = Math.max(0, Math.trunc(Number(state?.rulesCount ?? state?.simView?.rulesCount ?? 0) || 0));
+    const isV1Legacy = Boolean(state?.isV1Legacy ?? state?.simView?.isV1Legacy ?? false);
+    const compareView = state?.splitOpen === false ? null : (state?.compareView ?? null);
 
     currentTurn = turnIdx;
     currentHorizon = horizon;
 
     if (regimeNameEl) regimeNameEl.textContent = presetLabel;
+    if (rulesBadgeEl) {
+      rulesBadgeEl.hidden = rulesCount === 0;
+      rulesBadgeEl.textContent = `Custom Rules (${rulesCount})`;
+    }
+    if (v1BadgeEl) {
+      v1BadgeEl.hidden = !isV1Legacy;
+    }
     if (yearBadgeEl) {
       const yearStr = turnIdx > 0 ? `${year0} \u2192 ${yearNow}` : `${yearNow}`;
       yearBadgeEl.innerHTML = `<b>${esc(yearStr)}</b><span class="es-year-turn">Turn ${turnIdx}/${horizon}</span>`;
     }
     if (backBtnEl) {
-      backBtnEl.disabled = turnIdx <= 0;
+      setBtnDisabled(backBtnEl, turnIdx <= 0);
     }
     if (stepBtnEl) {
-      stepBtnEl.disabled = Boolean(turns.length && turnIdx >= horizon && horizon >= 20);
+      setBtnDisabled(stepBtnEl, Boolean(turns.length && turnIdx >= horizon && horizon >= 20));
     }
     if (scrubberEl) {
       scrubberEl.setAttribute("max", String(scrubMax));
@@ -521,24 +672,47 @@ export function createSimHud({
     if (scrubberMaxEl) scrubberMaxEl.textContent = String(year0 + scrubMax);
 
     if (typeof state?.playing === "boolean") setPlaying(state.playing);
+    if (typeof state?.splitOpen === "boolean") setSplitOpen(state.splitOpen);
+    else if (state && "compareView" in state) setSplitOpen(Boolean(compareView));
     if (state && "activeLens" in state) setLens(state.activeLens);
+    else syncSplitButton();
 
-    renderMetrics(turns.length ? turns : (st ? [st] : []), sqTurns.length ? sqTurns : (sq ? [sq] : []), turns.length ? turnIdx : 0);
+    renderMetrics(
+      turns.length ? turns : (st ? [st] : []),
+      sqTurns.length ? sqTurns : (sq ? [sq] : []),
+      turns.length ? turnIdx : 0,
+      compareView,
+    );
     renderPipeline(st);
-    renderTurnReport(st, turnIdx, presetLabel);
+    renderTurnReport(st, turnIdx, presetLabel, state?.councilLines ?? null);
 
-    drawer.update({
+    lastDrawerPayload = {
       turnState: st,
       sqTurnState: sq,
       regional: state?.regional ?? null,
       year: yearNow,
+      presetId,
       presetLabel,
-    });
+      isStatusQuo: state?.isStatusQuo,
+      shapley: state?.shapley,
+      onRequestShapley: state?.onRequestShapley,
+    };
+    if (!drawer.el.hidden) {
+      drawer.update(lastDrawerPayload);
+      drawerDirty = false;
+    } else {
+      drawerDirty = true;
+    }
 
     syncBodyMetrics();
   }
 
   const handleClick = (e) => {
+    const advBtn = e.target?.closest?.("[data-advisor-id]");
+    if (advBtn) {
+      onOpenAdvisor?.(advBtn.dataset.advisorId);
+      return;
+    }
     const lensBtn = e.target?.closest?.("[data-lens]");
     if (lensBtn) {
       const id = lensBtn.dataset.lens;
@@ -547,7 +721,7 @@ export function createSimHud({
       return;
     }
     const actBtn = e.target?.closest?.("[data-act]");
-    if (!actBtn) return;
+    if (!actBtn || actBtn.disabled) return;
     switch (actBtn.dataset.act) {
       case "back":
         if (currentTurn > 0) onSetTurn?.(currentTurn - 1);
@@ -566,6 +740,9 @@ export function createSimHud({
         break;
       case "book":
         onOpenBook?.();
+        break;
+      case "split":
+        if (activeLens !== "trade_exposure") onToggleSplit?.();
         break;
       case "share":
         onShare?.();
@@ -633,10 +810,12 @@ export function createSimHud({
     update,
     setLens,
     setPlaying,
+    setSplitOpen,
     setDrawerOpen,
     toggleDrawer,
     get isVisible() { return !root.hidden; },
     get isDrawerOpen() { return drawerOpen; },
+    get isSplitOpen() { return splitOpen; },
     get activeLens() { return activeLens; },
     get lastState() { return lastState; },
     destroy,

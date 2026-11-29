@@ -4,7 +4,7 @@
 
 import { PRESETS } from "../../sim/params.js";
 import { BASELINE_YEAR, MODEL_VERSION } from "../../sim/types.js";
-import { SIM_BRAND, getShareBrandOverrides } from "./brand.js";
+import { SIM_BRAND, getShareBrandOverrides, getCompareShareOverrides } from "./brand.js";
 import { formatSignedPct } from "./waterfall.js";
 
 const SERIF = '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
@@ -22,6 +22,7 @@ const COLORS = Object.freeze({
   danger: "#ef7464",
   tileBg: "rgba(10, 17, 25, 0.72)",
   tileBorder: "rgba(201, 164, 92, 0.34)",
+  plaqueBg: "rgba(17, 26, 37, 0.90)",
   warnBg: "rgba(240, 182, 90, 0.16)",
   warnBorder: "rgba(240, 182, 90, 0.78)",
   dangerBg: "rgba(194, 70, 61, 0.26)",
@@ -72,6 +73,11 @@ function shortMetroName(item) {
   return st ? `${primary}, ${st}` : primary;
 }
 
+function shortRegimeLabel(presetId, fullLabel) {
+  if (presetId && PRESETS[presetId]?.short) return PRESETS[presetId].short;
+  return String(fullLabel || "Custom Policy");
+}
+
 function deltaColor(val, deadzone = 0.001) {
   if (!Number.isFinite(val) || Math.abs(val) < deadzone) return COLORS.goldBright;
   return val > 0 ? COLORS.pos : COLORS.neg;
@@ -87,13 +93,31 @@ function fitText(ctx, geom, text, maxW) {
 }
 
 function compactShareCredit(brand) {
-  // Compact attribution (~44 chars, <= 340 px at 14px sans) stays strictly inside the
-  // right-hand caption column (x >= 1210) so it never touches the Shortages tile (x <= 1172).
+  // Compact attribution (<= 46 chars, <= 360 px at 14px sans) stays strictly inside the
+  // right-hand caption column (x >= 1190) so it never touches the Shortages tile (x <= 1172).
   if (typeof brand?.credit === "string" && brand.credit.length > 0 && brand.credit.length <= 50) {
     return brand.credit;
   }
   const ver = brand?.modelVersion || MODEL_VERSION;
-  return `Model sim (${ver}) \u00b7 Fork of usaciv (MIT)`;
+  const nRules = Number.isFinite(brand?.rulesCount) && brand.rulesCount > 0 ? Math.trunc(brand.rulesCount) : 0;
+  return nRules > 0
+    ? `Sim (${ver}) \u00b7 Custom Rules (${nRules}) \u00b7 usaciv`
+    : `Model sim (${ver}) \u00b7 Fork of usaciv (MIT)`;
+}
+
+function assertRulesProvenance(simView, name = "simView") {
+  if (typeof simView?.rulesSig !== "string") {
+    throw new Error(`shareCard: ${name}.rulesSig must be a string ("" for default rules)`);
+  }
+}
+
+function resolveRulesCount(simView, extra) {
+  const raw = simView?.rulesCount ?? extra?.rulesCount;
+  if (Number.isFinite(raw) && raw > 0) return Math.trunc(raw);
+  if (typeof simView?.rulesSig === "string" && simView.rulesSig.length > 0) {
+    return simView.rulesSig.split(".").filter(Boolean).length;
+  }
+  return 0;
 }
 
 function resolveSnapshot(simView, extra, app, origSelection) {
@@ -119,17 +143,52 @@ function resolveSnapshot(simView, extra, app, origSelection) {
       : Number.isFinite(extra?.year)
         ? extra.year
         : BASELINE_YEAR + turn;
+  const modelVersion =
+    (typeof simView?.modelVersion === "string" && simView.modelVersion.trim())
+      ? simView.modelVersion.trim()
+      : SIM_BRAND.modelVersion;
+  const rulesCount = resolveRulesCount(simView, extra);
 
   const selectedCity = app?.state?.selectedCity ?? null;
   const selectedState = app?.state?.selectedState ?? null;
   const cityProj = selectedCity && typeof simView?.city === "function" ? simView.city(selectedCity) : null;
   const stateProj = selectedState != null && typeof simView?.state === "function" ? simView.state(selectedState) : null;
 
+  let compare = null;
+  const cmp = app?.state?.compare ?? null;
+  if (cmp) {
+    const svB = cmp.simView;
+    const natB = svB?.national ?? svB?.nation ?? null;
+    const sqB = svB?.sqNational ?? svB?.sqNation ?? sqNational ?? natB;
+    const presetIdB = cmp.presetId ?? svB?.presetId ?? "status_quo";
+    const presetLabelB =
+      cmp.label ||
+      svB?.presetLabel ||
+      PRESETS[presetIdB]?.label ||
+      (presetIdB === "custom" ? "Custom Policy" : PRESETS.status_quo.label);
+    const cityProjB = selectedCity && typeof svB?.city === "function" ? svB.city(selectedCity) : null;
+    const stateProjB = selectedState != null && typeof svB?.state === "function" ? svB.state(selectedState) : null;
+    compare = {
+      presetId: presetIdB,
+      presetLabel: presetLabelB,
+      national: natB,
+      sqNational: sqB,
+      regional: svB?.regional ?? null,
+      cityProj: cityProjB,
+      stateProj: stateProjB,
+    };
+  }
+
+  const isV1Legacy = Boolean(simView?.isV1Legacy || cmp?.simView?.isV1Legacy);
+
   return {
     presetId,
     presetLabel,
     turn,
     year,
+    modelVersion,
+    rulesCount,
+    isV1Legacy,
     national,
     sqNational,
     regional,
@@ -138,7 +197,47 @@ function resolveSnapshot(simView, extra, app, origSelection) {
     cityProj,
     stateProj,
     origSelection,
+    compare,
   };
+}
+
+/**
+ * Paint compact bottom-corner A / B regime plaques strictly inside the map canvas
+ * (`y ∈ [0, geom.mapH]`) for Split View share cards. Stays clear of both the top-right
+ * disclaimer badge and the 15%-85% clamped divider line.
+ */
+export function paintCompareMapPlaques(ctx, geom, snap) {
+  if (!snap?.compare) return;
+  const W = geom?.width || 1600;
+  const mapH = geom?.mapH ?? 782;
+  const plaqueH = 26;
+  const py = Math.max(8, mapH - plaqueH - 12);
+  const padX = 18;
+  const maxPlaqueW = 208;
+
+  const drawPlaque = (side, text, alignRight) => {
+    ctx.save();
+    ctx.font = `700 12px ${SANS}`;
+    const label = fitText(ctx, geom, `${side} \u00b7 ${text.toUpperCase()}`, maxPlaqueW - 22);
+    const tw = ctx.measureText ? ctx.measureText(label).width : label.length * 7;
+    const bw = Math.min(maxPlaqueW, Math.ceil(tw + 22));
+    const bx = alignRight ? W - padX - bw : padX;
+
+    ctx.fillStyle = COLORS.plaqueBg;
+    ctx.fillRect(bx, py, bw, plaqueH);
+    ctx.strokeStyle = COLORS.gold;
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(bx + 0.5, py + 0.5, bw - 1, plaqueH - 1);
+
+    ctx.fillStyle = COLORS.goldBright;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + bw / 2, py + plaqueH / 2 + 0.5);
+    ctx.restore();
+  };
+
+  drawPlaque("A", shortRegimeLabel(snap.presetId, snap.presetLabel), false);
+  drawPlaque("B", shortRegimeLabel(snap.compare.presetId, snap.compare.presetLabel), true);
 }
 
 /**
@@ -150,6 +249,8 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
   const y0 = geom?.captionY ?? 782;
   const capH = geom?.captionH ?? 118;
   const bottomLimit = y0 + capH - 4;
+  const cmp = snap.compare || null;
+  const modelVer = snap.modelVersion || SIM_BRAND.modelVersion;
 
   const nat = snap.national;
   const sq = snap.sqNational || nat;
@@ -166,6 +267,15 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
   const showPaper = shortage > SHORTAGE_SPLIT_THRESHOLD;
   const hasPriceGap = Math.abs(inflMkt - inflOff) > 0.002;
 
+  // B-side comparison metrics (when Split View is active)
+  const natB = cmp?.national ?? null;
+  const sqB = cmp?.sqNational || sq;
+  const gdpVsSqB = cmp ? relDelta(natB?.gdpHat ?? 1, sqB?.gdpHat ?? 1) : 0;
+  const todayMedVsSqB = cmp ? relDelta(natB?.todayMed ?? 1, sqB?.todayMed ?? 1) : 0;
+  const tmrwVsSqB = cmp ? relDelta(natB?.tomorrow ?? 1, sqB?.tomorrow ?? 1) : 0;
+  const inflMktB = cmp ? readInflMkt(natB) : 0;
+  const shortageB = cmp ? readShortage(natB) : 0;
+
   // Vertical bronze dividers separating Left Brand | Center Stats | Right Metros/Credits
   const centerX = 598;
   const centerW = 574;
@@ -177,10 +287,31 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
   ctx.fillRect(centerX - 10, y0 + 14, 1, capH - 26);
   ctx.fillRect(rightX - 8, y0 + 14, 1, capH - 26);
 
-  // --- Center Header: Regime + Year vs Status Quo + Model Version (+ mini lens ramp) ---
+  // --- Center Header (+ mini lens ramp & explicit 2025 baseline label for non-sim Explore lenses) ---
   const hasRamp = Array.isArray(lens?.ramp) && lens.ramp.length >= 2;
-  const headerMaxW = hasRamp ? centerW - 148 : centerW;
-  const headerLabel = `${snap.presetLabel.toUpperCase()} \u00b7 YEAR ${snap.turn} (${snap.year}) VS. STATUS QUO ${snap.year} \u00b7 ${SIM_BRAND.modelVersion}`;
+  const isExploreLens = Boolean(lens && !lens.isSim);
+  const exploreLabel = isExploreLens
+    ? `${String(lens.name || lens.id || "Explore")} \u00b7 2025 baseline`
+    : "";
+  const rw = hasRamp ? (isExploreLens ? 64 : 128) : 0;
+  const rampX = centerX + centerW - rw;
+
+  let exploreW = 0;
+  let fittedExplore = "";
+  if (isExploreLens) {
+    const maxExploreW = hasRamp ? 220 : 250;
+    ctx.font = `600 10px ${SANS}`;
+    fittedExplore = fitText(ctx, geom, exploreLabel, maxExploreW);
+    exploreW = ctx.measureText ? ctx.measureText(fittedExplore).width : fittedExplore.length * 5.6;
+  }
+
+  const rightReserve = (hasRamp ? rw + (isExploreLens ? 12 : 20) : 0) + (isExploreLens ? exploreW + 12 : 0);
+  const headerMaxW = Math.max(150, centerW - rightReserve);
+  const headerLabel = cmp
+    ? `${snap.presetLabel.toUpperCase()} vs ${cmp.presetLabel.toUpperCase()} \u00b7 YEAR ${snap.turn} (${snap.year})`
+    : isExploreLens
+      ? `${snap.presetLabel.toUpperCase()} \u00b7 YEAR ${snap.turn} (${snap.year}) VS SQ`
+      : `${snap.presetLabel.toUpperCase()} \u00b7 YEAR ${snap.turn} (${snap.year}) VS. STATUS QUO ${snap.year} \u00b7 ${modelVer}`;
 
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
@@ -188,10 +319,17 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
   ctx.fillStyle = COLORS.goldBright;
   ctx.fillText(fitText(ctx, geom, headerLabel, headerMaxW), centerX, y0 + 25);
 
+  if (isExploreLens) {
+    ctx.textAlign = "right";
+    ctx.font = `600 10px ${SANS}`;
+    ctx.fillStyle = COLORS.warn;
+    const labelRightX = hasRamp ? rampX - 6 : centerX + centerW;
+    ctx.fillText(fittedExplore, labelRightX, y0 + 25);
+    ctx.textAlign = "left";
+  }
+
   if (hasRamp) {
-    const rw = 128;
     const rh = 7;
-    const rampX = centerX + centerW - rw;
     const rampY = y0 + 17;
     const grad = ctx.createLinearGradient(rampX, 0, rampX + rw, 0);
     lens.ramp.forEach((c, i) => grad.addColorStop(i / (lens.ramp.length - 1), c));
@@ -213,7 +351,7 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
       label: "GDP",
       value: formatSignedPct(gdpVsSq, 1),
       color: deltaColor(gdpVsSq),
-      sub: `GDP/h ${formatSignedPct(prodVsSq, 1)}`,
+      sub: cmp ? `B ${formatSignedPct(gdpVsSqB, 1)}` : `GDP/h ${formatSignedPct(prodVsSq, 1)}`,
       subPx: 10.5,
       tone: "normal",
     },
@@ -221,19 +359,23 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
       label: "TODAY",
       value: formatSignedPct(todayMedVsSq, 1),
       color: todayColor,
-      sub: showPaper
-        ? `P ${formatSignedPct(paperMedVsSq, 0)} \u00b7 Q1 ${formatSignedPct(todayQ1VsSq, 0)}`
-        : `Med \u00b7 Q1 ${formatSignedPct(todayQ1VsSq, 1)}`,
-      subPx: showPaper ? 10 : 10.5,
+      sub: cmp
+        ? `B ${formatSignedPct(todayMedVsSqB, 1)}`
+        : showPaper
+          ? `P ${formatSignedPct(paperMedVsSq, 0)} \u00b7 Q1 ${formatSignedPct(todayQ1VsSq, 0)}`
+          : `Med \u00b7 Q1 ${formatSignedPct(todayQ1VsSq, 1)}`,
+      subPx: !cmp && showPaper ? 10 : 10.5,
       tone: showPaper ? "warn" : "normal",
     },
     {
       label: "TOMORROW",
       value: formatSignedPct(tmrwVsSq, 1),
       color: deltaColor(tmrwVsSq),
-      sub: nat?.tomorrowParts?.debtFactor != null && nat.tomorrowParts.debtFactor < 0.95
-        ? `Debt ${nat.tomorrowParts.debtFactor.toFixed(2)}\u00d7`
-        : "vs Status Quo",
+      sub: cmp
+        ? `B ${formatSignedPct(tmrwVsSqB, 1)}`
+        : nat?.tomorrowParts?.debtFactor != null && nat.tomorrowParts.debtFactor < 0.95
+          ? `Debt ${nat.tomorrowParts.debtFactor.toFixed(2)}\u00d7`
+          : "vs Status Quo",
       subPx: 10.5,
       tone: "normal",
     },
@@ -241,7 +383,11 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
       label: "INFLATION",
       value: `${(inflMkt * 100).toFixed(1)}%`,
       color: inflColor,
-      sub: hasPriceGap ? `Off ${(inflOff * 100).toFixed(1)}%` : `SQ ${(sqInfl * 100).toFixed(1)}%`,
+      sub: cmp
+        ? `B ${(inflMktB * 100).toFixed(1)}%`
+        : hasPriceGap
+          ? `Off ${(inflOff * 100).toFixed(1)}%`
+          : `SQ ${(sqInfl * 100).toFixed(1)}%`,
       subPx: 10.5,
       tone: inflMkt >= 0.08 ? "danger" : inflMkt >= 0.045 ? "warn" : "normal",
     },
@@ -249,7 +395,13 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
       label: "SHORTAGES",
       value: `${(shortage * 100).toFixed(1)}%`,
       color: shortColor,
-      sub: shortDanger ? "Rationing" : shortWarn ? "Queues" : "Clear",
+      sub: cmp
+        ? `B ${(shortageB * 100).toFixed(1)}%`
+        : shortDanger
+          ? "Rationing"
+          : shortWarn
+            ? "Queues"
+            : "Clear",
       subPx: 10.5,
       tone: shortDanger ? "danger" : shortWarn ? "warn" : "normal",
     },
@@ -283,7 +435,7 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
     ctx.fillText(fitText(ctx, geom, t.sub, tileW - 10), tx + 6, tileY + 59);
   }
 
-  // --- Right-Top Slot: Selected City/State Delta OR Top Winner / Worst Loser ---
+  // --- Right-Top Slot: Selected City/State Delta, Split View A/B Summary, OR Top Winner / Worst Loser ---
   const rightMaxW = Math.max(120, rx - rightX);
   ctx.textAlign = "right";
 
@@ -291,30 +443,74 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
     const cname = snap.selectedCity.name || snap.origSelection?.name || "Selected Metro";
     const d = Number.isFinite(snap.cityProj.gdpVsSq) ? snap.cityProj.gdpVsSq : snap.cityProj.growth;
     const sVal = Number(snap.cityProj.shortage ?? 0);
-    ctx.font = `700 10.5px ${SANS}`;
-    ctx.fillStyle = COLORS.gold;
-    ctx.fillText("SELECTED CITY \u00b7 GDP VS SQ", rx, y0 + 24);
+    if (cmp && cmp.cityProj) {
+      const dB = Number.isFinite(cmp.cityProj.gdpVsSq) ? cmp.cityProj.gdpVsSq : cmp.cityProj.growth;
+      ctx.font = `700 10.5px ${SANS}`;
+      ctx.fillStyle = COLORS.gold;
+      ctx.fillText("SELECTED CITY \u00b7 A VS B", rx, y0 + 23);
 
-    ctx.font = `bold 18px ${SERIF}`;
-    ctx.fillStyle = deltaColor(d);
-    const line = `${cname}  ${formatSignedPct(d, 1)}`;
-    ctx.fillText(fitText(ctx, geom, line, rightMaxW), rx, y0 + 45);
+      ctx.font = `bold 16px ${SERIF}`;
+      ctx.fillStyle = COLORS.ink;
+      ctx.fillText(fitText(ctx, geom, shortMetroName(snap.selectedCity), rightMaxW), rx, y0 + 42);
 
-    if (sVal > SHORTAGE_SPLIT_THRESHOLD) {
-      ctx.font = `11.5px ${SANS}`;
-      ctx.fillStyle = COLORS.warn;
-      ctx.fillText(`Regional shortages ${(sVal * 100).toFixed(0)}%`, rx, y0 + 60);
+      ctx.font = `600 12.5px ${SANS}`;
+      ctx.fillStyle = deltaColor(d);
+      const cmpLine = `A ${formatSignedPct(d, 1)} \u00b7 B ${formatSignedPct(dB, 1)}`;
+      ctx.fillText(fitText(ctx, geom, cmpLine, rightMaxW), rx, y0 + 59);
+    } else {
+      ctx.font = `700 10.5px ${SANS}`;
+      ctx.fillStyle = COLORS.gold;
+      ctx.fillText("SELECTED CITY \u00b7 GDP VS SQ", rx, y0 + 24);
+
+      ctx.font = `bold 18px ${SERIF}`;
+      ctx.fillStyle = deltaColor(d);
+      const line = `${cname}  ${formatSignedPct(d, 1)}`;
+      ctx.fillText(fitText(ctx, geom, line, rightMaxW), rx, y0 + 45);
+
+      if (sVal > SHORTAGE_SPLIT_THRESHOLD) {
+        ctx.font = `11.5px ${SANS}`;
+        ctx.fillStyle = COLORS.warn;
+        ctx.fillText(`Regional shortages ${(sVal * 100).toFixed(0)}%`, rx, y0 + 60);
+      }
     }
   } else if (snap.selectedState != null && snap.stateProj) {
     const sname = snap.origSelection?.name || snap.stateProj.name || "Selected State";
     const d = Number.isFinite(snap.stateProj.gdpVsSq) ? snap.stateProj.gdpVsSq : 0;
+    if (cmp && cmp.stateProj) {
+      const dB = Number.isFinite(cmp.stateProj.gdpVsSq) ? cmp.stateProj.gdpVsSq : 0;
+      ctx.font = `700 10.5px ${SANS}`;
+      ctx.fillStyle = COLORS.gold;
+      ctx.fillText("SELECTED STATE \u00b7 A VS B", rx, y0 + 23);
+
+      ctx.font = `bold 16px ${SERIF}`;
+      ctx.fillStyle = COLORS.ink;
+      ctx.fillText(fitText(ctx, geom, sname, rightMaxW), rx, y0 + 42);
+
+      ctx.font = `600 12.5px ${SANS}`;
+      ctx.fillStyle = deltaColor(d);
+      ctx.fillText(fitText(ctx, geom, `A ${formatSignedPct(d, 1)} \u00b7 B ${formatSignedPct(dB, 1)}`, rightMaxW), rx, y0 + 59);
+    } else {
+      ctx.font = `700 10.5px ${SANS}`;
+      ctx.fillStyle = COLORS.gold;
+      ctx.fillText("SELECTED STATE \u00b7 GDP VS SQ", rx, y0 + 24);
+
+      ctx.font = `bold 18px ${SERIF}`;
+      ctx.fillStyle = deltaColor(d);
+      ctx.fillText(fitText(ctx, geom, `${sname}  ${formatSignedPct(d, 1)}`, rightMaxW), rx, y0 + 45);
+    }
+  } else if (cmp) {
     ctx.font = `700 10.5px ${SANS}`;
     ctx.fillStyle = COLORS.gold;
-    ctx.fillText("SELECTED STATE \u00b7 GDP VS SQ", rx, y0 + 24);
+    ctx.fillText("SPLIT VIEW \u00b7 A VS B", rx, y0 + 23);
 
-    ctx.font = `bold 18px ${SERIF}`;
-    ctx.fillStyle = deltaColor(d);
-    ctx.fillText(fitText(ctx, geom, `${sname}  ${formatSignedPct(d, 1)}`, rightMaxW), rx, y0 + 45);
+    ctx.font = `600 13px ${SANS}`;
+    ctx.fillStyle = deltaColor(gdpVsSq);
+    const lineA = `A: ${shortRegimeLabel(snap.presetId, snap.presetLabel)} (${formatSignedPct(gdpVsSq, 1)})`;
+    ctx.fillText(fitText(ctx, geom, lineA, rightMaxW), rx, y0 + 42);
+
+    ctx.fillStyle = deltaColor(gdpVsSqB);
+    const lineB = `B: ${shortRegimeLabel(cmp.presetId, cmp.presetLabel)} (${formatSignedPct(gdpVsSqB, 1)})`;
+    ctx.fillText(fitText(ctx, geom, lineB, rightMaxW), rx, y0 + 59);
   } else {
     const winners = Array.isArray(snap.regional?.topWinners) ? snap.regional.topWinners : [];
     const losers = Array.isArray(snap.regional?.topLosers) ? snap.regional.topLosers : [];
@@ -354,20 +550,55 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
 /**
  * Pure share-info decorator step invoked by registerSimShareDecorator.
  * Returns `info` untouched when app.state.simView == null.
+ * Throws fail-closed if simView.rulesSig (or compare.simView.rulesSig) is missing.
  */
 export function decorateSimShareInfo(info, app, getState) {
   const simView = app?.state?.simView;
   if (!simView) return info;
 
+  // Fail-closed guard (Fable #89 §3): require explicit string rulesSig so custom-rule
+  // provenance can never be silently omitted on a Share Card.
+  assertRulesProvenance(simView, "simView");
+
+  const compare = app?.state?.compare ?? null;
+  if (compare) {
+    if (!compare.simView) {
+      throw new Error("shareCard: app.state.compare.simView is required for split-view share card");
+    }
+    assertRulesProvenance(compare.simView, "compare.simView");
+  }
+
   const extra = typeof getState === "function" ? getState() : null;
   const origSelection = info?.selection ?? null;
   const snap = resolveSnapshot(simView, extra, app, origSelection);
-  const brand = getShareBrandOverrides({ regimeLabel: snap.presetLabel, year: snap.year });
+  const isCompare = Boolean(snap.compare);
+
+  const brand = isCompare
+    ? getCompareShareOverrides({
+      regimeA: snap.presetLabel,
+      regimeB: snap.compare.presetLabel,
+      year: snap.year,
+      rulesCount: snap.rulesCount,
+      modelVersion: snap.modelVersion,
+      isV1Legacy: snap.isV1Legacy,
+    })
+    : getShareBrandOverrides({
+      regimeLabel: snap.presetLabel,
+      year: snap.year,
+      rulesCount: snap.rulesCount,
+      modelVersion: snap.modelVersion,
+      isV1Legacy: snap.isV1Legacy,
+    });
+
+  const fileName = isCompare
+    ? `usaciv-compare-${slugPreset(snap.presetId)}-vs-${slugPreset(snap.compare.presetId)}-${snap.year}.png`
+    : `usaciv-sim-${slugPreset(snap.presetId)}-${snap.year}.png`;
 
   return {
     ...info,
     isSim: true,
     simClaimed: true,
+    ...(isCompare ? { isCompare: true, compareClaimed: true } : {}),
     hideDefaultLens: true,
     selection: null,
     title: brand.title,
@@ -375,9 +606,10 @@ export function decorateSimShareInfo(info, app, getState) {
     badge: brand.badge,
     site: brand.site,
     credit: compactShareCredit(brand),
-    fileName: `usaciv-sim-${slugPreset(snap.presetId)}-${snap.year}.png`,
+    fileName,
     decorate(ctx, geom) {
       paintSimShareCaption(ctx, geom, snap, info?.lens ?? null);
+      if (isCompare) paintCompareMapPlaques(ctx, geom, snap);
     },
   };
 }

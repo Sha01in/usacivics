@@ -6,7 +6,7 @@ import { rampLegend, swatchLegend } from "../core/charts.js";
 import { createTable } from "../core/table.js";
 import { createScatter } from "../core/scatter.js";
 import { section, segmented, selectBox, sourcesHtml, frameBtn } from "../core/view.js";
-import { rowsHighlight, extendData } from "../core/data.js";
+import { rowsHighlight, extendData, SIM_EXPLORER_KEYS, syncSimFields } from "../core/data.js";
 
 const DEFAULT_COLS = {
   states: ["population", "growth", "gdp_pc", "median_income", "unemployment"],
@@ -30,6 +30,8 @@ const SHORT = {
   def_pct_gdp: "Defense % of GDP", installations: "Instal&shy;lations", encampment: "Garrison", city_type: "City type", n_districts: "Districts (n)",
   qcew_jobs: "Jobs (QCEW)", qcew_pay: "Pay (QCEW)", top_industry: "Top industry", top_lq: "Top LQ", cz_median_age: "Median age (1-yr)",
   cz_degree: "Degree (1-yr)", cz_specialist: "Top citizen", cz_drove_alone: "Drive alone", cz_transit: "Transit", cz_home: "Work from home",
+  // live simulation columns
+  sim_gdp_vs_sq: "Sim GDP vs SQ", sim_shortage: "Sim Short&shy;age", sim_net_mig: "Sim Net Mig.", sim_unemp: "Sim Unemp.", sim_rent_vs_sq: "Sim Rent vs SQ",
 };
 const OPS = { num: [">", "≥", "<", "≤", "="], text: ["=", "contains", "≠"] };
 
@@ -43,6 +45,7 @@ export async function mount(ctx) {
   // Columns from the optional files (garrisons and defense $, industry districts, citizen mixes): loaded on demand,
   // only when the Explorer opens, and added to the levels once.
   await extendData(data, ["military", "districts", "citizens"]);
+  syncSimFields(data, app.state?.simView ?? null);
   const avail = ["states", "metros", "counties"].filter((k) => data.levels[k]);
   const saved = load() || {};
   const st = {
@@ -88,6 +91,7 @@ export async function mount(ctx) {
   const tableHost = document.createElement("div");
   tBody.appendChild(tableHost);
   let table = null;
+  let barCol = null;
 
   // --- chart ----------------------------------------------------------------------------------------------------
   const cBody = section(el, { title: "Chart" });
@@ -147,9 +151,10 @@ export async function mount(ctx) {
   const filtered = () => L().rows.filter(passes);
 
   function renderCols() {
-    const on = new Set(st.cols[st.level]);
+    const lv = L();
+    const on = new Set(st.cols[st.level].filter((k) => lv.field(k)));
     const groups = new Map();
-    for (const f of L().fields) {
+    for (const f of lv.fields) {
       if (f.key === "name") continue;
       if (!groups.has(f.group)) groups.set(f.group, []);
       groups.get(f.group).push(f);
@@ -158,7 +163,8 @@ export async function mount(ctx) {
   }
   colsBox.addEventListener("change", (e) => {
     const k = e.target.value;
-    const list = st.cols[st.level].filter((x) => x !== k);
+    const lv = L();
+    const list = st.cols[st.level].filter((x) => x !== k && lv.field(x));
     if (e.target.checked) list.push(k);
     st.cols = { ...st.cols, [st.level]: list };
     colsBox.querySelector("summary").textContent = `Columns (${list.length})`;
@@ -236,6 +242,7 @@ export async function mount(ctx) {
     const keys = st.cols[st.level].filter((k) => lv.field(k));
     const sortKey = keys.includes("population") ? "population" : keys[0] || "name";
     const maxOf = (k) => { const e = extent(lv.rows.map((r) => val(r, k))); return e ? Math.max(Math.abs(e[0]), Math.abs(e[1])) : 1; };
+    barCol = null;
     const cols = [
       { key: "name", label: lv.field("name")?.label || "Name", align: "l", width: "minmax(92px,1.7fr)", value: (r) => r.name, html: (r) => `${esc(r.name)}${st.level !== "states" && r.sub ? ` <span class="sub">${esc(r.sub)}</span>` : ""}` },
       ...keys.map((k) => {
@@ -244,9 +251,12 @@ export async function mount(ctx) {
         const short = SHORT[k] || (k.startsWith("y_") ? esc(f.label.replace(/ workers$/, "")) : null);
         // The name column already carries the state as a suffix, so a state column goes first when space is short.
         const isState = k === "state" || k === "states";
-        return numeric(f)
-          ? { key: k, label: f.label, short, title, value: (r) => val(r, k), text: (r) => fmtCell(f.format, val(r, k), f.unit), tip: (r) => fmtF(f, val(r, k)), bar: k === sortKey ? { max: maxOf(k), color: "rgba(154,123,201,.32)" } : null }
-          : { key: k, label: f.label, short, title, align: "l", width: isState ? "minmax(0,.55fr)" : "minmax(0,.8fr)", hideBelow: isState ? 480 : 0, value: (r) => val(r, k), text: (r) => val(r, k) ?? "–" };
+        if (!numeric(f)) {
+          return { key: k, label: f.label, short, title, align: "l", width: isState ? "minmax(0,.55fr)" : "minmax(0,.8fr)", hideBelow: isState ? 480 : 0, value: (r) => val(r, k), text: (r) => val(r, k) ?? "–" };
+        }
+        const bar = k === sortKey ? { max: maxOf(k), color: "rgba(154,123,201,.32)" } : null;
+        if (bar) barCol = { key: k, bar };
+        return { key: k, label: f.label, short, title, value: (r) => val(r, k), text: (r) => fmtCell(f.format, val(r, k), f.unit), tip: (r) => fmtF(f, val(r, k)), bar };
       }),
     ];
     if (!table) {
@@ -287,8 +297,9 @@ export async function mount(ctx) {
       drawScatter();
     });
   }
-  // A skewed, positive column reads better on a log axis.
+  // A skewed, positive column reads better on a log axis (never auto-log signed deltas).
   const autoLog = (k, rows) => {
+    if (L().field(k)?.format === "signed") return false;
     const e = extent(rows.map((r) => val(r, k)), true);
     const all = rows.map((r) => val(r, k)).filter(fin);
     return !!e && all.every((v) => v > 0) && e[1] / e[0] > 60;
@@ -309,7 +320,8 @@ export async function mount(ctx) {
         const signed = fc.format === "signed";
         const cl = autoLog(fc.key, rows);
         const dom = robustDomain(rows.map((r) => val(r, fc.key)), 0.03, cl) || [0, 1];
-        const spec = signed ? { type: "div", domain: dom, mid: 0 } : { type: "seq", domain: dom, log: cl, ramp: fc.higher_is === "bad" ? RAMPS.heat : RAMPS.seq };
+        const divRamp = fc.higher_is === "bad" ? [...RAMPS.div].reverse() : RAMPS.div;
+        const spec = signed ? { type: "div", domain: dom, mid: 0, ramp: divRamp } : { type: "seq", domain: dom, log: cl, ramp: fc.higher_is === "bad" ? RAMPS.heat : RAMPS.seq };
         const cs = colorScale(spec);
         color = (c) => cs(c);
         legendEl.innerHTML = rampLegend({ ramp: spec.ramp || RAMPS.div, domain: signed ? [-Math.max(...dom.map(Math.abs)), Math.max(...dom.map(Math.abs))] : dom, log: cl, fmt: (v) => fmtShort(fc.format, v), label: fc.label, mid: signed ? 0 : null });
@@ -352,7 +364,9 @@ export async function mount(ctx) {
     if (!lensFields.length) lensRow.innerHTML = `<span class="adv-note">No map lens for these columns: hover and brush to see places on the map.</span>`;
     fieldInfo.innerHTML = [fx, fy, fs, fc].filter((f, i, a) => f && a.indexOf(f) === i).map((f) => `<p><b>${esc(f.label)}</b>${f.unit ? ` <span class="sub">${esc(f.unit)}</span>` : ""}: ${esc(f.description || "")}</p>`).join("");
     const srcIds = [fx, fy, fs, fc].filter(Boolean).map((f) => f.source).filter(Boolean);
+    const hasSimPlotted = [fx, fy, fs, fc].some((f) => f?.group === "Simulation");
     srcEl.innerHTML = sourcesHtml(data, [...srcIds, st.level === "counties" ? "acs_5yr" : "acs_1yr"], [
+      ...(hasSimPlotted ? ["Simulation columns show the active simulated turn (stylized model, not a forecast); all other columns remain 2025 baseline data."] : []),
       "Columns marked ≈ are population-weighted means of county values: a fair guide, not the true median of the area.",
       `Metro and state data are ${esc(data.vintage)}; county data are ${esc(data.countyVintage)}. GDP is BEA, counted where the work is done; jobs are counted where people live.`,
       "Alaska and Hawaii are not on the map, so they are not in the tables.",
@@ -400,7 +414,21 @@ export async function mount(ctx) {
     drawScatter();
     applySelection();
   }
+  function refreshValues() {
+    const lv = L();
+    if (barCol && lv.field(barCol.key)) {
+      const e = extent(lv.rows.map((r) => val(r, barCol.key)));
+      barCol.bar.max = e ? Math.max(Math.abs(e[0]), Math.abs(e[1])) : 1;
+    }
+    if (st.filters.length) renderChips();
+    const sel = st.sel ? lv.rows.filter((r) => st.sel.has(r.key)) : [];
+    link.base(sel.length ? rowsHighlight(lv, sel, { dim: true }) : filterHighlight(), { frame: false });
+    drawScatter();
+    refreshRows();
+    updateSummary();
+  }
   function rebuild() {
+    st.filters = st.filters.filter((f) => L().field(f.key));
     if (table) { table.destroy(); table = null; }
     renderCols();
     renderFilterBuilder();
@@ -409,6 +437,29 @@ export async function mount(ctx) {
     refresh();
   }
   rebuild();
+
+  const hasSimFields = () => {
+    const k0 = SIM_EXPLORER_KEYS[0];
+    const states = data.levels?.states ?? data.states;
+    const metros = data.levels?.metros ?? data.metros;
+    return Boolean(states?.field?.(k0) || metros?.field?.(k0));
+  };
+  function onSimSync(sv) {
+    const hadSimFields = hasSimFields();
+    if (!syncSimFields(data, sv ?? null)) return;
+    // Update values in place when sim columns already exist so stepping turns never wipes brush selection,
+    // half-typed filter text, table search/sort, or open column controls; reserve rebuild() for add/remove.
+    if (hadSimFields && hasSimFields()) refreshValues();
+    else rebuild();
+  }
+
+  ctx.on?.("sim", (sv) => {
+    if (sv != null && app.state?.simPlaying) return;
+    onSimSync(sv);
+  });
+  ctx.on?.("sim:play", (playing) => {
+    if (!playing) onSimSync(app.state?.simView ?? null);
+  });
 
   const hostRowAt = (cell) => (cell >= 0 ? L().rowAtCell(cell) : null);
   return {

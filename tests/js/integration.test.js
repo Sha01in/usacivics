@@ -8,7 +8,9 @@ import { buildBaseline } from "../../web/js/sim/baseline.js";
 import { run } from "../../web/js/sim/engine.js";
 import { projectTurn } from "../../web/js/sim/regional.js";
 import { getPresetPolicy } from "../../web/js/sim/presets.js";
+import { PARAMS_V2, PRESETS_V1_FROZEN } from "../../web/js/sim/params.js";
 import { encodeSimHash } from "../../web/js/sim/codec.js";
+import { SHAPLEY_PILLARS } from "../../web/js/sim/types.js";
 import { createEmitter, createHashState } from "../../web/js/app/api.js";
 import { composeImage } from "../../web/js/app/share.js";
 import { createSimView } from "../../web/js/ext/econSim/projection.js";
@@ -117,6 +119,7 @@ function parseInto(parent, html) {
         el.setAttribute(k, decodeHtml(v));
         if (k === "value") el.value = decodeHtml(v);
         if (k === "hidden") el.hidden = true;
+        if (k === "disabled") el.disabled = true;
       }
       top.appendChild(el);
       if (!m[4] && !VOID_TAGS.has(tag)) stack.push(el);
@@ -183,6 +186,9 @@ class MockElement {
   setAttribute(k, v) {
     this._attrs.set(k, String(v));
     if (k === "id") this.id = String(v);
+    if (k === "value") this.value = String(v);
+    if (k === "disabled") this.disabled = true;
+    if (k === "hidden") this.hidden = true;
     if (k === "class") {
       this._classes = new Set(String(v).split(/\s+/).filter(Boolean));
       this.className = [...this._classes].join(" ");
@@ -190,6 +196,15 @@ class MockElement {
   }
   getAttribute(k) { return this._attrs.has(k) ? this._attrs.get(k) : null; }
   hasAttribute(k) { return this._attrs.has(k); }
+  removeAttribute(k) {
+    this._attrs.delete(k);
+    if (k === "disabled") this.disabled = false;
+    if (k === "hidden") this.hidden = false;
+    if (k === "class") {
+      this._classes.clear();
+      this.className = "";
+    }
+  }
   appendChild(child) {
     if (child.parentNode) child.remove();
     child.parentNode = this;
@@ -216,9 +231,31 @@ class MockElement {
     const idx = list.indexOf(fn);
     if (idx >= 0) list.splice(idx, 1);
   }
+  dispatchEvent(ev) {
+    const event = ev && typeof ev === "object" ? ev : { type: String(ev) };
+    if (!event.target) event.target = this;
+    event.preventDefault ??= () => { event.defaultPrevented = true; };
+    event.stopPropagation ??= () => { event._stopped = true; };
+    event.stopImmediatePropagation ??= () => { event._stopped = true; event._stoppedImmediate = true; };
+    const bubbles = event.bubbles !== false;
+    let cur = this;
+    while (cur && !event._stopped) {
+      const list = cur._listeners.get(event.type) || [];
+      event.currentTarget = cur;
+      for (const fn of [...list]) {
+        if (event._stoppedImmediate) break;
+        fn(event);
+      }
+      if (!bubbles) break;
+      cur = cur.parentNode;
+    }
+    return !event.defaultPrevented;
+  }
   click() {
-    const list = this._listeners.get("click") || [];
-    for (const fn of [...list]) fn({ target: this });
+    return this.dispatchEvent({ type: "click", bubbles: true, target: this });
+  }
+  focus() {
+    if (globalThis.document) globalThis.document.activeElement = this;
   }
   closest(sel) {
     let cur = this;
@@ -299,6 +336,8 @@ function withMockEnv({ initialHash = "" } = {}, fn) {
     },
   };
   const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
     addEventListener(type, listener) {
       if (!winListeners.has(type)) winListeners.set(type, []);
       winListeners.get(type).push(listener);
@@ -356,15 +395,20 @@ function createMockApp({ exploreLens = null, useRealHash = false } = {}) {
     cities,
     lens: exploreLens,
     simView: null,
+    compare: null,
+    simPlaying: false,
     selectedCity: null,
     selectedState: null,
     cityBadges: null,
   };
   const overlays = [];
+  const staticLayers = [];
   const shareDecorators = [];
   const topButtons = [];
   const toasts = [];
+  const openedAdvisors = [];
   let invalidateCount = 0;
+  let drawCount = 0;
   let hashUpdateCount = 0;
   let shareOpened = 0;
 
@@ -406,6 +450,8 @@ function createMockApp({ exploreLens = null, useRealHash = false } = {}) {
       world: RAW_DATA.world,
       counties: null,
     },
+    cam: { w: 1280, h: 800 },
+    mode: "explore",
     cityById,
     state,
     loadDataCalls: [],
@@ -420,17 +466,31 @@ function createMockApp({ exploreLens = null, useRealHash = false } = {}) {
       state.lens = lens;
       if (changed) events.emit("lens", lens);
     },
+    setMode(name, params) {
+      app.mode = name;
+      events.emit("mode", { name, params });
+    },
     on: events.on,
     off: events.off,
     emit: events.emit,
     invalidate() {
       invalidateCount++;
     },
+    requestDraw() {
+      drawCount++;
+    },
     registerOverlay(o) {
       overlays.push(o);
       return () => {
         const idx = overlays.indexOf(o);
         if (idx >= 0) overlays.splice(idx, 1);
+      };
+    },
+    registerStaticLayer(layer) {
+      staticLayers.push(layer);
+      return () => {
+        const idx = staticLayers.indexOf(layer);
+        if (idx >= 0) staticLayers.splice(idx, 1);
       };
     },
     registerShareDecorator(fn) {
@@ -442,6 +502,9 @@ function createMockApp({ exploreLens = null, useRealHash = false } = {}) {
     },
     selectCity(city) {
       state.selectedCity = city;
+    },
+    advisors: {
+      open(id) { openedAdvisors.push(id); },
     },
     share: {
       open() { shareOpened++; },
@@ -467,6 +530,8 @@ function createMockApp({ exploreLens = null, useRealHash = false } = {}) {
         selection: state.selectedCity ? { kind: "city", name: state.selectedCity.name } : null,
         isSim: !!state.simView || state.lens?.isSim === true,
         simClaimed: false,
+        isCompare: !!state.compare,
+        compareClaimed: false,
       };
       for (const fn of [...shareDecorators]) {
         const next = fn(out, app);
@@ -475,10 +540,13 @@ function createMockApp({ exploreLens = null, useRealHash = false } = {}) {
       return out;
     },
     get overlays() { return overlays; },
+    get staticLayers() { return staticLayers; },
     get shareDecorators() { return shareDecorators; },
     get topButtons() { return topButtons; },
     get toasts() { return toasts; },
+    get openedAdvisors() { return openedAdvisors; },
     get invalidateCount() { return invalidateCount; },
+    get drawCount() { return drawCount; },
     get hashUpdateCount() { return hashUpdateCount; },
     get shareOpened() { return shareOpened; },
   };
@@ -612,7 +680,7 @@ test("session.js full lifecycle: open, preset A/B, step to Year 10+, mid-run ref
     assert.equal(app.overlays.length, 1);
     assert.ok(app.overlays[0].z < 100 && app.overlays[0].snapshot === true);
     assert.equal(app.shareDecorators.length, 1);
-    assert.equal(session.getHashValue(), "1.sq.0");
+    assert.equal(session.getHashValue(), "2.sq.0");
 
     // Switch to Command Economy and step to Year 10
     session.applyPreset("command_economy");
@@ -623,7 +691,7 @@ test("session.js full lifecycle: open, preset A/B, step to Year 10+, mid-run ref
     assert.ok(session.rev > revBeforeStep);
     assert.ok(app.state.simView.national.shortage > 0.15, "Command Economy Year 10 must produce shortages");
     assert.ok(turnEl.innerHTML.includes("2035") && turnEl.innerHTML.includes("Command Economy"));
-    assert.equal(session.getHashValue(), "1.cm.10");
+    assert.equal(session.getHashValue(), "2.cm.10");
 
     // Verify fail-closed share card decorator claims simulated views with non-Karpathy branding
     const shareInfo = app.composeShareInfo();
@@ -727,7 +795,7 @@ test("index.js does not fetch macro_baseline.json when #sim= is absent and regis
 
 test("index.js preserves pendingRaw #sim= across early hash writes and replays cold-loaded URL", async () => {
   const coldHash = encodeSimHash({ presetId: "nordic_model", turn: 10, lens: "shortage" });
-  assert.equal(coldHash, "1.nd.10.sh");
+  assert.equal(coldHash, "2.nd.10.sh");
 
   await withMockEnv({ initialHash: `#sim=${coldHash}` }, async ({ doc, loc, fetchCalls }) => {
     const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
@@ -828,7 +896,318 @@ test("Wave 3 regressions: B1 stale sim lens cleanup & fail-closed share, S6 rest
 });
 
 // ---------------------------------------------------------------------------
-// 5. Extension registry & pure LF hygiene across Wave 2C + Wave 3 owned files
+// 5. v0.2 End-to-End Integration: Migration, Micro, Shapley, Rules, Split View,
+//    Cold-Load v2/v1 Replay, Council Emblems, Events & Stale-Rev Guard
+// ---------------------------------------------------------------------------
+test("v0.2 end-to-end: cumulative zero-sum migration, live city/state micro, lazy Shapley, custom rules & HUD wiring", async () => {
+  const citiesBefore = JSON.stringify(RAW_DATA.cities);
+  const statesBefore = JSON.stringify(RAW_DATA.states);
+
+  await withMockEnv({}, async () => {
+    const exploreLens = { id: "income", name: "Median Income", format: "usd", domain: [35000, 120000] };
+    const app = createMockApp({ exploreLens });
+    const session = createSimSession(app);
+
+    await session.open();
+    assert.equal(app.staticLayers.length, 4, "mapCues must register 4 static layers on open");
+
+    // 1. Step Nordic Model to Year 10 -> cumulative zero-sum migration & live cityMicro/stateMicro without mutating app.data
+    session.applyPreset("nordic_model");
+    for (let i = 0; i < 10; i++) session.step(1);
+    assert.equal(session.turn, 10);
+
+    const sv = app.state.simView;
+    assert.ok(sv && sv.turn === 10 && sv.year === 2035);
+    assert.equal(sv.rulesSig, "");
+    assert.equal(sv.rulesCount, 0);
+    assert.equal(sv.isV1Legacy, false);
+
+    // Zero-sum interstate migration (49 mapped states + AK_HI) & population conservation
+    const reg = session.getState().regional;
+    const sumMigStates = reg.states.reduce((acc, s) => acc + s.net_migration, 0) + reg.akHi.net_migration;
+    const sumPopStates = reg.states.reduce((acc, s) => acc + s.population, 0) + reg.akHi.population;
+    assert.ok(Math.abs(sumMigStates) < 1e-6, `sum ΔN_mig=${sumMigStates} must be ~0`);
+    assert.ok(Math.abs(sumPopStates - sv.national.population) < 1e-6, "state + AK_HI pop must conserve national pop");
+
+    // City & State micro records populated; 4 null-employed micros preserve employed === null
+    const nyc = RAW_DATA.cities.find((c) => c.id === "35620");
+    const nycMicro = sv.cityMicro(nyc);
+    assert.ok(nycMicro && Number.isFinite(nycMicro.gdp) && Number.isFinite(nycMicro.median_income));
+    assert.ok(Number.isFinite(nycMicro.net_migration) && Number.isFinite(nycMicro.rent_burden));
+    assert.equal(nycMicro.sectors.length, 20);
+
+    const nullMicro = RAW_DATA.cities.find((c) => c.employed == null);
+    assert.ok(nullMicro, "baseline includes employed:null micro");
+    assert.equal(sv.cityMicro(nullMicro).employed, null, "null-employed micro must remain null");
+
+    const caMicro = sv.stateMicro(0);
+    assert.ok(caMicro && Number.isFinite(caMicro.gdp) && Number.isFinite(caMicro.net_migration));
+    assert.ok(sv.nationMicro() && Number.isFinite(sv.nationMicro().gdp));
+
+    assert.equal(JSON.stringify(RAW_DATA.cities), citiesBefore, "app.data.cities never mutated");
+    assert.equal(JSON.stringify(RAW_DATA.states), statesBefore, "app.data.states never mutated");
+
+    // 2. Lazy 4-pillar Shapley attribution via HUD drawer toggle (S13: hidden drawer skips updates until opened)
+    const drawer = session.hud.drawer;
+    assert.equal(drawer.el.hidden, true);
+    session.hud.el.querySelector('[data-act="drawer"]').click();
+    assert.equal(drawer.el.hidden, false);
+    assert.equal(drawer.getMode(), "channel");
+    drawer.el.querySelector('[data-wf-mode="pillar"]').click();
+    assert.equal(drawer.getMode(), "pillar");
+    const pillarRows = drawer.el.querySelectorAll(".es-wf-row");
+    assert.equal(pillarRows.length, SHAPLEY_PILLARS.length);
+    const shap = session.requestShapley("gdpVsSq", { turn: 10 });
+    assert.ok(shap && !shap.isStatusQuo);
+    for (const metric of ["gdpVsSq", "todayMedVsSq", "todayQ1VsSq", "tomorrowVsSq"]) {
+      const sum = SHAPLEY_PILLARS.reduce((acc, p) => acc + shap.pillars[p][metric], 0);
+      assert.ok(Math.abs(sum - shap.totals[metric]) < 1e-12, `Shapley ${metric} residual=${sum - shap.totals[metric]}`);
+    }
+
+    // 3. applyRules({ soe_quad: 0.30 }) -> rulesCount/rulesSig/params/Model Book/#sim= hash/HUD pill -> resetRules()
+    session.applyPreset("command_economy");
+    const gdpBeforeRules = app.state.simView.national.gdp;
+    session.applyRules({ soe_quad: 0.30 });
+    assert.equal(session.rulesCount, 1);
+    assert.match(session.rulesSig, /^sq[0-9a-z]$/);
+    assert.equal(app.state.simView.params.soe_quad.value, 0.30);
+    assert.equal(app.state.simView.rulesSig, session.rulesSig);
+    assert.equal(app.state.simView.rulesCount, 1);
+    assert.ok(app.state.simView.national.gdp < gdpBeforeRules, "higher soe_quad must deepen Command Economy drag");
+    assert.ok(session.getHashValue().includes(`!${session.rulesSig}`), `hash should include !${session.rulesSig}: ${session.getHashValue()}`);
+
+    // HUD violet Custom Rules (1) pill visible & opens Model Book on click; Model Book displays live 0.30
+    const rulesBadge = session.hud.el.querySelector("[data-rules-badge]");
+    assert.equal(rulesBadge.hidden, false);
+    assert.equal(rulesBadge.textContent, "Custom Rules (1)");
+    rulesBadge.click();
+    assert.equal(session.civics.isOpen, true);
+    assert.equal(session.civics.activeTab, "book");
+    assert.equal(session.civics.getActiveParams().soe_quad.value, 0.30);
+    assert.equal(
+      session.civics.el.querySelector('tr[data-param-key="soe_quad"]').classList.contains("es-book-row-modified"),
+      true,
+    );
+    session.civics.close();
+
+    // Share Card carries Custom Rules (1)
+    const rulesShare = app.composeShareInfo();
+    assert.equal(rulesShare.simClaimed, true);
+    assert.match(rulesShare.badge, /Custom Rules \(1\)/);
+
+    // resetRules() restores defaults cleanly
+    session.resetRules();
+    assert.equal(session.rulesCount, 0);
+    assert.equal(session.rulesSig, "");
+    assert.equal(app.state.simView.params.soe_quad.value, PARAMS_V2.soe_quad.value);
+    assert.equal(session.hud.el.querySelector("[data-rules-badge]").hidden, true);
+    assert.ok(!session.getHashValue().includes("!"));
+
+    session.close();
+  });
+});
+
+test("v0.2 end-to-end: Split View lifecycle, Growth lens auto-switch, HUD B-side sub-lines, Share Card & trade/city guards", async () => {
+  await withMockEnv({}, async () => {
+    const exploreLens = { id: "income", name: "Median Income", format: "usd", domain: [35000, 120000] };
+    const app = createMockApp({ exploreLens });
+    const session = createSimSession(app);
+
+    await session.open();
+    session.applyPreset("nordic_model");
+    session.setTurn(9);
+    assert.equal(session.lensId, "sim-prosperity");
+    assert.equal(session.hud.el.querySelector('[data-lens="growth"]').textContent, "Growth vs 2025");
+
+    // openSplitView("status_quo") from prosperity auto-switches to sim-growth & publishes app.state.compare
+    assert.equal(session.openSplitView("status_quo"), true);
+    assert.equal(session.isSplitOpen, true);
+    assert.equal(session.lensId, "sim-growth", "B=status_quo on prosperity must auto-switch to sim-growth");
+    assert.equal(app.state.lens.id, "sim-growth");
+    assert.ok(app.state.compare != null, "app.state.compare must be published");
+    assert.equal(app.state.compare.presetId, "status_quo");
+    assert.equal(app.state.compare.simView.turn, 9);
+    assert.ok(session.getHashValue().endsWith("*sq"), `expected *sq in hash, got ${session.getHashValue()}`);
+
+    // HUD Split View button pressed & B-side sub-line (.es-card-b-sub) rendered on all 6 headline metric cards
+    const splitBtn = session.hud.el.querySelector('[data-act="split"]');
+    assert.equal(splitBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(session.hud.el.querySelectorAll(".es-card-b-sub").length, 6);
+
+    // step(1) advances BOTH A and B in lockstep to Turn 10
+    session.step(1);
+    assert.equal(session.turn, 10);
+    assert.equal(app.state.simView.turn, 10);
+    assert.equal(app.state.compare.simView.turn, 10);
+
+    // Share Card claims compare view (compareClaimed: true) & passes fail-closed guard
+    const cmpShare = app.composeShareInfo();
+    assert.equal(cmpShare.isSim, true);
+    assert.equal(cmpShare.simClaimed, true);
+    assert.equal(cmpShare.isCompare, true);
+    assert.equal(cmpShare.compareClaimed, true);
+    assert.equal(cmpShare.fileName, "usaciv-compare-nordic_model-vs-status_quo-2035.png");
+
+    // Switching to trade_exposure closes Split View & disables HUD Split View button
+    session.setLensId("sim-trade-exposure");
+    assert.equal(session.isSplitOpen, false);
+    assert.equal(app.state.compare, null);
+    assert.equal(session.hud.el.querySelector('[data-act="split"]').disabled, true);
+    assert.equal(session.hud.el.querySelectorAll(".es-card-b-sub").length, 0);
+
+    // Re-open Split View on growth lens, then verify entering City View closes Split View
+    session.setLensId("sim-growth");
+    assert.equal(session.hud.el.querySelector('[data-act="split"]').disabled, false);
+    session.hud.el.querySelector('[data-act="split"]').click();
+    assert.equal(session.isSplitOpen, true);
+    assert.ok(app.state.compare != null);
+    app.setMode("city", { id: "35620" });
+    assert.equal(session.isSplitOpen, false, "entering City View must close Split View");
+    assert.equal(app.state.compare, null);
+
+    // Explicit closeSplitView clears state cleanly
+    app.setMode("explore");
+    session.openSplitView("free_market");
+    assert.equal(session.isSplitOpen, true);
+    session.closeSplitView();
+    assert.equal(session.isSplitOpen, false);
+    assert.equal(app.state.compare, null);
+    assert.equal(session.hud.el.querySelectorAll(".es-card-b-sub").length, 0);
+    assert.ok(!session.getHashValue().includes("*"));
+
+    session.close();
+  });
+});
+
+test("v0.2 end-to-end: cold-load #sim=2.cm.10.gr!sq9*fm AND legacy #sim=1.nd.10 replay", async () => {
+  // 1. Cold-load v2 hash with Command Economy A vs Free Market B, Year 10, growth lens, custom soe_quad=0.30
+  await withMockEnv({ initialHash: "#sim=2.cm.10.gr!sq9*fm" }, async ({ doc }) => {
+    const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
+    const app = createMockApp({ exploreLens, useRealHash: true });
+    const api = installEconSim(app);
+
+    for (let i = 0; i < 40 && !api.isOpen; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    assert.equal(api.isOpen, true);
+    const s = api.session;
+    assert.equal(s.presetId, "command_economy");
+    assert.equal(s.turn, 10);
+    assert.equal(s.lensId, "sim-growth");
+    assert.equal(s.rulesCount, 1);
+    assert.equal(s.rulesSig, "sq9");
+    assert.equal(s.params.soe_quad.value, 0.30);
+    assert.equal(s.isV1Legacy, false);
+    assert.equal(s.isSplitOpen, true);
+    assert.equal(app.state.compare.presetId, "free_market");
+    assert.equal(app.state.compare.simView.turn, 10);
+    assert.equal(s.hud.el.querySelector("[data-rules-badge]").hidden, false);
+    assert.equal(s.hud.el.querySelector("[data-v1-badge]").hidden, true);
+    assert.equal(s.hud.el.querySelectorAll(".es-card-b-sub").length, 6);
+    assert.ok(doc.getElementById("econsim-drawer-css"), "lazy-injected econsim-drawer.css on session load");
+    assert.ok(doc.getElementById("econsim-place-css"), "lazy-injected econsim-place.css on session load");
+
+    api.close();
+    app.hash.flush();
+  });
+
+  // 2. Cold-load legacy v1 link #sim=1.nd.10 -> PRESETS_V1_FROZEN.nordic_model + isV1Legacy badge
+  await withMockEnv({ initialHash: "#sim=1.nd.10" }, async () => {
+    const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
+    const app = createMockApp({ exploreLens, useRealHash: true });
+    const api = installEconSim(app);
+
+    for (let i = 0; i < 40 && !api.isOpen; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    assert.equal(api.isOpen, true);
+    const s = api.session;
+    assert.equal(s.isV1Legacy, true);
+    assert.equal(s.turn, 10);
+    assert.equal(s.presetId, "nordic_model");
+    assert.deepEqual(app.state.simView.policy, PRESETS_V1_FROZEN.nordic_model);
+    assert.equal(app.state.simView.policy.labour, "flexible_market", "v1 nordic link must replay with neutral flexible_market");
+    const v1Chip = s.hud.el.querySelector("[data-v1-badge]");
+    assert.equal(v1Chip.hidden, false);
+    assert.match(v1Chip.getAttribute("title"), /v1 link.*PARAMS_V2/);
+    const v1ShareBefore = app.composeShareInfo();
+    assert.match(v1ShareBefore.badge, /v1 link/, "B2: plain v1 replay stamps v1 link on Share Card badge");
+
+    // B2 regression: applying custom dial rules after a legacy #sim=1.… replay preserves isV1Legacy === true & v1 link badge!
+    s.applyRules({ soe_quad: 0.24 });
+    assert.equal(s.isV1Legacy, true, "B2: applyRules must preserve isV1Legacy on v1 frozen schedules");
+    assert.equal(app.state.simView.isV1Legacy, true);
+    assert.equal(s.hud.el.querySelector("[data-v1-badge]").hidden, false);
+    assert.equal(s.hud.el.querySelector("[data-rules-badge]").textContent, "Custom Rules (1)");
+    const v1ShareAfter = app.composeShareInfo();
+    assert.match(v1ShareAfter.badge, /v1 link/, "B2: v1 replay + custom rules must still stamp v1 link on Share Card badge");
+    assert.match(v1ShareAfter.badge, /Custom Rules \(1\)/);
+
+    api.close();
+    app.hash.flush();
+  });
+});
+
+test("v0.2 end-to-end: sim & sim:play events, Council emblem -> Advisor click, stale-rev lens auto-republish & clean Explore restore", async () => {
+  await withMockEnv({}, async ({ doc, turnEl }) => {
+    const exploreLens = { id: "income", name: "Median Income", format: "usd", domain: [35000, 120000] };
+    const app = createMockApp({ exploreLens });
+    const simEvents = [];
+    const playEvents = [];
+    app.on("sim", (sv) => simEvents.push(sv));
+    app.on("sim:play", (p) => playEvents.push(p));
+
+    const session = createSimSession(app);
+    await session.open();
+    assert.ok(simEvents.length >= 1 && simEvents[simEvents.length - 1] === app.state.simView);
+
+    // Council lines render with full-row clickable real Advisor emblems in HUD [data-report] (#113 #4)
+    session.applyPreset("tariff_wall");
+    session.setTurn(5);
+    const councilBtns = session.hud.el.querySelectorAll("[data-report] [data-advisor-id]");
+    assert.ok(councilBtns.length >= 1 && councilBtns.length <= 3, "HUD renders 1-3 clickable Council advisor rows");
+    assert.ok(councilBtns[0].querySelector("svg.adv-emblem"), "renders real inline SVG medallion emblem");
+    const targetAdv = councilBtns[0].dataset.advisorId;
+    const councilText = councilBtns[0].querySelector(".es-council-text");
+    assert.ok(councilText, "full-row button wraps council text");
+    councilText.click();
+    assert.deepEqual(app.openedAdvisors, [targetAdv], "clicking Council row text opens the matching Advisor");
+
+    // togglePlay / stopPlay updates app.state.simPlaying and emits sim:play
+    assert.equal(app.state.simPlaying, false);
+    session.togglePlay();
+    assert.equal(app.state.simPlaying, true);
+    session.stopPlay();
+    assert.equal(app.state.simPlaying, false);
+    assert.deepEqual(playEvents, [true, false]);
+
+    // Stale-rev Advisor lens trap while open: restoring an older sim lens immediately republishes current live rev
+    const staleRevLens = { ...app.state.lens, rev: app.state.lens.rev - 1 };
+    const revBefore = session.rev;
+    app.setLens(staleRevLens);
+    assert.ok(session.rev > revBefore, "stale-rev sim lens must trigger live republish while open");
+    assert.equal(app.state.lens.rev, session.rev);
+
+    // Close restores pristine Explore state and emits sim(null)
+    session.openSplitView("free_market");
+    session.close();
+    assert.equal(app.state.simView, null);
+    assert.equal(app.state.compare, null);
+    assert.equal(app.state.simPlaying, false);
+    assert.equal(app.state.lens, exploreLens);
+    assert.equal(turnEl.innerHTML, "Turn <b>2025</b> · ACS 2025 1-year");
+    assert.equal(doc.body.classList.contains("econsim-open"), false);
+    assert.equal(app.overlays.length, 0);
+    assert.equal(app.staticLayers.length, 0);
+    assert.equal(app.shareDecorators.length, 0);
+    assert.equal(simEvents[simEvents.length - 1], null, "close() must emit sim(null)");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 6. Extension registry & pure LF hygiene across all v0.2 EconSim files
 // ---------------------------------------------------------------------------
 test("web/js/ext/index.js registers econSim and all owned files use pure LF", () => {
   const extIndexSrc = fs.readFileSync(path.join(ROOT, "web", "js", "ext", "index.js"), "utf8");
@@ -841,6 +1220,16 @@ test("web/js/ext/index.js registers econSim and all owned files use pure LF", ()
     "web/js/ext/econSim/projection.js",
     "web/js/ext/econSim/session.js",
     "web/js/ext/econSim/index.js",
+    "web/js/ext/econSim/hud.js",
+    "web/js/ext/econSim/civics.js",
+    "web/js/ext/econSim/dials.js",
+    "web/js/ext/econSim/waterfall.js",
+    "web/js/ext/econSim/splitView.js",
+    "web/js/ext/econSim/placeCard.js",
+    "web/js/ext/econSim/mapCues.js",
+    "web/css/econsim.css",
+    "web/css/econsim-drawer.css",
+    "web/css/econsim-place.css",
     "web/js/ext/index.js",
     "tests/js/core_hooks.test.js",
     "tests/js/integration.test.js",

@@ -4,16 +4,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { PARAMS_V1, CIVICS, SLIDERS, PRESETS } from "../../web/js/sim/params.js";
-import { WATERFALL_KEYS, MODEL_VERSION, validatePolicy } from "../../web/js/sim/types.js";
+import { PARAMS_V1, PARAMS_V2, CIVICS, SLIDERS, PRESETS, MODEL_BOOK_DIALS, withOverrides } from "../../web/js/sim/params.js";
+import { WATERFALL_KEYS, SHAPLEY_PILLARS, MODEL_VERSION, validatePolicy } from "../../web/js/sim/types.js";
 import { SIM_BRAND, getShareBrandOverrides } from "../../web/js/ext/econSim/brand.js";
-import { renderSparklineSvg, createWaterfallDrawer } from "../../web/js/ext/econSim/waterfall.js";
+import { renderSparklineSvg, createWaterfallDrawer, formatSignedLogPts } from "../../web/js/ext/econSim/waterfall.js";
 import {
   createCivicsModal,
   estimateFiscalPreview,
   detectMatchingPreset,
   buildFallbackModelBook,
+  civicOptionEffectLine,
 } from "../../web/js/ext/econSim/civics.js";
+import {
+  createModelBookDials,
+  formatDialValue,
+  dialStepToValue,
+  dialValueToStep,
+} from "../../web/js/ext/econSim/dials.js";
 import { createSimHud } from "../../web/js/ext/econSim/hud.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,6 +48,10 @@ class MockEvent {
   constructor(type, init = {}) {
     this.type = type;
     this.key = init.key ?? "";
+    this.shiftKey = Boolean(init.shiftKey);
+    this.ctrlKey = Boolean(init.ctrlKey);
+    this.metaKey = Boolean(init.metaKey);
+    this.altKey = Boolean(init.altKey);
     this.bubbles = init.bubbles ?? true;
     this.target = init.target ?? null;
     this.currentTarget = null;
@@ -697,11 +708,15 @@ test("waterfall.js createWaterfallDrawer renders all 8 WATERFALL_KEYS, exact sum
       [...WATERFALL_KEYS],
     );
 
-    // Exact sum matches Δln(Y_pol / Y_sq)
+    // Exact sum matches Δln(Y_pol / Y_sq) and uses "log pts" unit (never "%")
     const sumEl = drawer.el.querySelector("[data-wf-sum]");
     assert.ok(sumEl, "has waterfall sum element");
     const expectedSum = Object.values(traj.turns[2].waterfallVsSq).reduce((a, b) => a + b, 0);
     assert.ok(sumEl.textContent.includes(Math.abs(expectedSum * 100).toFixed(2)), `sum text=${sumEl.textContent}`);
+    assert.match(sumEl.textContent, /log pts$/, `channel sum must use log pts unit: ${sumEl.textContent}`);
+    for (const row of rows) {
+      assert.match(row.querySelector(".es-wf-val").textContent, /log pts$/);
+    }
 
     // Top 5 winners & bottom 5 losers rendered + clickable
     const winnerBtns = drawer.el.querySelectorAll('.es-metro-row[data-group="winners"]');
@@ -720,7 +735,255 @@ test("waterfall.js createWaterfallDrawer renders all 8 WATERFALL_KEYS, exact sum
   }
 });
 
-test("civics.js renders 3 civic columns, 6 sliders, 6 presets, live fiscal preview, Model Book, and capture-phase Escape", () => {
+test("waterfall.js v0.2: log pts unit, 3-mode toggle, lazy 4-pillar Shapley, shared GDP headline, SQ short-circuit, fail-safe & This year", () => {
+  // Unit fix: formatSignedLogPts always uses "log pts", never "%"
+  assert.equal(formatSignedLogPts(0), "0.00 log pts");
+  assert.equal(formatSignedLogPts(0.015), "+1.50 log pts");
+  assert.equal(formatSignedLogPts(-0.14), "\u221214.00 log pts");
+  assert.ok(!formatSignedLogPts(0.05).includes("%"));
+
+  const dom = installMockDom();
+  try {
+    const traj = makeMockTrajectory("nordic");
+    const st2 = traj.turns[2];
+    const sq2 = traj.sqTurns[2];
+    const exactGdpVsSq = st2.gdpHat / sq2.gdpHat - 1;
+    const exactTodayVsSq = st2.todayMed / sq2.todayMed - 1;
+    const exactTmrwVsSq = st2.tomorrow / sq2.tomorrow - 1;
+
+    const shapleyCalls = [];
+    const validShapley = {
+      turn: 2,
+      year: 2027,
+      isStatusQuo: false,
+      totals: {
+        gdpVsSq: exactGdpVsSq,
+        todayMedVsSq: exactTodayVsSq,
+        todayQ1VsSq: st2.todayQ1 / sq2.todayQ1 - 1,
+        tomorrowVsSq: exactTmrwVsSq,
+      },
+      pillars: {
+        taxes: { gdpVsSq: exactGdpVsSq * 0.60, todayMedVsSq: -0.04, todayQ1VsSq: -0.02, tomorrowVsSq: 0.005 },
+        spending: { gdpVsSq: exactGdpVsSq * 0.15, todayMedVsSq: exactTodayVsSq + 0.03, todayQ1VsSq: 0.10, tomorrowVsSq: exactTmrwVsSq - 0.005 },
+        civics: { gdpVsSq: exactGdpVsSq * 0.20, todayMedVsSq: 0.006, todayQ1VsSq: 0.005, tomorrowVsSq: -0.002 },
+        trade: { gdpVsSq: exactGdpVsSq * 0.05, todayMedVsSq: 0.004, todayQ1VsSq: (st2.todayQ1 / sq2.todayQ1 - 1) - 0.085, tomorrowVsSq: 0.002 },
+      },
+      maxResidual: 1e-15,
+    };
+
+    let shapleyProvider = (metric) => {
+      shapleyCalls.push(metric);
+      return validShapley;
+    };
+
+    const drawer = createWaterfallDrawer({
+      onRequestShapley: (metric) => shapleyProvider(metric),
+    });
+
+    drawer.update({
+      turnState: st2,
+      sqTurnState: sq2,
+      year: 2027,
+      presetId: "nordic_model",
+      presetLabel: "Nordic Model",
+    });
+
+    // Default "By channel" mode: lazy Shapley NOT invoked, metric buttons disabled
+    assert.equal(drawer.getMode(), "channel");
+    assert.equal(shapleyCalls.length, 0, "Shapley must remain lazy in By channel mode");
+    for (const btn of drawer.el.querySelectorAll("[data-wf-metric]")) {
+      assert.equal(btn.disabled, true, "metric selector disabled in By channel mode");
+    }
+    const channelHeadline = drawer.el.querySelector("[data-wf-headline-gdp]").textContent;
+    assert.match(channelHeadline, /GDP vs SQ/);
+
+    // Switch to "By policy pillar" mode -> lazily requests Shapley, enables metric buttons, shares exact GDP headline
+    drawer.el.querySelector('[data-wf-mode="pillar"]').click();
+    assert.equal(drawer.getMode(), "pillar");
+    assert.deepEqual(shapleyCalls, ["gdpVsSq"]);
+    const pillarRows = drawer.el.querySelectorAll(".es-wf-row");
+    assert.equal(pillarRows.length, SHAPLEY_PILLARS.length);
+    assert.deepEqual(pillarRows.map((r) => r.dataset.pillar), [...SHAPLEY_PILLARS]);
+    for (const btn of drawer.el.querySelectorAll("[data-wf-metric]")) {
+      assert.equal(btn.disabled, false, "metric selector enabled in By policy pillar mode");
+    }
+    const pillarHeadline = drawer.el.querySelector("[data-wf-headline-gdp]").textContent;
+    assert.equal(pillarHeadline, channelHeadline, "channel and pillar modes must show identical GDP vs SQ headline");
+
+    // Switch metric to Today (Med) and Tomorrow
+    drawer.el.querySelector('[data-wf-metric="todayMedVsSq"]').click();
+    assert.equal(drawer.getMetric(), "todayMedVsSq");
+    assert.deepEqual(shapleyCalls, ["gdpVsSq", "todayMedVsSq"]);
+    assert.match(drawer.el.textContent, /Today \(Med\)/);
+
+    drawer.el.querySelector('[data-wf-metric="tomorrowVsSq"]').click();
+    assert.equal(drawer.getMetric(), "tomorrowVsSq");
+    assert.deepEqual(shapleyCalls, ["gdpVsSq", "todayMedVsSq", "tomorrowVsSq"]);
+    assert.match(drawer.el.textContent, /Tomorrow/);
+
+    // Fail-safe guard: |sum - total| > 1e-9 -> "Attribution unavailable" and zero pillar bars
+    shapleyProvider = (metric) => {
+      shapleyCalls.push(metric);
+      return {
+        turn: 2,
+        year: 2027,
+        isStatusQuo: false,
+        totals: { gdpVsSq: exactGdpVsSq, todayMedVsSq: exactTodayVsSq, todayQ1VsSq: 0, tomorrowVsSq: exactTmrwVsSq },
+        pillars: {
+          taxes: { gdpVsSq: 0.01, todayMedVsSq: 0.01, todayQ1VsSq: 0, tomorrowVsSq: 0.01 },
+          spending: { gdpVsSq: 0.01, todayMedVsSq: 0.01, todayQ1VsSq: 0, tomorrowVsSq: 0.01 },
+          civics: { gdpVsSq: 0.01, todayMedVsSq: 0.01, todayQ1VsSq: 0, tomorrowVsSq: 0.01 },
+          trade: { gdpVsSq: 0.01, todayMedVsSq: 0.01, todayQ1VsSq: 0, tomorrowVsSq: 0.01 },
+        },
+      };
+    };
+    drawer.el.querySelector('[data-wf-metric="gdpVsSq"]').click();
+    const unavail = drawer.el.querySelector("[data-wf-unavailable]");
+    assert.ok(unavail, "must show fail-safe unavailable notice when |sum - total| > 1e-9");
+    assert.match(unavail.textContent, /Attribution unavailable/);
+    assert.equal(drawer.el.querySelectorAll(".es-wf-row").length, 0, "must not render wrong pillar bars");
+
+    // Pure Status Quo short-circuit: skips onRequestShapley completely and displays clean SQ note
+    const callsBeforeSq = shapleyCalls.length;
+    const sqStep = makeTurnState(2, {
+      gdpHat: 1.04,
+      waterfallVsSq: { tech: 0, ownership: 0, prices: 0, trade: 0, privateCap: 0, publicCap: 0, labor: 0, demand: 0 },
+    });
+    sqStep.waterfallStep = {
+      tech: 0.0095,
+      ownership: 0,
+      prices: 0,
+      trade: 0,
+      privateCap: 0.006,
+      publicCap: 0.0012,
+      labor: 0.0033,
+      demand: 0,
+    };
+    drawer.update({
+      turnState: sqStep,
+      sqTurnState: sqStep,
+      year: 2027,
+      presetId: "status_quo",
+      presetLabel: "Status Quo 2025",
+    });
+    assert.equal(shapleyCalls.length, callsBeforeSq, "pure SQ run must short-circuit without calling onRequestShapley");
+    const sqNote = drawer.el.querySelector("[data-wf-sq-note]");
+    assert.ok(sqNote, "renders SQ short-circuit note");
+    assert.equal(sqNote.textContent, "Active regime equals Status Quo; nothing to attribute");
+    assert.equal(drawer.el.querySelectorAll(".es-wf-row").length, 4);
+
+    // "This year" mode: renders meaningful single-year waterfallStep bars even on Status Quo runs!
+    drawer.el.querySelector('[data-wf-mode="step"]').click();
+    assert.equal(drawer.getMode(), "step");
+    const stepRows = drawer.el.querySelectorAll(".es-wf-row");
+    assert.equal(stepRows.length, WATERFALL_KEYS.length);
+    const techStepVal = drawer.el.querySelector('.es-wf-row[data-channel="tech"] .es-wf-val').textContent;
+    assert.equal(techStepVal, "+0.95 log pts");
+    for (const btn of drawer.el.querySelectorAll("[data-wf-metric]")) {
+      assert.equal(btn.disabled, true, "metric selector disabled in This year mode");
+    }
+
+    drawer.destroy();
+  } finally {
+    dom.restore();
+  }
+});
+
+test("dials.js renders 10 integer-step dials, violet modified state, draft/commit isolation, and reset controls", () => {
+  const dom = installMockDom();
+  try {
+    const appliedCalls = [];
+    let resetCalls = 0;
+    const dials = createModelBookDials({
+      onApplyRules: (overrides, meta) => appliedCalls.push({ overrides, meta }),
+      onResetRules: () => resetCalls++,
+    });
+    dom.document.body.appendChild(dials.el);
+
+    // Disclosure text, 10 range sliders on exact integer step grid, ZERO free-text inputs, 10 baseline ticks
+    assert.match(
+      dials.el.querySelector("[data-dials-disclosure]").textContent,
+      /Custom rules apply identically to Active Policy, Status Quo, Split View B-regime, and Shapley coalitions\./,
+    );
+    const rangeInputs = dials.el.querySelectorAll('input[type="range"][data-dial]');
+    assert.equal(rangeInputs.length, MODEL_BOOK_DIALS.length);
+    assert.equal(dials.el.querySelectorAll('input[type="number"], input[type="text"]').length, 0, "no free-text dial inputs allowed");
+    assert.equal(dials.el.querySelectorAll(".es-baseline-tick").length, MODEL_BOOK_DIALS.length);
+    for (const dial of MODEL_BOOK_DIALS) {
+      const inp = dials.el.querySelector(`input[data-dial="${dial.key}"]`);
+      assert.equal(inp.getAttribute("min"), "0");
+      assert.equal(inp.getAttribute("max"), String(dial.maxStep));
+      assert.equal(inp.getAttribute("step"), "1");
+    }
+
+    // Initial state: 0 modified, Apply and Reset-All disabled
+    assert.equal(dials.getModifiedCount(), 0);
+    assert.deepEqual(dials.getDraftOverrides(), {});
+    assert.equal(dials.el.querySelector('[data-dials-act="apply"]').disabled, true);
+    assert.equal(dials.el.querySelector('[data-dials-act="reset"]').disabled, true);
+
+    // Drag a dial (labor_supply_total -> step 25 => 0.45): updates draft & violet state, NEVER calls onApplyRules
+    const lsDial = MODEL_BOOK_DIALS.find((d) => d.key === "labor_supply_total");
+    const lsInp = dials.el.querySelector('input[data-dial="labor_supply_total"]');
+    const targetStep = dialValueToStep(lsDial, 0.45);
+    lsInp.value = String(targetStep);
+    lsInp.dispatchEvent(new MockEvent("input", { bubbles: true }));
+
+    assert.equal(appliedCalls.length, 0, "input event must NOT trigger simulation re-run");
+    assert.equal(dials.getModifiedCount(), 1);
+    assert.deepEqual(dials.getDraftOverrides(), { labor_supply_total: 0.45 });
+    const lsRow = dials.el.querySelector('[data-dial-row="labor_supply_total"]');
+    assert.equal(lsRow.classList.contains("es-dial-modified"), true, "modified row has violet class");
+    assert.equal(dials.el.querySelector('[data-dial-custom="labor_supply_total"]').hidden, false, "Custom pill shown");
+    assert.equal(dials.el.querySelector('[data-dial-val="labor_supply_total"]').textContent, formatDialValue(lsDial, 0.45));
+    assert.equal(dials.el.querySelector('[data-dial-reset="labor_supply_total"]').disabled, false);
+    assert.equal(dials.el.querySelector('[data-dials-act="apply"]').disabled, false);
+
+    // Drag a second dial with non-divisible maxStep (soe_quad -> maxStep 17 => 0.45)
+    const sqDial = MODEL_BOOK_DIALS.find((d) => d.key === "soe_quad");
+    assert.equal(dialStepToValue(sqDial, sqDial.maxStep), 0.45);
+    const sqInp = dials.el.querySelector('input[data-dial="soe_quad"]');
+    sqInp.value = String(sqDial.maxStep);
+    sqInp.dispatchEvent(new MockEvent("input", { bubbles: true }));
+    assert.equal(dials.getModifiedCount(), 2);
+
+    // Per-row ↺ resets ONLY labor_supply_total in draft (still zero callbacks)
+    dials.el.querySelector('[data-dial-reset="labor_supply_total"]').click();
+    assert.equal(appliedCalls.length, 0);
+    assert.equal(resetCalls, 0);
+    assert.equal(dials.getModifiedCount(), 1);
+    assert.equal(lsRow.classList.contains("es-dial-modified"), false);
+    assert.equal(dials.el.querySelector('[data-dial-custom="labor_supply_total"]').hidden, true);
+    assert.deepEqual(dials.getDraftOverrides(), { soe_quad: 0.45 });
+
+    // Commit via "Apply rules & re-run"
+    dials.el.querySelector('[data-dials-act="apply"]').click();
+    assert.equal(appliedCalls.length, 1);
+    assert.deepEqual(appliedCalls[0].overrides, { soe_quad: 0.45 });
+    assert.equal(appliedCalls[0].meta.modifiedCount, 1);
+    assert.equal(appliedCalls[0].meta.rulesSig, "sqh");
+    assert.equal(dials.el.querySelector('[data-dials-act="apply"]').disabled, true, "Apply disables once committed");
+
+    // "Reset all to defaults" clears everything and fires onResetRules
+    dials.el.querySelector('[data-dials-act="reset"]').click();
+    assert.equal(resetCalls, 1);
+    assert.equal(dials.getModifiedCount(), 0);
+    assert.deepEqual(dials.getDraftOverrides(), {});
+    assert.equal(dials.el.querySelector('[data-dial-row="soe_quad"]').classList.contains("es-dial-modified"), false);
+
+    // setOverrides hydrates cleanly
+    dials.setOverrides({ debt_yield_slope: 0.045, unknown_key: 99 });
+    assert.equal(dials.getModifiedCount(), 1);
+    assert.deepEqual(dials.getDraftOverrides(), { debt_yield_slope: 0.045 });
+    assert.equal(dials.el.querySelector('[data-dial-row="debt_yield_slope"]').classList.contains("es-dial-modified"), true);
+
+    dials.destroy();
+  } finally {
+    dom.restore();
+  }
+});
+
+test("civics.js renders 4 civic columns (incl. Labour), 6 sliders, 6 presets, live fiscal preview, Model Book dials, Compare Split View, and capture-phase Escape + Tab focus trap", () => {
   const dom = installMockDom();
   try {
     const applied = [];
@@ -753,22 +1016,39 @@ test("civics.js renders 3 civic columns, 6 sliders, 6 presets, live fiscal previ
     assert.match(modal.el.textContent, /National Policy Package/);
     assert.match(modal.el.textContent, /state ownership of enterprise/);
 
-    // 3 Civic columns with all 10 options
+    // 4 Civic columns (Ownership, Prices, Money, Labour) with all options & Labour effect lines
     const cols = modal.el.querySelectorAll(".es-civic-col");
+    assert.equal(cols.length, 4);
     assert.equal(cols.length, Object.keys(CIVICS).length);
     const totalOptions = Object.values(CIVICS).reduce((n, c) => n + c.options.length, 0);
     assert.equal(modal.el.querySelectorAll(".es-civic-card").length, totalOptions);
+    const labourCol = modal.el.querySelector('[data-civic-group="labour"]');
+    assert.ok(labourCol, "renders 4th Labour civic column");
+    const bargainFx = civicOptionEffectLine("labour", CIVICS.labour.options[1], PARAMS_V2);
+    assert.match(bargainFx, /NAIRU \+0\.5 pp/);
+    assert.match(bargainFx, /TFP \u22120\.8%/);
+    assert.match(bargainFx, /Wage comp 12%/);
+    assert.match(labourCol.textContent, /NAIRU \+2\.5 pp/);
 
     // 6 Sliders with baseline ticks + 6 Preset pills
     assert.equal(modal.el.querySelectorAll("input[data-slider]").length, SLIDERS.length);
     assert.equal(modal.el.querySelectorAll(".es-baseline-tick").length, SLIDERS.length);
     assert.equal(modal.el.querySelectorAll(".es-preset-pill").length, Object.keys(PRESETS).length);
 
-    // Pick Nordic Model preset pill -> updates controls & fires onPreset
+    // Pick Nordic Model preset pill -> updates all 4 civics (incl. Labour = collective_bargaining) & fires onPreset
     const nordicBtn = modal.el.querySelector('[data-preset="nordic_model"]');
     nordicBtn.click();
     assert.equal(presetsPicked.length, 1);
     assert.equal(presetsPicked[0].id, "nordic_model");
+    assert.equal(modal.getDraftPolicy().labour, "collective_bargaining");
+    assert.equal(detectMatchingPreset(modal.getDraftPolicy()), "nordic_model");
+
+    // Switching only Labour civic off collective_bargaining -> custom (4th civic never dropped!)
+    modal.el.querySelector('[data-civic-col="labour"][data-civic-val="flexible_market"]').click();
+    assert.equal(modal.getDraftPolicy().labour, "flexible_market");
+    assert.equal(detectMatchingPreset(modal.getDraftPolicy()), "custom");
+    // Restore Nordic before slider test
+    nordicBtn.click();
     assert.equal(detectMatchingPreset(modal.getDraftPolicy()), "nordic_model");
 
     // Drag a slider -> switches to Custom + changes live fiscal preview
@@ -863,7 +1143,7 @@ test("civics.js renders 3 civic columns, 6 sliders, 6 presets, live fiscal previ
         title: "Custom Engine Book Section",
         summary: "Injected from book.js",
         equations: ["Y = A * K^a * L^(1-a)"],
-        params: [{ key: "alpha_k", ...PARAMS_V1.alpha_k }],
+        params: [{ key: "alpha_k", ...PARAMS_V2.alpha_k }],
       },
     ];
     customBook.disclosures = [
@@ -877,8 +1157,151 @@ test("civics.js renders 3 civic columns, 6 sliders, 6 presets, live fiscal previ
     customModal.destroy();
 
     // Fallback book structure sanity
-    const fb = buildFallbackModelBook(PARAMS_V1);
-    assert.ok(fb.length >= 8);
+    const fb = buildFallbackModelBook(PARAMS_V2);
+    assert.ok(fb.length >= 9);
+
+    modal.destroy();
+  } finally {
+    dom.restore();
+  }
+});
+
+test("civics.js v0.2: active params preview, Model Book rules callbacks, Compare Split View callback, and Tab focus trap", () => {
+  const dom = installMockDom();
+  try {
+    // Custom Model Book rules never get bypassed by estimateFiscalPreview
+    const defaultNordicPrev = estimateFiscalPreview(PRESETS.nordic_model.policy, undefined, PARAMS_V2);
+    const highEtiParams = withOverrides({ eti_labor_total: 0.40, labor_supply_total: 0.50 });
+    const highEtiNordicPrev = estimateFiscalPreview(PRESETS.nordic_model.policy, undefined, highEtiParams);
+    assert.ok(
+      highEtiNordicPrev.estDeficitGdp > defaultNordicPrev.estDeficitGdp + 0.002,
+      `custom high ETI/labor_supply should widen estimated Nordic deficit (${highEtiNordicPrev.estDeficitGdp} vs ${defaultNordicPrev.estDeficitGdp})`,
+    );
+
+    const compared = [];
+    const rulesApplied = [];
+    let rulesReset = 0;
+    const bookParamsSeen = [];
+
+    const modal = createCivicsModal({
+      onCompare: (policy, meta) => compared.push({ policy, meta }),
+      onApplyRules: (overrides, meta) => rulesApplied.push({ overrides, meta }),
+      onResetRules: () => rulesReset++,
+      getBookData: (params) => {
+        bookParamsSeen.push(params);
+        return buildFallbackModelBook(params);
+      },
+    });
+    dom.document.body.appendChild(modal.el);
+
+    // Open with active custom params -> fiscal preview immediately reflects custom rules
+    modal.open({
+      tab: "civics",
+      policy: PRESETS.nordic_model.policy,
+      turn: 5,
+      year: 2030,
+      params: highEtiParams,
+    });
+    const customDefText = modal.el.querySelector("[data-preview-deficit]").textContent;
+    assert.equal(customDefText, `${(highEtiNordicPrev.estDeficitGdp * 100).toFixed(1)}% GDP`);
+    assert.equal(modal.el.querySelector("[data-modal-rules-badge]").hidden, false);
+    assert.equal(modal.el.querySelector("[data-modal-rules-badge]").textContent, "Custom Rules (2)");
+
+    // "Compare at 2030" invokes onCompare with { mode: "compare", presetId }
+    modal.el.querySelector('[data-act="compare"]').click();
+    assert.equal(compared.length, 1);
+    assert.equal(compared[0].meta.mode, "compare");
+    assert.equal(compared[0].meta.presetId, "nordic_model");
+    assert.equal(compared[0].policy.labour, "collective_bargaining");
+
+    // Re-open on Model Book tab -> mounts dials at top, applies custom rules, updates table & preview
+    modal.open({ tab: "book", policy: PRESETS.nordic_model.policy, turn: 5, year: 2030, overrides: {} });
+    assert.ok(modal.el.querySelector("[data-dials-sec]"), "mounts Model Book dials inside Book tab");
+    const elDial = MODEL_BOOK_DIALS.find((d) => d.key === "eti_labor_total");
+    const elInp = modal.el.querySelector('input[data-dial="eti_labor_total"]');
+    elInp.value = String(dialValueToStep(elDial, 0.40));
+    elInp.dispatchEvent(new MockEvent("input", { bubbles: true }));
+    assert.equal(rulesApplied.length, 0, "dragging Model Book dial must stay in draft");
+    modal.el.querySelector('[data-dials-act="apply"]').click();
+    assert.equal(rulesApplied.length, 1);
+    assert.deepEqual(rulesApplied[0].overrides, { eti_labor_total: 0.40 });
+    assert.equal(modal.getActiveParams().eti_labor_total.value, 0.40);
+    assert.equal(bookParamsSeen[bookParamsSeen.length - 1].eti_labor_total.value, 0.40);
+    assert.equal(
+      modal.el.querySelector('tr[data-param-key="eti_labor_total"]').classList.contains("es-book-row-modified"),
+      true,
+      "applied custom dial highlights row in Model Book parameter table",
+    );
+
+    // Reset all rules -> fires onResetRules and restores PARAMS_V2
+    modal.el.querySelector('[data-dials-act="reset"]').click();
+    assert.equal(rulesReset, 1);
+    assert.equal(modal.getActiveParams().eti_labor_total.value, PARAMS_V2.eti_labor_total.value);
+
+    // #113 #1: Model Book modal title tightened so CUSTOM RULES badge never ellipsizes header
+    assert.equal(modal.el.querySelector("#es-modal-title").textContent, "Model Book \u2014 Rules & Sources");
+
+    // S9: Overriding a cited parameter (debt_yield_slope) flips its badge to "custom" and drops cited count 3 -> 2
+    assert.equal(modal.el.querySelectorAll("tbody .es-basis-badge.cited").length, 3);
+    assert.match(modal.el.querySelector(".es-book-legend").textContent, /Direct published parameter value \(3\)/);
+    const dyDial = MODEL_BOOK_DIALS.find((d) => d.key === "debt_yield_slope");
+    const dyInp = modal.el.querySelector('input[data-dial="debt_yield_slope"]');
+    dyInp.value = String(dialValueToStep(dyDial, 0.040));
+    dyInp.dispatchEvent(new MockEvent("input", { bubbles: true }));
+    modal.el.querySelector('[data-dials-act="apply"]').click();
+    const dyRow = modal.el.querySelector('tr[data-param-key="debt_yield_slope"]');
+    const dyBasis = dyRow.querySelector(".es-basis-badge");
+    assert.equal(dyBasis.textContent, "custom", "overridden cited param must show custom badge");
+    assert.equal(dyBasis.classList.contains("custom"), true);
+    assert.equal(dyBasis.classList.contains("cited"), false);
+    assert.equal(modal.el.querySelectorAll("tbody .es-basis-badge.cited").length, 2, "cited count drops 3 -> 2");
+    assert.match(modal.el.querySelector(".es-book-legend").textContent, /Direct published parameter value \(2\)/);
+    modal.el.querySelector('[data-dials-act="reset"]').click();
+    assert.equal(modal.el.querySelectorAll("tbody .es-basis-badge.cited").length, 3, "resetting restores cited count 3");
+
+    // S11: ArrowDown/PageDown/Home/End/Space inside open modal stop propagation (blocking map pan) WITHOUT preventDefault
+    const coreReachedS11 = [];
+    const onCoreKeyS11 = (e) => coreReachedS11.push(e.key);
+    dom.window.addEventListener("keydown", onCoreKeyS11);
+    const modalBody = modal.el.querySelector("[data-modal-body]");
+    for (const scrollKey of ["ArrowDown", "PageDown", "PageUp", "Home", "End", " "]) {
+      const ev = new MockEvent("keydown", { key: scrollKey, target: modalBody });
+      dom.window.dispatchEvent(ev);
+      assert.equal(ev.defaultPrevented, false, `S11: "${scrollKey}" inside modal must NOT call preventDefault()`);
+      assert.equal(ev._stopped, true, `S11: "${scrollKey}" inside modal must stop propagation before core main.js`);
+    }
+    assert.deepEqual(coreReachedS11, [], "S11: scroll keys inside modal must never reach core window listener");
+    dom.window.removeEventListener("keydown", onCoreKeyS11);
+
+    // Tab focus trap inside open modal (forward wrap, Shift+Tab wrap, and outside-modal capture)
+    modal.setTab("civics");
+    const focusables = modal.el
+      .querySelectorAll("button, input, select, textarea, a[href], [tabindex]")
+      .filter((node) => !node.disabled && !node.hidden);
+    assert.ok(focusables.length > 5);
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+
+    // Forward Tab on last focusable wraps to first
+    last.focus();
+    const fwdTab = new MockEvent("keydown", { key: "Tab", target: last });
+    dom.window.dispatchEvent(fwdTab);
+    assert.equal(fwdTab.defaultPrevented, true);
+    assert.equal(dom.document.activeElement, first, "forward Tab at end wraps to first focusable");
+
+    // Shift+Tab on first focusable wraps to last
+    first.focus();
+    const backTab = new MockEvent("keydown", { key: "Tab", shiftKey: true, target: first });
+    dom.window.dispatchEvent(backTab);
+    assert.equal(backTab.defaultPrevented, true);
+    assert.equal(dom.document.activeElement, last, "Shift+Tab at start wraps to last focusable");
+
+    // Tab while focus is outside modal pulls focus back to first focusable
+    dom.document.body.focus();
+    const strayTab = new MockEvent("keydown", { key: "Tab", target: dom.document.body });
+    dom.window.dispatchEvent(strayTab);
+    assert.equal(strayTab.defaultPrevented, true);
+    assert.equal(dom.document.activeElement, first);
 
     modal.destroy();
   } finally {
@@ -1031,7 +1454,75 @@ test("hud.js renders controls, ResizeObserver height sync, Back/scrubber, sparkl
   }
 });
 
-test("econsim.css respects dock CSS variables, container queries, modal tab layout, and pure LF across UI shell files", () => {
+test("hud.js Wave 3 regressions: S13 skips hidden drawer/Shapley updates & flushes on open, #113 full-row clickable council line", () => {
+  const dom = installMockDom();
+  try {
+    const shapleyCalls = [];
+    const openedAdvisors = [];
+    const nordicTraj = makeMockTrajectory("nordic");
+
+    const hud = createSimHud({
+      onOpenAdvisor: (id) => openedAdvisors.push(id),
+      onRequestShapley: (metric, ctx) => {
+        shapleyCalls.push({ metric, turn: ctx?.turn });
+        const st = nordicTraj.turns[ctx?.turn ?? 2];
+        const sq = nordicTraj.sqTurns[ctx?.turn ?? 2];
+        const g = st.gdpHat / sq.gdpHat - 1;
+        return {
+          turn: st.turn,
+          year: st.year,
+          isStatusQuo: false,
+          totals: { gdpVsSq: g, todayMedVsSq: 0, todayQ1VsSq: 0, tomorrowVsSq: 0 },
+          pillars: {
+            taxes: { gdpVsSq: g, todayMedVsSq: 0, todayQ1VsSq: 0, tomorrowVsSq: 0 },
+            spending: { gdpVsSq: 0, todayMedVsSq: 0, todayQ1VsSq: 0, tomorrowVsSq: 0 },
+            civics: { gdpVsSq: 0, todayMedVsSq: 0, todayQ1VsSq: 0, tomorrowVsSq: 0 },
+            trade: { gdpVsSq: 0, todayMedVsSq: 0, todayQ1VsSq: 0, tomorrowVsSq: 0 },
+          },
+          maxResidual: 0,
+        };
+      },
+    });
+    hud.mount(dom.document.body);
+
+    // S13: Put drawer in pillar mode while hidden, step across turns -> ZERO Shapley calls while hidden!
+    hud.drawer.setMode("pillar");
+    shapleyCalls.length = 0;
+    assert.equal(hud.drawer.el.hidden, true);
+    hud.update({
+      trajectory: nordicTraj,
+      turn: 1,
+      presetId: "nordic_model",
+      councilLines: [{ advisorId: "economy", role: "Treasurer", text: "Debt remains stable." }],
+    });
+    hud.update({
+      trajectory: nordicTraj,
+      turn: 2,
+      presetId: "nordic_model",
+      councilLines: [{ advisorId: "commerce", role: "Master of Trade", text: "Exports steady." }],
+    });
+    assert.equal(shapleyCalls.length, 0, "S13: stepping turns while drawer is hidden must NOT invoke onRequestShapley");
+
+    // Opening the drawer immediately flushes the cached Turn 2 payload into drawer.update()
+    hud.el.querySelector('[data-act="drawer"]').click();
+    assert.equal(hud.isDrawerOpen, true);
+    assert.equal(shapleyCalls.length, 1, "opening drawer flushes cached state to Shapley once");
+    assert.equal(shapleyCalls[0].turn, 2);
+
+    // #113 #4: Entire council row (including .es-council-text) is clickable via .es-council-row-btn
+    const councilText = hud.el.querySelector(".es-council-line .es-council-text");
+    assert.ok(councilText, "renders council text inside clickable row button");
+    assert.ok(councilText.closest("button.es-council-row-btn[data-advisor-id]"), "council text is wrapped in full-row button");
+    councilText.click();
+    assert.deepEqual(openedAdvisors, ["commerce"], "clicking council text opens matching Advisor");
+
+    hud.destroy();
+  } finally {
+    dom.restore();
+  }
+});
+
+test("econsim.css & econsim-drawer.css cover v0.2 4-col modal, dials, Council emblems, Split View, v1 badge, and pure LF", () => {
   const css = fs.readFileSync(path.join(ROOT, "web/css/econsim.css"), "utf8");
   assert.ok(css.includes("#econsim-strip"), "defines #econsim-strip");
   assert.ok(css.includes("var(--dock-left, 0px)"), "respects --dock-left");
@@ -1040,10 +1531,27 @@ test("econsim.css respects dock CSS variables, container queries, modal tab layo
   assert.ok(css.includes("@container (max-width: 1180px)"), "reflows narrowed docked strip to 3x2 cards (UI-3)");
   assert.ok(css.includes("body.dock-open .es-metrics-grid"), "reflows metrics grid beside open dock (UI-3)");
   assert.ok(css.includes("#econsim-modal"), "defines #econsim-modal");
+  assert.ok(css.includes("min(1200px, 95vw)"), "widens modal for 4 civic columns");
+  assert.ok(css.includes("repeat(4, minmax(0, 1fr))"), "4-column civics grid");
+  assert.ok(css.includes("@media (max-width: 1100px)"), "2x2 breakpoint at <= 1100px");
+  assert.ok(css.includes("repeat(3, minmax(0, 1fr))"), "3-column sliders grid");
+  assert.ok(css.includes(".es-dial-modified"), "violet modified dial styling");
+  assert.ok(css.includes(".es-rules-badge"), "Custom Rules HUD/modal badge");
+  assert.ok(css.includes(".es-council-line"), "Council advisor emblems in [data-report]");
+  assert.ok(css.includes(".es-split-divider"), "Split View divider styling");
+  assert.ok(css.includes(".es-split-plaque"), "Split View plaque styling");
+  assert.ok(css.includes(".es-v1-badge"), "v1 link badge styling");
+
+  const drawerCss = fs.readFileSync(path.join(ROOT, "web/css/econsim-drawer.css"), "utf8");
+  assert.ok(drawerCss.includes(".es-drawer-seg"), "drawer segmented mode toggle");
+  assert.ok(drawerCss.includes(".es-drawer-metrics"), "drawer pillar metric selector");
+  assert.ok(drawerCss.includes(".es-drawer-unavailable"), "drawer fail-safe unavailable style");
 
   const owned = [
     "web/js/ext/econSim/brand.js",
     "web/css/econsim.css",
+    "web/css/econsim-drawer.css",
+    "web/js/ext/econSim/dials.js",
     "web/js/ext/econSim/civics.js",
     "web/js/ext/econSim/waterfall.js",
     "web/js/ext/econSim/hud.js",

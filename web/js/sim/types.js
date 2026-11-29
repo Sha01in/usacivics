@@ -1,11 +1,27 @@
-// Frozen v0.1 simulation contracts, constants, JSDoc typedefs, and lightweight validators.
+// Frozen v0.2 simulation contracts, constants, JSDoc typedefs, and lightweight validators.
 // Pure DOM-free ES module (imports nothing outside web/js/sim/).
 
-export const SIM_VERSION = 1;
-export const MODEL_VERSION = "PARAMS_V1";
+export const SIM_VERSION = 2;
+export const MODEL_VERSION = "PARAMS_V2";
 export const BASELINE_YEAR = 2025;
 export const QUARTERS_PER_TURN = 4;
 export const DT = 0.25;
+
+// 4th Civic column options (defaulting to "flexible_market" when absent on v1 replay links).
+export const LABOUR_OPTIONS = Object.freeze([
+  "flexible_market",
+  "collective_bargaining",
+  "rigid_mandates",
+]);
+export const DEFAULT_LABOUR_CIVIC = "flexible_market";
+
+// 4 mutually exclusive, collectively exhaustive Shapley policy attribution pillars.
+export const SHAPLEY_PILLARS = Object.freeze([
+  "taxes",
+  "spending",
+  "civics",
+  "trade",
+]);
 
 // Exact 20 BEA CAGDP2 sector keys matching web/data/nation.json `gdp_by_industry`.
 export const SECTOR_KEYS = Object.freeze([
@@ -37,16 +53,35 @@ export const WATERFALL_KEYS = Object.freeze([
   "tech", "ownership", "prices", "trade", "privateCap", "publicCap", "labor", "demand",
 ]);
 
-export const SIM_LENS_METRICS = Object.freeze(["prosperity", "shortage", "trade_exposure"]);
+export const SIM_LENS_METRICS = Object.freeze([
+  "prosperity",
+  "shortage",
+  "trade_exposure",
+  "growth",
+]);
 export const SIM_LENS_CODES = Object.freeze({
   prosperity: "pr",
   shortage: "sh",
   trade_exposure: "tr",
+  growth: "gr",
 });
 export const CODE_TO_SIM_LENS = Object.freeze({
   pr: "prosperity",
   sh: "shortage",
   tr: "trade_exposure",
+  gr: "growth",
+});
+export const SIM_LENS_ID_TO_CODE = Object.freeze({
+  "sim-prosperity": "pr",
+  "sim-shortage": "sh",
+  "sim-trade-exposure": "tr",
+  "sim-growth": "gr",
+});
+export const CODE_TO_SIM_LENS_ID = Object.freeze({
+  pr: "sim-prosperity",
+  sh: "sim-shortage",
+  tr: "sim-trade-exposure",
+  gr: "sim-growth",
 });
 
 export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
@@ -55,14 +90,18 @@ export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
  * @typedef {"private"|"mixed"|"state_led"|"command"} OwnershipCivic
  * @typedef {"market"|"targeted_caps"|"general_controls"} PricesCivic
  * @typedef {"independent_fed"|"accommodating_fed"|"treasury_directed"} MoneyCivic
+ * @typedef {"flexible_market"|"collective_bargaining"|"rigid_mandates"} LabourCivic
  * @typedef {"status_quo"|"free_market"|"nordic_model"|"tariff_wall"|"state_socialism"|"command_economy"} PresetId
  * @typedef {"sq"|"fm"|"nd"|"tw"|"ss"|"cm"} PresetCode
- * @typedef {"prosperity"|"shortage"|"trade_exposure"} SimLensMetric
+ * @typedef {"prosperity"|"shortage"|"trade_exposure"|"growth"} SimLensMetric
+ * @typedef {"taxes"|"spending"|"civics"|"trade"} ShapleyPillar
+ * @typedef {"economy"|"commerce"|"people"|"prosperity"|"knowledge"|"energy"} CouncilAdvisorId
  *
  * @typedef {Object} PolicyPackage
  * @property {OwnershipCivic} ownership
  * @property {PricesCivic} prices
  * @property {MoneyCivic} money
+ * @property {LabourCivic} [labour]    // v0.2 4th civic; defaults to "flexible_market" for v1 compatibility
  * @property {number} labor_tax        // 0.10 .. 0.60 (step 0.01)
  * @property {number} corp_tax         // 0.05 .. 0.55 (step 0.01)
  * @property {number} consumption_tax  // 0.00 .. 0.30 (step 0.01)
@@ -80,6 +119,122 @@ export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
  * @property {string} label
  * @property {string} group
  * @property {string} cite
+ *
+ * @typedef {Object} ModelBookDial
+ * @property {string} code             // Frozen 2-char URL code (ls, el, iu, pc, rd, fm, sq, ps, dy, as)
+ * @property {string} key              // Parameter key inside PARAMS_V2
+ * @property {number} min              // Safe dial lower bound (subset of PARAMS_V2[key].range)
+ * @property {number} max              // Safe dial upper bound (subset of PARAMS_V2[key].range)
+ * @property {number} step             // Step increment for range slider & base-36 codec
+ * @property {number} maxStep          // Max integer step index (0..maxStep, <= 35)
+ * @property {number} defaultValue     // Canonical PARAMS_V2[key].value
+ * @property {string} unit             // Display unit
+ * @property {string} format           // Formatter hint (dec1, dec2, dec3, pct2)
+ * @property {string} label            // Neutral short UI label
+ * @property {string} note             // Neutral explanatory note for Model Book dial row
+ *
+ * @typedef {Object} ShapleyPillarMetrics
+ * @property {number} gdpVsSq
+ * @property {number} todayMedVsSq
+ * @property {number} todayQ1VsSq
+ * @property {number} tomorrowVsSq
+ *
+ * @typedef {Object} ShapleyResult
+ * @property {number} turn
+ * @property {number} year
+ * @property {boolean} isStatusQuo
+ * @property {ShapleyPillarMetrics} totals
+ * @property {{ taxes: ShapleyPillarMetrics, spending: ShapleyPillarMetrics, civics: ShapleyPillarMetrics, trade: ShapleyPillarMetrics }} pillars
+ * @property {number} maxResidual
+ *
+ * @typedef {Object} SectorMicroEntry
+ * @property {string} key
+ * @property {number} gdp
+ * @property {number} gdpVsSq
+ * @property {number|null} jobs
+ * @property {boolean} disclosed
+ *
+ * @typedef {Object} MicroVsSqDelta
+ * @property {number} gdp
+ * @property {number} population
+ * @property {number} median_income
+ * @property {number} median_rent
+ * @property {number|null} home_value
+ * @property {number} unemploymentPp
+ * @property {number} rentBurdenPp
+ *
+ * @typedef {Object} CityMicroRecord
+ * @property {number} idx
+ * @property {string} id
+ * @property {string} name
+ * @property {readonly string[]} states
+ * @property {boolean} metro
+ * @property {number} gdp
+ * @property {number} gdpHat
+ * @property {number} gdpVsSq
+ * @property {number} population
+ * @property {number} net_migration
+ * @property {number} net_migration_rate
+ * @property {number|null} employed
+ * @property {number} unemployment
+ * @property {number} median_income
+ * @property {number} median_rent
+ * @property {number|null} home_value
+ * @property {number} rent_burden
+ * @property {number} shortage
+ * @property {MicroVsSqDelta} vsSq
+ * @property {SectorMicroEntry[]} sectors
+ * @property {{ food: number|null, production: number|null, gold: number|null, science: number|null, culture: number|null }} yields
+ *
+ * @typedef {Object} StateMicroRecord
+ * @property {number} idx
+ * @property {string} fips
+ * @property {string} abbr
+ * @property {string} name
+ * @property {number} gdp
+ * @property {number} gdpHat
+ * @property {number} gdpVsSq
+ * @property {number} population
+ * @property {number} net_migration
+ * @property {number} net_migration_rate
+ * @property {number} employed
+ * @property {number} unemployment
+ * @property {number} median_income
+ * @property {number} median_rent
+ * @property {number} home_value
+ * @property {number} rent_burden
+ * @property {number} shortage
+ * @property {MicroVsSqDelta} vsSq
+ * @property {SectorMicroEntry[]} sectors
+ *
+ * @typedef {Object} NationMicroRecord
+ * @property {number} year
+ * @property {number} gdp
+ * @property {number} gdpHat
+ * @property {number} gdpVsSq
+ * @property {number} population
+ * @property {number} employed
+ * @property {number} unemployment
+ * @property {number} median_income
+ * @property {number} median_rent
+ * @property {number} home_value
+ * @property {number} rent_burden
+ * @property {number} shortage
+ * @property {SectorMicroEntry[]} sectors
+ *
+ * @typedef {Object} CouncilLine
+ * @property {CouncilAdvisorId} advisorId
+ * @property {string} text
+ * @property {string} [channel]
+ *
+ * @typedef {Object} CompareState
+ * @property {number} x
+ * @property {PresetId} presetId
+ * @property {string} label
+ * @property {SimView} simView
+ * @property {object} lens
+ * @property {any} colors
+ * @property {any} [dim]
  *
  * @typedef {Object} BaselineData
  * @property {number} year0
@@ -196,8 +351,14 @@ export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
  * @property {PolicyPackage} policy
  * @property {NationalTurnState} nation
  * @property {NationalTurnState} sqNation
+ * @property {string} [rulesSig]
+ * @property {number} [rulesCount]
+ * @property {boolean} [isV1Legacy]
  * @property {(city: object) => (ProjectedCity | null)} city
  * @property {(stateIdx: number) => (ProjectedState | null)} state
+ * @property {(city: object) => (CityMicroRecord | null)} [cityMicro]
+ * @property {(stateIdx: number) => (StateMicroRecord | null)} [stateMicro]
+ * @property {() => (NationMicroRecord | null)} [nationMicro]
  * @property {(metric: SimLensMetric) => Array<number|null>} cells
  */
 
@@ -230,10 +391,15 @@ export function validatePolicy(policy, civics, sliders) {
   const errs = [];
   if (!policy || typeof policy !== "object") return ["policy must be an object"];
   for (const [col, def] of Object.entries(civics)) {
-    const val = policy[col];
+    // Allow missing `labour` on legacy v1 policy objects by defaulting safely to flexible_market.
+    const val = col === "labour" && policy[col] === undefined ? DEFAULT_LABOUR_CIVIC : policy[col];
     if (!def.options.some((o) => o.id === val)) {
       errs.push(`invalid civic ${col}="${val}"`);
     }
+  }
+  // If caller passed a v1 civics map without `labour`, still validate an explicit `policy.labour`.
+  if (!Object.hasOwn(civics, "labour") && policy.labour !== undefined && !LABOUR_OPTIONS.includes(policy.labour)) {
+    errs.push(`invalid civic labour="${policy.labour}"`);
   }
   for (const s of sliders) {
     const val = policy[s.key];

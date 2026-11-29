@@ -1,8 +1,8 @@
-// Deterministic National 20-Sector Dynamic Macroeconomic Engine.
+// Deterministic National 20-Sector Dynamic Macroeconomic Engine (v0.2).
 // Pure DOM-free ES module; imports strictly within web/js/sim/.
-// Every scalar model constant comes from PARAMS_V1 / baseline; numeric literals are limited to {0, 1, 2, DT, 1e-12}.
+// Every scalar model constant comes from PARAMS_V2 / baseline; numeric literals are limited to {0, 1, 2, DT, 1e-12}.
 
-import { PARAMS_V1, PRESETS, paramValues } from "./params.js";
+import { PARAMS_V2, PRESETS, paramValues } from "./params.js";
 import {
   MODEL_VERSION,
   BASELINE_YEAR,
@@ -13,6 +13,7 @@ import {
 import {
   clamp,
   resolveCivics,
+  stepLabourCivic,
   computeBalancedGrowthRate,
   stepOwnership,
   computeOwnershipChannel,
@@ -52,6 +53,16 @@ import {
 } from "./presets.js";
 
 const EPS = 1e-12;
+
+/** Compute 8-channel log factors including Labour civic reallocation multiplier inside the `labor` channel. */
+function computeEngineLogFactors(factors, p) {
+  const logs = computeLogFactors(factors, p);
+  const omegaLab = factors.omegaLab ?? 1;
+  if (omegaLab !== 1) {
+    logs.labor += Math.log(omegaLab);
+  }
+  return logs;
+}
 
 /** Normalize BaselineData (or raw { nation, macro } bundle) into canonical TypedArray baseline fields. */
 function normalizeBaseline(input) {
@@ -132,7 +143,7 @@ function extractMacroParts(macroDoc) {
 }
 
 /** Build immutable simulation context holding scalar params and t=0 normalizing constants. */
-export function createContext(baselineInput, params = PARAMS_V1) {
+export function createContext(baselineInput, params = PARAMS_V2) {
   const baseline = normalizeBaseline(baselineInput);
   const p = typeof params.alpha_k === "number" ? params : paramValues(params);
   const { baseRates, bases, fed, mac, quintiles } = extractMacroParts(baseline.macro);
@@ -166,7 +177,7 @@ export function createContext(baselineInput, params = PARAMS_V1) {
 }
 
 /** Construct exact Turn-0 internal state and public NationalTurnState with zero baseline drift. */
-export function createInitialState(baselineInput, policy = PRESETS.status_quo.policy, ctxOrParams = PARAMS_V1) {
+export function createInitialState(baselineInput, policy = PRESETS.status_quo.policy, ctxOrParams = PARAMS_V2) {
   const ctx = ctxOrParams && ctxOrParams.baseline ? ctxOrParams : createContext(baselineInput, ctxOrParams);
   const { baseline, p, baseRates, bases, mac, quintiles, theta0, f0, debt0 } = ctx;
   const nSec = baseline.sectorGdp0.length;
@@ -182,6 +193,7 @@ export function createInitialState(baselineInput, policy = PRESETS.status_quo.po
   const nQ = quintiles.market_income_shares.length;
   const quintileToday = new Float64Array(nQ);
   quintileToday.fill(1);
+  const quintileMktShares = Float64Array.from(quintiles.market_income_shares);
 
   const sqPolicy = PRESETS.status_quo.policy;
   const rev0 = computeFiscalRevenues(sqPolicy, baseRates, bases, 1, p.armington_sigma_sr, p);
@@ -198,18 +210,22 @@ export function createInitialState(baselineInput, policy = PRESETS.status_quo.po
     omegaOwn: 1,
     omegaPrice: 1,
     omegaTrade: 1,
+    omegaLab: 1,
     kpHat: 1,
     kgHat: 1,
     hoursHat: 1,
     lPotHat: 1,
     gap: 0,
   };
-  const logFactors = computeLogFactors(factors0, p);
+  const logFactors = computeEngineLogFactors(factors0, p);
 
   const internal = {
     elapsedYr: 0,
     popHat: 1,
     thetaSoe: theta0,
+    omegaLab: 1,
+    deltaNairu: 0,
+    wageComp: 0,
     aHat: 1,
     kpHat: 1,
     kgHat: 1,
@@ -244,6 +260,7 @@ export function createInitialState(baselineInput, policy = PRESETS.status_quo.po
     popHat: 1,
     employed: baseline.employed0,
     unemployment: baseline.unemp0,
+    lPotRaw: 1,
     hoursHat: 1,
     totalHoursHat: 1,
     gdpPerHourHat: 1,
@@ -266,8 +283,13 @@ export function createInitialState(baselineInput, policy = PRESETS.status_quo.po
     shortage: 0,
     shortageIndex: 0,
     repressedGap: 0,
+    chiPc: 0,
+    betaCtrl: 0,
     outputGap: 0,
     thetaSoe: theta0,
+    omegaLab: 1,
+    deltaNairu: 0,
+    wageComp: 0,
     kpHat: 1,
     kgHat: 1,
     importsHat: 1,
@@ -280,6 +302,7 @@ export function createInitialState(baselineInput, policy = PRESETS.status_quo.po
     sectorGdp,
     sectorEmpHats,
     quintileToday,
+    quintileMktShares,
     waterfallVsSq: wfZero,
     waterfallStep: zeroWaterfall(),
     pipeline: [],
@@ -300,12 +323,13 @@ export function createInitialState(baselineInput, policy = PRESETS.status_quo.po
  * Y_pot_hat, Y_hat, sector projections, welfare, and logFactors strictly from those values.
  */
 export function stepQuarter(internal, policy, ctx) {
-  const { baseline, p, baseRates, bases, mac, quintiles, theta0, gBgp, uK0, keep0, debt0, qBase } = ctx;
+  const { baseline, p, baseRates, bases, mac, theta0, gBgp, uK0, keep0, debt0 } = ctx;
   const civics = resolveCivics(policy, p);
 
-  // 1. Demographics, ownership transition, and frontier TFP
+  // 1. Demographics, ownership transition, labour civic transition, and frontier TFP
   const popHat = stepPopulation(internal.popHat, internal.elapsedYr, DT, p);
   const thetaSoe = stepOwnership(internal.thetaSoe, civics.thetaStar, DT, p);
+  const labCiv = stepLabourCivic(internal, policy, p, DT);
   const own = computeOwnershipChannel(thetaSoe, theta0, p);
   const tfp = stepFrontierTfp(
     internal.aHat,
@@ -363,8 +387,8 @@ export function stepQuarter(internal, policy, ctx) {
   const uK = computeUserCost(realRate10y, civics.piExprop, mon.piMkt, policy.corp_tax, p);
   const cap = stepPrivateCapital(internal.kpHat, internal.yHat, thetaSoe, theta0, uK, uK0, gBgp, DT, p);
 
-  // 8. Labor supply, Okun unemployment & total hours
-  const lab = computeLaborSupply(popHat, policy, baseRates, keep0, pc.shortage, mon.gap, baseline.unemp0, p);
+  // 8. Labor supply, structural NAIRU, Okun unemployment & total hours
+  const lab = computeLaborSupply(popHat, policy, baseRates, keep0, pc.shortage, mon.gap, baseline.unemp0, p, labCiv.deltaNairu);
 
   // 9. Evaluate Y_pot_hat and Y_hat AFTER updating current-quarter stocks (guarantees < 1e-12 waterfall)
   const factors = {
@@ -372,6 +396,7 @@ export function stepQuarter(internal, policy, ctx) {
     omegaOwn: own.omegaOwn,
     omegaPrice: pc.omegaPrice,
     omegaTrade: trade.omegaTrade,
+    omegaLab: labCiv.omegaLab,
     kpHat: cap.kpHat,
     kgHat,
     hoursHat: lab.hoursHat,
@@ -389,6 +414,9 @@ export function stepQuarter(internal, policy, ctx) {
     elapsedYr: internal.elapsedYr + DT,
     popHat,
     thetaSoe,
+    omegaLab: labCiv.omegaLab,
+    deltaNairu: labCiv.deltaNairu,
+    wageComp: labCiv.wageComp,
     aHat: tfp.aHat,
     kpHat: cap.kpHat,
     kgHat,
@@ -418,6 +446,7 @@ export function stepQuarter(internal, policy, ctx) {
       yPotHat: out.yPotHat,
       yHat: out.yHat,
       popHat,
+      lPotRaw: lab.lPotRaw,
       lEmpHat: lab.lEmpHat,
       unemployment: lab.unemployment,
       hoursHat: lab.hoursHat,
@@ -442,6 +471,9 @@ export function stepQuarter(internal, policy, ctx) {
       repressedGap: pc.repressedGap,
       outputGap: mon.gap,
       thetaSoe,
+      omegaLab: labCiv.omegaLab,
+      deltaNairu: labCiv.deltaNairu,
+      wageComp: labCiv.wageComp,
       kpHat: cap.kpHat,
       kgHat,
     },
@@ -469,7 +501,7 @@ export function step(internal, policy, ctx, turn) {
 
   const { baseline, p, baseRates, mac, quintiles, qBase } = ctx;
   const ev = lastEval;
-  const logFactors = computeLogFactors(ev.factors, p);
+  const logFactors = computeEngineLogFactors(ev.factors, p);
 
   const welfare = computeQuintileWelfare(
     ev.yHat,
@@ -483,6 +515,8 @@ export function step(internal, policy, ctx, turn) {
     mac.pce_import_share,
     qBase,
     p,
+    ev.wageComp,
+    ev.deltaNairu,
   );
   const tmrw = computeTomorrow(ev.yPotHat, ev.popHat, ev.debtGdp, ev.piExp, ev.repressedGap, p);
   const sectors = computeSectorProjections(
@@ -514,6 +548,7 @@ export function step(internal, policy, ctx, turn) {
     popHat: ev.popHat,
     employed,
     unemployment: ev.unemployment,
+    lPotRaw: ev.lPotRaw,
     hoursHat: ev.hoursHat,
     totalHoursHat: ev.totalHoursHat,
     gdpPerHourHat: ev.gdpPerHourHat,
@@ -536,8 +571,13 @@ export function step(internal, policy, ctx, turn) {
     shortage: ev.shortage,
     shortageIndex: ev.shortage,
     repressedGap: ev.repressedGap,
+    chiPc: ev.civics.chiPc,
+    betaCtrl: ev.civics.betaCtrl,
     outputGap: ev.outputGap,
     thetaSoe: ev.thetaSoe,
+    omegaLab: ev.omegaLab,
+    deltaNairu: ev.deltaNairu,
+    wageComp: ev.wageComp,
     kpHat: ev.kpHat,
     kgHat: ev.kgHat,
     importsHat: ev.importsHat,
@@ -550,6 +590,7 @@ export function step(internal, policy, ctx, turn) {
     sectorGdp: sectors.sectorGdp,
     sectorEmpHats: sectors.sectorEmpHats,
     quintileToday: welfare.quintileToday,
+    quintileMktShares: welfare.quintileMktShares,
     waterfallVsSq: wfZero,
     waterfallStep: zeroWaterfall(),
     pipeline,
@@ -561,16 +602,37 @@ export function step(internal, policy, ctx, turn) {
 }
 
 /**
+ * Fast single-path simulation sharing a prebuilt `ctx` (used by shapley.js for 14 intermediate coalitions).
+ * Skips redundant SQ counterfactual stepping and report prose generation.
+ */
+export function runSinglePath(ctx, schedule, horizon = DEFAULT_HORIZON) {
+  const h = clamp(Math.round(horizon), 1, MAX_HORIZON);
+  const normalizedSchedule = Array.isArray(schedule) ? schedule : makeSchedule(schedule);
+  const init = createInitialState(ctx.baseline, policyAtTurn(normalizedSchedule, 0), ctx);
+  const turns = [init.turnState];
+  let cur = init.internal;
+
+  for (let t = 1; t <= h; t++) {
+    const activePolicy = policyAtTurn(normalizedSchedule, t);
+    const res = step(cur, activePolicy, ctx, t);
+    cur = res.nextInternal;
+    turns.push(res.turnState);
+  }
+  return turns;
+}
+
+/**
  * Run a deterministic national simulation for `schedule` alongside the same-year Status Quo 2025 counterfactual.
+ * Custom `opts.params` (via `withOverrides`) apply identically to BOTH Active Policy and Status Quo paths.
  *
  * @param {object} baseline - BaselineData (from baseline.js) or { nation, macro }
  * @param {string|object|Array} schedule - PresetId, PolicyPackage, or PolicySchedule
- * @param {object} [opts] - { horizon = 10, params = PARAMS_V1, presetId }
+ * @param {object} [opts] - { horizon = 10, params = PARAMS_V2, presetId }
  * @returns {import("./types.js").Trajectory}
  */
 export function run(baseline, schedule, opts = {}) {
   const horizon = clamp(Math.round(opts.horizon ?? DEFAULT_HORIZON), 1, MAX_HORIZON);
-  const ctx = createContext(baseline, opts.params ?? PARAMS_V1);
+  const ctx = createContext(baseline, opts.params ?? PARAMS_V2);
   const normalizedSchedule = makeSchedule(schedule);
   const presetId = opts.presetId ?? detectPresetId(normalizedSchedule);
   const sqPolicy = PRESETS.status_quo.policy;

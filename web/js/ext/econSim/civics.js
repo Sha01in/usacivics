@@ -1,11 +1,24 @@
-// Civ IV-inspired National Civics & Policy Modal + Read-Only Model Book.
-// Uses a capture-phase window keydown listener to close on Escape and swallow
-// map hotkeys so core main.js never pans or switches lenses behind the modal.
+// Civ IV-inspired 4-Column National Civics & Policy Modal + Interactive Model Book.
+// Uses a capture-phase window keydown listener to close on Escape, trap Tab focus inside
+// the open dialog, and swallow map hotkeys so core main.js never pans behind the modal.
 
-import { PARAMS_V1, CIVICS, SLIDERS, PRESETS } from "../../sim/params.js";
+import {
+  PARAMS_V2,
+  CIVICS,
+  SLIDERS,
+  PRESETS,
+  MODEL_BOOK_DIALS,
+  withOverrides,
+} from "../../sim/params.js";
+import {
+  clonePolicy as clonePolicyCore,
+  detectPresetId,
+  CIVIC_KEYS,
+} from "../../sim/presets.js";
 import { MODEL_VERSION, BASELINE_YEAR } from "../../sim/types.js";
 import { esc } from "../../format.js";
 import { SIM_BRAND } from "./brand.js";
+import { createModelBookDials } from "./dials.js";
 
 const MINUS = "\u2212";
 
@@ -40,13 +53,14 @@ const DEFAULT_TURN0_DEFICIT_GDP = (() => {
 const BOOK_GROUP_META = Object.freeze({
   growth: { title: "Growth, Capital & Public Investment", summary: "Frontier TFP growth, Solow private capital law, and Barro public infrastructure intensity." },
   demand: { title: "Short-Run Demand & Okun's Law", summary: "State-dependent fiscal multipliers, monetary real-rate stimulus, and cyclical unemployment." },
-  labor: { title: "Labor Supply, Hours & Quintile Purchasing Power", summary: "Extensive/intensive labor supply, transfer phase-outs, queue time loss, and inflation wage drag." },
+  labor: { title: "Labor Supply, Labour Civics & Quintile Purchasing Power", summary: "Extensive/intensive labor supply, labour bargaining & mandate institutions, transfer phase-outs, queue time loss, and inflation wage drag." },
   ownership: { title: "Ownership Civics & Soft-Budget Constraints", summary: "Target state-owned enterprise share, expropriation risk spreads, and allocative efficiency drag." },
   prices: { title: "Price Controls & Repressed Inflation", summary: "Administrative price ceilings, repressed price gap accumulation, rationing shortages, and inflation dispersion." },
   fiscal: { title: "Fiscal Accounts, Taxable-Income Elasticities & Debt", summary: "Laffer-concave tax bases, debt rollover, Laubach yield slope, and sovereign risk curvature." },
   money: { title: "Monetary Policy, Taylor Rule & Expectations", summary: "Central-bank independence, Taylor total-response coefficients, and deficit monetization pass-through." },
   trade: { title: "Rest-of-World Tariffs, Retaliation & Onshoring", summary: "Import pass-through, Armington substitution ramp, export RER offset, and domestic onshoring lag." },
   tomorrow: { title: "Forward Sustainability ('Tomorrow') Factors", summary: "Potential output per capita discounted by debt-overhang and inflation/repressed-gap stability." },
+  regional: { title: "Regional Migration, Housing & Micro Indicators", summary: "Zero-sum domestic mobility, housing rent pressure, interest-rate capitalization, and sub-national Okun responses." },
 });
 
 export const BALANCED_CHANNELS = Object.freeze([
@@ -64,8 +78,8 @@ export const BALANCED_CHANNELS = Object.freeze([
   },
   {
     id: "labor_quintiles",
-    title: "3. Labor Supply, Productivity/Hours Split & Quintile Today",
-    summary: "Taxes and transfer phase-outs reduce hours worked separately from frontier technology. Cash disposable purchasing power is tracked separately for Median and Bottom 20% households, adjusted for inflation drag and rationing shortages.",
+    title: "3. Labor Supply, Labour Civics & Quintile Today",
+    summary: "Taxes, transfer phase-outs, and labour institutions shape structural NAIRU, reallocation TFP, and pre-tax wage compression separately from frontier technology. Cash disposable purchasing power is tracked separately for Median and Bottom 20% households, adjusted for inflation drag and rationing shortages.",
     equation: "gdpHat = gdpPerHourHat * totalHoursHat ; Today_q = (W_paper_q / W_paper_q0) * (1 - shortage_welfare_wt * S_t)",
   },
   {
@@ -124,46 +138,84 @@ const MAP_HOTKEYS = new Set([
 const NAV_KEYS = new Set([
   "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown",
 ]);
+const FOCUSABLE_SELECTOR = "button, input, select, textarea, a[href], [tabindex]";
 
 function isFormControl(target) {
   const tag = target?.tagName?.toUpperCase?.();
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target?.isContentEditable);
 }
 
+function isParamRegistry(obj) {
+  return Boolean(
+    obj
+    && typeof obj === "object"
+    && !(obj instanceof Map)
+    && Object.hasOwn(obj, "alpha_k")
+    && obj.alpha_k
+    && typeof obj.alpha_k === "object"
+    && typeof obj.alpha_k.value === "number",
+  );
+}
+
+function resolveParams(paramsOrOverrides) {
+  if (!paramsOrOverrides) return PARAMS_V2;
+  if (isParamRegistry(paramsOrOverrides)) return paramsOrOverrides;
+  return withOverrides(paramsOrOverrides, PARAMS_V2);
+}
+
+function extractOverridesFromParams(params) {
+  const out = {};
+  if (!isParamRegistry(params) || params === PARAMS_V2) return out;
+  for (const dial of MODEL_BOOK_DIALS) {
+    const spec = params[dial.key];
+    if (spec && typeof spec.value === "number" && Math.abs(spec.value - dial.defaultValue) > 1e-12) {
+      out[dial.key] = spec.value;
+    }
+  }
+  return out;
+}
+
+function isVisibleInModal(el, modal) {
+  if (!el || el.disabled || el.hasAttribute?.("disabled")) return false;
+  if (el.getAttribute?.("tabindex") === "-1") return false;
+  let cur = el;
+  while (cur && cur !== modal) {
+    if (cur.hidden) return false;
+    cur = cur.parentNode;
+  }
+  return true;
+}
+
+function getFocusableElements(modal) {
+  const nodes = modal.querySelectorAll(FOCUSABLE_SELECTOR);
+  const out = [];
+  for (const node of nodes) {
+    if (isVisibleInModal(node, modal)) out.push(node);
+  }
+  return out;
+}
+
 export function clonePolicy(policy) {
-  const src = policy || PRESETS.status_quo.policy;
-  return {
-    ownership: src.ownership ?? "private",
-    prices: src.prices ?? "market",
-    money: src.money ?? "independent_fed",
-    labor_tax: Number(src.labor_tax ?? PRESETS.status_quo.policy.labor_tax),
-    corp_tax: Number(src.corp_tax ?? PRESETS.status_quo.policy.corp_tax),
-    consumption_tax: Number(src.consumption_tax ?? PRESETS.status_quo.policy.consumption_tax),
-    transfers: Number(src.transfers ?? PRESETS.status_quo.policy.transfers),
-    public_invest: Number(src.public_invest ?? PRESETS.status_quo.policy.public_invest),
-    tariff_rate: Number(src.tariff_rate ?? PRESETS.status_quo.policy.tariff_rate),
-  };
+  const base = PRESETS.status_quo.policy;
+  if (!policy || typeof policy !== "object") {
+    return clonePolicyCore(base);
+  }
+  const merged = {};
+  for (const col of CIVIC_KEYS) {
+    merged[col] = policy[col] !== undefined ? policy[col] : base[col];
+  }
+  for (const s of SLIDERS) {
+    const raw = policy[s.key];
+    merged[s.key] = typeof raw === "number" && Number.isFinite(raw)
+      ? Number(raw.toFixed(6))
+      : base[s.key];
+  }
+  return clonePolicyCore(merged);
 }
 
 export function detectMatchingPreset(policy) {
-  if (!policy) return "status_quo";
-  for (const [id, def] of Object.entries(PRESETS)) {
-    const p = def.policy;
-    const sameCivics =
-      policy.ownership === p.ownership &&
-      policy.prices === p.prices &&
-      policy.money === p.money;
-    if (!sameCivics) continue;
-    let sameSliders = true;
-    for (const s of SLIDERS) {
-      if (Math.abs((policy[s.key] ?? 0) - p[s.key]) > 1e-4) {
-        sameSliders = false;
-        break;
-      }
-    }
-    if (sameSliders) return id;
-  }
-  return "custom";
+  if (!policy || typeof policy !== "object") return "status_quo";
+  return detectPresetId(clonePolicy(policy));
 }
 
 function fmtSliderVal(slider, value) {
@@ -187,37 +239,78 @@ function fmtSignedPp(delta, digits = 1) {
   return `${sign}${Math.abs(pp).toFixed(digits)} pp`;
 }
 
-function civicParamVal(key) {
-  return PARAMS_V1[key]?.value ?? 0;
+function civicParamVal(key, params = PARAMS_V2) {
+  return params?.[key]?.value ?? PARAMS_V2[key]?.value ?? 0;
 }
 
-function civicOptionEffectLine(colId, opt) {
+export function civicOptionEffectLine(colId, opt, params = PARAMS_V2) {
   if (colId === "ownership") {
-    const soe = Math.round(civicParamVal(opt.soeKey) * 100);
-    const exprop = (civicParamVal(opt.expropKey) * 100).toFixed(1);
+    const soe = Math.round(civicParamVal(opt.soeKey, params) * 100);
+    const exprop = (civicParamVal(opt.expropKey, params) * 100).toFixed(1);
     return `Target SOE ${soe}% \u00b7 Exprop spread +${exprop}%`;
   }
   if (colId === "prices") {
-    const chi = Math.round(civicParamVal(opt.chiKey) * 100);
-    const beta = Math.round(civicParamVal(opt.betaKey) * 100);
+    const chi = Math.round(civicParamVal(opt.chiKey, params) * 100);
+    const beta = Math.round(civicParamVal(opt.betaKey, params) * 100);
     return chi === 0 ? "Market clearing \u00b7 0% basket capped" : `Cap bite ${chi}% \u00b7 ${beta}% CPI basket`;
   }
   if (colId === "money") {
-    const pi = civicParamVal(opt.piKey).toFixed(2);
-    const mon = Math.round(civicParamVal(opt.monKey) * 100);
-    const dmon = Math.round(civicParamVal(opt.dmonKey) * 100);
+    const pi = civicParamVal(opt.piKey, params).toFixed(2);
+    const mon = Math.round(civicParamVal(opt.monKey, params) * 100);
+    const dmon = Math.round(civicParamVal(opt.dmonKey, params) * 100);
     return mon === 0
       ? `Taylor \u03a6_\u03c0 ${pi} \u00b7 0% monetization`
       : `Taylor \u03a6_\u03c0 ${pi} \u00b7 Monetize ${mon}% (> ${dmon}% def)`;
+  }
+  if (colId === "labour") {
+    const omega = civicParamVal(opt.omegaKey, params);
+    const tfpDeltaPct = (omega - 1) * 100;
+    const nairuPp = civicParamVal(opt.nairuKey, params) * 100;
+    const compPct = Math.round(civicParamVal(opt.compKey, params) * 100);
+    if (Math.abs(tfpDeltaPct) < 0.05 && Math.abs(nairuPp) < 0.05 && compPct === 0) {
+      return "Baseline NAIRU \u00b7 0% TFP \u00b7 Wage comp 0%";
+    }
+    const nairuStr = `NAIRU +${nairuPp.toFixed(1)} pp`;
+    const tfpStr = `TFP ${tfpDeltaPct < 0 ? MINUS : "+"}${Math.abs(tfpDeltaPct).toFixed(1)}%`;
+    return `${nairuStr} \u00b7 ${tfpStr} \u00b7 Wage comp ${compPct}%`;
   }
   return "";
 }
 
 /**
  * Compute an instant Year-1 behavioral fiscal preview for a draft PolicyPackage
- * relative to the engine's Turn-0 baseline deficit using PARAMS_V1 elasticities.
+ * relative to the engine's Turn-0 baseline deficit using the active `params` registry.
+ *
+ * @param {object} policy
+ * @param {number|{ baselineDeficitGdp?: number, params?: object, overrides?: object }} [baselineDeficitOrOpts]
+ * @param {object} [paramsOrOverrides]
  */
-export function estimateFiscalPreview(policy, baselineDeficitGdp = DEFAULT_TURN0_DEFICIT_GDP) {
+export function estimateFiscalPreview(
+  policy,
+  baselineDeficitOrOpts = DEFAULT_TURN0_DEFICIT_GDP,
+  paramsOrOverrides = PARAMS_V2,
+) {
+  let baselineDeficitGdp = DEFAULT_TURN0_DEFICIT_GDP;
+  let resolvedParamInput = paramsOrOverrides;
+
+  if (baselineDeficitOrOpts && typeof baselineDeficitOrOpts === "object") {
+    if (isParamRegistry(baselineDeficitOrOpts)) {
+      resolvedParamInput = baselineDeficitOrOpts;
+    } else {
+      if (Number.isFinite(baselineDeficitOrOpts.baselineDeficitGdp)) {
+        baselineDeficitGdp = baselineDeficitOrOpts.baselineDeficitGdp;
+      }
+      if (baselineDeficitOrOpts.params) {
+        resolvedParamInput = baselineDeficitOrOpts.params;
+      } else if (baselineDeficitOrOpts.overrides) {
+        resolvedParamInput = baselineDeficitOrOpts.overrides;
+      }
+    }
+  } else if (Number.isFinite(baselineDeficitOrOpts)) {
+    baselineDeficitGdp = baselineDeficitOrOpts;
+  }
+
+  const P = resolveParams(resolvedParamInput);
   const p = clonePolicy(policy);
   const b = PRESETS.status_quo.policy;
   const baseDeficit = Number.isFinite(baselineDeficitGdp)
@@ -225,13 +318,13 @@ export function estimateFiscalPreview(policy, baselineDeficitGdp = DEFAULT_TURN0
     : DEFAULT_TURN0_DEFICIT_GDP;
 
   const etiLaborAvoid =
-    PARAMS_V1.eti_labor_avoid?.value ??
-    Math.max(0, PARAMS_V1.eti_labor_total.value - PARAMS_V1.labor_ext_elas.value);
-  const etiL = etiLaborAvoid + PARAMS_V1.labor_supply_total.value * 0.5;
-  const etiK = PARAMS_V1.eti_corp.value;
-  const etiC = PARAMS_V1.eti_cons.value;
-  const pass = PARAMS_V1.tariff_passthrough.value;
-  const sigma = PARAMS_V1.armington_sigma_sr.value;
+    P.eti_labor_avoid?.value ??
+    Math.max(0, P.eti_labor_total.value - P.labor_ext_elas.value);
+  const etiL = etiLaborAvoid + P.labor_supply_total.value * 0.5;
+  const etiK = P.eti_corp.value;
+  const etiC = P.eti_cons.value;
+  const pass = P.tariff_passthrough.value;
+  const sigma = P.armington_sigma_sr.value;
 
   const revL = PREVIEW_BASE.labor_base * p.labor_tax * Math.pow((1 - p.labor_tax) / (1 - b.labor_tax), etiL);
   const revL0 = PREVIEW_BASE.labor_base * b.labor_tax;
@@ -250,9 +343,9 @@ export function estimateFiscalPreview(policy, baselineDeficitGdp = DEFAULT_TURN0
   const revDelta = (revL - revL0) + (revK - revK0) + (revC - revC0) + (revM - revM0);
 
   const ownOpt = CIVICS.ownership.options.find((o) => o.id === p.ownership) || CIVICS.ownership.options[0];
-  const theta = civicParamVal(ownOpt.soeKey);
-  const theta0 = PARAMS_V1.soe_target_private.value;
-  const soeSub = (t) => PARAMS_V1.soe_bailout_linear.value * t + PARAMS_V1.soe_bailout_quad.value * t * t;
+  const theta = civicParamVal(ownOpt.soeKey, P);
+  const theta0 = P.soe_target_private.value;
+  const soeSub = (t) => P.soe_bailout_linear.value * t + P.soe_bailout_quad.value * t * t;
   const soeDelta = soeSub(theta) - soeSub(theta0);
 
   const outlayDelta = (p.transfers - b.transfers) + (p.public_invest - b.public_invest) + soeDelta;
@@ -260,8 +353,8 @@ export function estimateFiscalPreview(policy, baselineDeficitGdp = DEFAULT_TURN0
   const estDeficitGdp = baseDeficit + deficitDelta;
 
   const moneyOpt = CIVICS.money.options.find((o) => o.id === p.money) || CIVICS.money.options[0];
-  const monShare = civicParamVal(moneyOpt.monKey);
-  const monThresh = civicParamVal(moneyOpt.dmonKey);
+  const monShare = civicParamVal(moneyOpt.monKey, P);
+  const monThresh = civicParamVal(moneyOpt.dmonKey, P);
   const monetizedGdp = monShare > 0 ? monShare * Math.max(0, estDeficitGdp - monThresh) : 0;
 
   return {
@@ -291,10 +384,11 @@ function summarizeDiffs(draft, reference) {
   return changes;
 }
 
-/** Build structured Model Book sections directly from PARAMS_V1 as a read-only fallback. */
-export function buildFallbackModelBook(params = PARAMS_V1) {
+/** Build structured Model Book sections directly from `params` (default PARAMS_V2) as a fallback. */
+export function buildFallbackModelBook(params = PARAMS_V2) {
+  const P = resolveParams(params);
   const grouped = new Map();
-  for (const [key, spec] of Object.entries(params)) {
+  for (const [key, spec] of Object.entries(P)) {
     const grp = spec.group || "other";
     if (!grouped.has(grp)) grouped.set(grp, []);
     grouped.get(grp).push({ key, ...spec });
@@ -314,7 +408,7 @@ export function buildFallbackModelBook(params = PARAMS_V1) {
   return sections;
 }
 
-function normalizeBookPayload(raw) {
+function normalizeBookPayload(raw, activeParams = PARAMS_V2) {
   if (Array.isArray(raw) && raw.length) {
     const disclosures = Array.isArray(raw.disclosures) && raw.disclosures.length
       ? raw.disclosures
@@ -331,7 +425,7 @@ function normalizeBookPayload(raw) {
     };
   }
   return {
-    sections: buildFallbackModelBook(PARAMS_V1),
+    sections: buildFallbackModelBook(activeParams),
     channels: BALANCED_CHANNELS,
     disclosures: DEFAULT_DISCLOSURES,
   };
@@ -347,15 +441,26 @@ function fmtParamNumber(n) {
 }
 
 /**
- * Create the Civ IV Civics & Read-Only Model Book modal.
+ * Create the 4-Column Civ IV Civics & Interactive Model Book modal.
  * @param {{
  *   onApply?: (policy: object, meta: { mode: "enact"|"restart", resetTurn?: boolean, presetId: string }) => void,
+ *   onCompare?: (policy: object, meta: { mode: "compare", resetTurn?: boolean, presetId: string }) => void,
  *   onPreset?: (presetId: string, policy: object) => void,
  *   onClose?: () => void,
- *   getBookData?: () => any,
+ *   onApplyRules?: (overrides: Record<string, number>, meta: { rulesSig: string, modifiedCount: number }) => void,
+ *   onResetRules?: () => void,
+ *   getBookData?: (params?: object) => any,
  * }} [opts]
  */
-export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = {}) {
+export function createCivicsModal({
+  onApply,
+  onCompare,
+  onPreset,
+  onClose,
+  onApplyRules,
+  onResetRules,
+  getBookData,
+} = {}) {
   const modal = document.createElement("div");
   modal.id = "econsim-modal";
   modal.className = "modal";
@@ -364,6 +469,8 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
   let activeTab = "civics";
   let draft = clonePolicy(PRESETS.status_quo.policy);
   let committed = clonePolicy(PRESETS.status_quo.policy);
+  let activeOverrides = {};
+  let activeParams = PARAMS_V2;
   let currentTurn = 0;
   let currentYear = BASELINE_YEAR;
   let baselineDeficitGdp = DEFAULT_TURN0_DEFICIT_GDP;
@@ -380,6 +487,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
             <h2 id="es-modal-title">National Civics &amp; Policies</h2>
           </div>
         </div>
+        <span class="es-rules-badge es-modal-rules-badge" data-modal-rules-badge hidden>Custom Rules (0)</span>
         <div class="es-modal-tabs" role="tablist" aria-label="Simulator Reference">
           <button type="button" class="es-modal-tab" role="tab" data-tab="civics" aria-selected="true">Civics &amp; Policies</button>
           <button type="button" class="es-modal-tab" role="tab" data-tab="book" aria-selected="false">Model Book</button>
@@ -387,7 +495,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
         <span class="es-disclaimer-pill">${esc(SIM_BRAND.disclaimer)}</span>
         <button type="button" class="icon-btn" data-close aria-label="Close simulator modal (Esc)" title="Close (Esc)">\u2715</button>
       </header>
-      <div class="es-modal-body" data-modal-body></div>
+      <div class="es-modal-body" data-modal-body tabindex="0"></div>
       <footer class="es-modal-foot" data-modal-foot></footer>
     </div>
   `;
@@ -395,6 +503,31 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
   const bodyEl = modal.querySelector("[data-modal-body]");
   const footEl = modal.querySelector("[data-modal-foot]");
   const titleEl = modal.querySelector("#es-modal-title");
+  const modalRulesBadgeEl = modal.querySelector("[data-modal-rules-badge]");
+
+  const dials = createModelBookDials({
+    onApplyRules: (nextOverrides, meta) => {
+      activeOverrides = { ...nextOverrides };
+      activeParams = withOverrides(activeOverrides, PARAMS_V2);
+      syncHeaderRulesBadge();
+      onApplyRules?.(activeOverrides, meta);
+      if (isOpen) render();
+    },
+    onResetRules: () => {
+      activeOverrides = {};
+      activeParams = PARAMS_V2;
+      syncHeaderRulesBadge();
+      onResetRules?.();
+      if (isOpen) render();
+    },
+  });
+
+  function syncHeaderRulesBadge() {
+    if (!modalRulesBadgeEl) return;
+    const count = Object.keys(activeOverrides).length;
+    modalRulesBadgeEl.hidden = count === 0;
+    modalRulesBadgeEl.textContent = `Custom Rules (${count})`;
+  }
 
   function syncTabButtons() {
     modal.querySelectorAll(".es-modal-tab").forEach((btn) => {
@@ -403,12 +536,20 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     });
     if (titleEl) {
       titleEl.textContent = activeTab === "book"
-        ? "Model Book \u2014 Equations & Sources"
+        ? "Model Book \u2014 Rules & Sources"
         : "National Civics & Policies";
+    }
+    syncHeaderRulesBadge();
+  }
+
+  function detachDialsBeforeInnerHtml() {
+    if (dials.el.parentNode && bodyEl.contains?.(dials.el)) {
+      dials.el.remove?.();
     }
   }
 
   function renderCivicsTab() {
+    detachDialsBeforeInnerHtml();
     const activePresetId = detectMatchingPreset(draft);
     const presetObj = PRESETS[activePresetId] || null;
 
@@ -425,7 +566,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
         const cardsHtml = col.options
           .map((opt) => {
             const sel = draft[col.id] === opt.id;
-            const fx = civicOptionEffectLine(col.id, opt);
+            const fx = civicOptionEffectLine(col.id, opt, activeParams);
             return `<button type="button" class="es-civic-card${sel ? " selected" : ""}" role="radio" aria-checked="${sel}" data-civic-col="${esc(col.id)}" data-civic-val="${esc(opt.id)}">` +
               `<span class="es-civic-card-top"><span class="es-civic-name">${esc(opt.label)}</span><span class="es-civic-radio" aria-hidden="true"></span></span>` +
               `<span class="es-civic-desc">${esc(opt.summary)}</span>` +
@@ -433,7 +574,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
               `</button>`;
           })
           .join("");
-        return `<div class="es-civic-col" role="radiogroup" aria-label="${esc(col.label)}">` +
+        return `<div class="es-civic-col" role="radiogroup" aria-label="${esc(col.label)}" data-civic-group="${esc(col.id)}">` +
           `<div class="es-civic-col-head"><h3>${esc(col.label)}</h3><p>${esc(col.subtitle)}</p></div>` +
           cardsHtml +
           `</div>`;
@@ -486,7 +627,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
       return;
     }
 
-    const preview = estimateFiscalPreview(draft, baselineDeficitGdp);
+    const preview = estimateFiscalPreview(draft, baselineDeficitGdp, activeParams);
     const defCls = preview.estDeficitGdp > 0.09 ? "neg" : preview.estDeficitGdp < 0.045 ? "pos" : "warn";
     const deltaCls = preview.deficitDelta > 0.005 ? "neg" : preview.deficitDelta < -0.005 ? "pos" : "";
     const changes = summarizeDiffs(draft, committed);
@@ -501,7 +642,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     const actionsHtml = currentTurn > 0
       ? `<button type="button" class="es-btn es-btn-ghost" data-close>Cancel</button>` +
         `<button type="button" class="es-btn" data-act="enact" title="Keep history up to ${currentYear} and enact this policy from ${currentYear + 1}">Enact for ${currentYear + 1}</button>` +
-        `<button type="button" class="es-btn es-btn-primary" data-act="compare" title="Re-run from ${BASELINE_YEAR} with this regime and view Year ${currentYear} immediately for A/B comparison">Compare at ${currentYear}</button>` +
+        `<button type="button" class="es-btn es-btn-primary" data-act="compare" title="Compare this regime side-by-side in Split View at ${currentYear}">Compare at ${currentYear}</button>` +
         `<button type="button" class="es-btn" data-act="restart" title="Start fresh from ${BASELINE_YEAR} (Turn 0) with this policy package">Restart from ${BASELINE_YEAR}</button>`
       : `<button type="button" class="es-btn es-btn-ghost" data-close>Cancel</button>` +
         `<button type="button" class="es-btn" data-act="enact" title="Apply this policy for the next simulated turn">Enact for Next Turn</button>` +
@@ -575,20 +716,35 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
   }
 
   function renderBookTab() {
+    detachDialsBeforeInnerHtml();
+
     let raw = null;
     try {
-      raw = typeof getBookData === "function" ? getBookData() : null;
+      raw = typeof getBookData === "function" ? getBookData(activeParams) : null;
     } catch {
       raw = null;
     }
-    const { sections, channels, disclosures } = normalizeBookPayload(raw);
+    const { sections, channels, disclosures } = normalizeBookPayload(raw, activeParams);
 
-    let totalParams = 0;
+    function resolveParamDisplay(p) {
+      const baseSpec = p.key ? PARAMS_V2[p.key] : null;
+      const liveVal = p.key && activeParams[p.key] ? activeParams[p.key].value : p.value;
+      const isModified = Boolean(
+        baseSpec && typeof liveVal === "number" && Math.abs(liveVal - baseSpec.value) > 1e-12,
+      );
+      const effectiveBasis = isModified ? "custom" : (p.basis || "calibrated");
+      return { liveVal, isModified, effectiveBasis };
+    }
+
     let citedParams = 0;
+    let calibratedParams = 0;
+    let customParams = 0;
     for (const sec of sections) {
       for (const p of sec.params || []) {
-        totalParams++;
-        if (p.basis === "cited") citedParams++;
+        const { effectiveBasis } = resolveParamDisplay(p);
+        if (effectiveBasis === "cited") citedParams++;
+        else if (effectiveBasis === "custom") customParams++;
+        else calibratedParams++;
       }
     }
 
@@ -609,15 +765,16 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
           : "";
         const rowsHtml = (sec.params || [])
           .map((p) => {
-            const basis = p.basis || "calibrated";
+            const { liveVal, isModified, effectiveBasis } = resolveParamDisplay(p);
             const rangeStr = Array.isArray(p.range) && p.range.length === 2
               ? `[${fmtParamNumber(p.range[0])}, ${fmtParamNumber(p.range[1])}]`
               : "\u2013";
-            return `<tr data-param-key="${esc(p.key || "")}">` +
-              `<td><b>${esc(p.label || p.key)}</b><span class="es-book-key">${esc(p.key || "")}</span></td>` +
-              `<td class="num"><b>${esc(fmtParamNumber(p.value))}</b>${p.unit ? ` <span class="muted">${esc(p.unit)}</span>` : ""}</td>` +
+            const modBadge = isModified ? ` <span class="es-dial-custom-pill">Custom</span>` : "";
+            return `<tr data-param-key="${esc(p.key || "")}"${isModified ? ` class="es-book-row-modified"` : ""}>` +
+              `<td><b>${esc(p.label || p.key)}</b>${modBadge}<span class="es-book-key">${esc(p.key || "")}</span></td>` +
+              `<td class="num"><b>${esc(fmtParamNumber(liveVal))}</b>${p.unit ? ` <span class="muted">${esc(p.unit)}</span>` : ""}</td>` +
               `<td class="num">${esc(rangeStr)}</td>` +
-              `<td><span class="es-basis-badge ${esc(basis)}">${esc(basis)}</span></td>` +
+              `<td><span class="es-basis-badge ${esc(effectiveBasis)}">${esc(effectiveBasis)}</span></td>` +
               `<td>${esc(p.cite || "")}</td>` +
             `</tr>`;
           })
@@ -634,20 +791,29 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
       })
       .join("");
 
+    const customLegendHtml = customParams > 0
+      ? `<span><span class="es-basis-badge custom">custom</span> User-overridden dial value (${customParams})</span>`
+      : "";
+
     bodyEl.innerHTML =
+      `<div data-dials-host></div>` +
       `<div class="es-book-intro">` +
         `<p><b>Dynamic 20-Sector U.S. Macroeconomic Model with Shift-Share Regional Incidence</b> (${esc(MODEL_VERSION)}). ` +
         `All structural parameters used by the simulation engine are exposed below (20-sector &amp; quintile baseline tables live in <code>web/data/macro_baseline.json</code>). Every trajectory is 100% deterministic.</p>` +
         `<p class="muted">${esc(SIM_BRAND.creditLine)}</p>` +
         `<div class="es-book-legend">` +
           `<span><span class="es-basis-badge cited">cited</span> Direct published parameter value (${citedParams})</span>` +
-          `<span><span class="es-basis-badge calibrated">calibrated</span> Structural calibration / literature-anchored (${totalParams - citedParams})</span>` +
+          `<span><span class="es-basis-badge calibrated">calibrated</span> Structural calibration / literature-anchored (${calibratedParams})</span>` +
+          customLegendHtml +
         `</div>` +
       `</div>` +
       renderDisclosuresHtml(disclosures) +
       `<h3 class="es-sec-heading">Eight Balanced Economic Channels</h3>` +
       `<div class="es-channels-grid">${channelsHtml}</div>` +
       sectionsHtml;
+
+    const dialsHost = bodyEl.querySelector("[data-dials-host]");
+    if (dialsHost) dialsHost.appendChild(dials.el);
 
     renderFooter();
   }
@@ -663,13 +829,49 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     render();
   }
 
+  function applyRulesState({ overrides, params } = {}) {
+    if (overrides !== undefined) {
+      dials.setOverrides(overrides);
+      activeOverrides = dials.getCommittedOverrides();
+      activeParams = isParamRegistry(params) ? params : withOverrides(activeOverrides, PARAMS_V2);
+    } else if (isParamRegistry(params)) {
+      activeParams = params;
+      activeOverrides = extractOverridesFromParams(params);
+      dials.setOverrides(activeOverrides);
+    }
+    syncHeaderRulesBadge();
+  }
+
+  function setOverrides(overrides = null) {
+    applyRulesState({ overrides: overrides || {} });
+    if (isOpen) render();
+  }
+
+  function setParams(params = PARAMS_V2) {
+    applyRulesState({ params: resolveParams(params) });
+    if (isOpen) render();
+  }
+
   function setPolicy(policy, _presetId, opts = {}) {
     draft = clonePolicy(policy);
     committed = clonePolicy(policy);
     if (Number.isFinite(opts?.baselineDeficitGdp)) {
       baselineDeficitGdp = opts.baselineDeficitGdp;
     }
+    if (opts?.overrides !== undefined || opts?.ruleOverrides !== undefined || opts?.params !== undefined) {
+      applyRulesState({
+        overrides: opts.overrides ?? opts.ruleOverrides,
+        params: opts.params,
+      });
+    }
     if (isOpen && activeTab === "civics") updateCivicsControlsInPlace();
+  }
+
+  function focusInitialElement() {
+    const focusables = getFocusableElements(modal);
+    if (focusables.length > 0) {
+      focusables[0].focus?.();
+    }
   }
 
   function open(opts = {}) {
@@ -686,6 +888,20 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     if (Number.isFinite(normalized.baselineDeficitGdp)) {
       baselineDeficitGdp = normalized.baselineDeficitGdp;
     }
+    if (
+      normalized.overrides !== undefined
+      || normalized.ruleOverrides !== undefined
+      || normalized.params !== undefined
+    ) {
+      applyRulesState({
+        overrides: normalized.overrides ?? normalized.ruleOverrides,
+        params: normalized.params,
+      });
+    } else {
+      // Discard stale unapplied dial edits on fresh modal open.
+      dials.setOverrides(activeOverrides);
+    }
+
     activeTab = normalized.tab === "book" ? "book" : "civics";
 
     if (!isOpen && typeof document !== "undefined") {
@@ -694,6 +910,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     isOpen = true;
     modal.hidden = false;
     render();
+    focusInitialElement();
   }
 
   function close() {
@@ -707,8 +924,8 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     onClose?.();
   }
 
-  // Capture-phase keydown handler: Escape closes the modal; non-Escape map hotkeys
-  // are swallowed while open so core main.js never pans or switches lenses behind it (S5).
+  // Capture-phase keydown handler: Escape closes the modal; Tab traps focus strictly inside
+  // the dialog; non-Escape map hotkeys are swallowed while open so core main.js never pans behind it.
   const onWindowKeyDown = (e) => {
     if (!isOpen) return;
     if (e.key === "Escape") {
@@ -718,21 +935,60 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
       close();
       return;
     }
+
     const rawKey = typeof e.key === "string" ? e.key : "";
+
+    // Focus trap must run BEFORE form-control early returns so range sliders cannot escape the modal.
+    if (rawKey === "Tab") {
+      const focusables = getFocusableElements(modal);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      const idx = active ? focusables.indexOf(active) : -1;
+
+      if (e.shiftKey) {
+        if (idx <= 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+          last.focus?.();
+        }
+      } else if (idx === -1 || idx === focusables.length - 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+        first.focus?.();
+      }
+      return;
+    }
+
     const lowKey = rawKey.length === 1 ? rawKey.toLowerCase() : rawKey;
     const inModal = Boolean(e.target && modal.contains?.(e.target));
     const onForm = inModal && isFormControl(e.target);
 
     // Let focused sliders/inputs inside the modal process navigation/slider keys natively;
     // onModalKeyDown will stop them in bubble phase before window/main.js sees them.
-    if (onForm && (NAV_KEYS.has(rawKey) || rawKey === "Tab" || rawKey === "Enter")) {
+    if (onForm && (NAV_KEYS.has(rawKey) || rawKey === "Enter")) {
       return;
     }
     // Let focused buttons inside the modal activate on Space/Enter natively.
     if (inModal && e.target?.tagName?.toUpperCase?.() === "BUTTON" && (rawKey === " " || rawKey === "Enter")) {
       return;
     }
-    if (rawKey === "Tab") return;
+
+    // S11: Allow Arrow, PageUp/PageDown, Home/End, and Space keys to scroll .es-modal-body
+    // cleanly while stopping propagation so core main.js never pans behind the modal.
+    if (inModal && (NAV_KEYS.has(rawKey) || rawKey === " ")) {
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+      return;
+    }
 
     const isSearchShortcut = (e.ctrlKey || e.metaKey) && !e.altKey && lowKey === "k";
     if (isSearchShortcut || MAP_HOTKEYS.has(lowKey) || NAV_KEYS.has(rawKey) || rawKey === " ") {
@@ -796,7 +1052,11 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
       if (act === "enact") {
         onApply?.(applied, { mode: "enact", presetId });
       } else if (act === "compare") {
-        onApply?.(applied, { mode: "restart", resetTurn: false, presetId });
+        if (typeof onCompare === "function") {
+          onCompare(applied, { mode: "compare", resetTurn: false, presetId });
+        } else {
+          onApply?.(applied, { mode: "restart", resetTurn: false, presetId });
+        }
       } else {
         onApply?.(applied, { mode: "restart", resetTurn: true, presetId });
       }
@@ -809,7 +1069,7 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     const key = inp.dataset.slider;
     const num = Number(inp.value);
     if (key && Number.isFinite(num)) {
-      draft[key] = num;
+      draft[key] = Number(num.toFixed(6));
       updateCivicsControlsInPlace();
     }
   };
@@ -824,16 +1084,22 @@ export function createCivicsModal({ onApply, onPreset, onClose, getBookData } = 
     modal.removeEventListener("keydown", onModalKeyDown);
     modal.removeEventListener("click", onModalClick);
     modal.removeEventListener("input", onModalInput);
+    dials.destroy();
     modal.remove?.();
   }
 
   return {
     el: modal,
+    dials,
     open,
     close,
     setTab,
     setPolicy,
+    setOverrides,
+    setParams,
     getDraftPolicy: () => clonePolicy(draft),
+    getDraftOverrides: () => dials.getDraftOverrides(),
+    getActiveParams: () => activeParams,
     get activeTab() { return activeTab; },
     get isOpen() { return isOpen; },
     destroy,

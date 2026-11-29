@@ -1,0 +1,134 @@
+/* USACiv Economic Simulator — 3-Mode Waterfall / Shapley / This Year Drawer styles.
+   Loaded alongside web/css/econsim.css; reuses .es-wf-row geometry without shifting HUD height. */
+
+.es-drawer-sec-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.es-drawer-sec-head h4 {
+  margin: 0;
+}
+
+.es-drawer-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+/* Segmented mode toggle: By channel | By policy pillar | This year */
+.es-drawer-seg,
+.es-drawer-metrics {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(201, 164, 92, 0.5);
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.es-drawer-seg-btn,
+.es-drawer-metric-btn {
+  border: none;
+  background: none;
+  padding: 2.5px 8px;
+  cursor: pointer;
+  color: var(--ink-dim);
+  font-family: var(--sans);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  border-right: 1px solid rgba(201, 164, 92, 0.28);
+  transition: color 0.12s, background 0.12s;
+}
+
+.es-drawer-seg-btn:last-child,
+.es-drawer-metric-btn:last-child {
+  border-right: none;
+}
+
+.es-drawer-seg-btn:hover:not(:disabled),
+.es-drawer-metric-btn:hover:not(:disabled) {
+  color: var(--gold-bright);
+  background: rgba(201, 164, 92, 0.14);
+}
+
+.es-drawer-seg-btn.active,
+.es-drawer-seg-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #5a4a24, #3a2f15);
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+
+.es-drawer-metric-btn.active,
+.es-drawer-metric-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, rgba(46, 156, 138, 0.38), rgba(26, 86, 78, 0.45));
+  color: var(--es-pos);
+  font-weight: 600;
+}
+
+.es-drawer-metrics.is-disabled {
+  opacity: 0.42;
+  border-color: rgba(201, 164, 92, 0.24);
+}
+
+.es-drawer-metric-btn:disabled {
+  cursor: not-allowed;
+  color: var(--ink-dim);
+}
+
+/* Widen value column cleanly for "−14.00 log pts" without wrapping */
+.es-wf-row {
+  grid-template-columns: 124px 1fr minmax(92px, auto);
+}
+
+.es-wf-val {
+  white-space: nowrap;
+}
+
+.es-wf-row-pillar .es-wf-lbl {
+  font-family: var(--serif);
+  letter-spacing: 0.02em;
+  color: var(--gold-bright);
+}
+
+.es-wf-headline {
+  font-variant-numeric: tabular-nums;
+}
+
+.es-drawer-note {
+  margin: 7px 0 2px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: rgba(201, 164, 92, 0.08);
+  border: 1px solid rgba(201, 164, 92, 0.26);
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--ink-dim);
+}
+
+.es-drawer-sq-note {
+  border-left: 2px solid var(--gold);
+  color: var(--ink);
+}
+
+.es-drawer-unavailable {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: rgba(194, 70, 61, 0.14);
+  border: 1px solid rgba(232, 149, 120, 0.48);
+  border-left: 3px solid var(--es-neg);
+  font-size: 11.5px;
+  color: var(--es-neg);
+}
+
+@media (max-width: 720px) {
+  .es-wf-row {
+    grid-template-columns: 108px 1fr minmax(82px, auto);
+  }
+}

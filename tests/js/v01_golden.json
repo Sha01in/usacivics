@@ -1,0 +1,379 @@
+{
+  "schemaVersion": 1,
+  "sourceVersion": "v0.1.0",
+  "modelVersion": "PARAMS_V1",
+  "baselineYear": 2025,
+  "sampleTurns": [
+    0,
+    1,
+    5,
+    10
+  ],
+  "fields": [
+    "gdpHat",
+    "gdpPerHourHat",
+    "totalHoursHat",
+    "todayMed",
+    "todayQ1",
+    "tomorrow",
+    "inflationMkt",
+    "debtGdp",
+    "shortage"
+  ],
+  "presets": {
+    "status_quo": {
+      "policy": {
+        "ownership": "private",
+        "prices": "market",
+        "money": "independent_fed",
+        "labor_tax": 0.28,
+        "corp_tax": 0.25,
+        "consumption_tax": 0.05,
+        "transfers": 0.13,
+        "public_invest": 0.055,
+        "tariff_rate": 0.03
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0
+        },
+        "1": {
+          "gdpHat": 1.0193316622237178,
+          "gdpPerHourHat": 1.0142574187067022,
+          "totalHoursHat": 1.005002914865031,
+          "todayMed": 1.0140829224841268,
+          "todayQ1": 1.014082922484127,
+          "tomorrow": 1.0099762974661752,
+          "inflationMkt": 0.02151812989974609,
+          "debtGdp": 1.0105648239457814,
+          "shortage": 0
+        },
+        "5": {
+          "gdpHat": 1.1003732798721917,
+          "gdpPerHourHat": 1.0734399805265769,
+          "totalHoursHat": 1.0250906430114544,
+          "todayMed": 1.0734062115878582,
+          "todayQ1": 1.0734062115878584,
+          "tomorrow": 1.048062122767055,
+          "inflationMkt": 0.020094692865367518,
+          "debtGdp": 1.0795586132227457,
+          "shortage": 0
+        },
+        "10": {
+          "gdpHat": 1.2049915296031875,
+          "gdpPerHourHat": 1.149525047621632,
+          "totalHoursHat": 1.0482516514940805,
+          "todayMed": 1.1495235331748714,
+          "todayQ1": 1.1495235331748714,
+          "tomorrow": 1.0840725571729612,
+          "inflationMkt": 0.020003575554450637,
+          "debtGdp": 1.1954062713111093,
+          "shortage": 0
+        }
+      }
+    },
+    "free_market": {
+      "policy": {
+        "ownership": "private",
+        "prices": "market",
+        "money": "independent_fed",
+        "labor_tax": 0.23,
+        "corp_tax": 0.15,
+        "consumption_tax": 0.05,
+        "transfers": 0.1,
+        "public_invest": 0.055,
+        "tariff_rate": 0
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0
+        },
+        "1": {
+          "gdpHat": 1.0386839322574346,
+          "gdpPerHourHat": 1.0110629075432767,
+          "totalHoursHat": 1.027318799362616,
+          "todayMed": 1.0171931620338335,
+          "todayQ1": 0.8593803626847484,
+          "tomorrow": 1.0323076722355116,
+          "inflationMkt": 0.020006952993451406,
+          "debtGdp": 1.0017234496929885,
+          "shortage": 0
+        },
+        "5": {
+          "gdpHat": 1.133440530461755,
+          "gdpPerHourHat": 1.0816046777244486,
+          "totalHoursHat": 1.0479249524385954,
+          "todayMed": 1.0883908209235382,
+          "todayQ1": 0.9195320351523465,
+          "tomorrow": 1.0753257228876938,
+          "inflationMkt": 0.019995444608994307,
+          "debtGdp": 1.0935312187922428,
+          "shortage": 0
+        },
+        "10": {
+          "gdpHat": 1.253485704224834,
+          "gdpPerHourHat": 1.1696002492175646,
+          "totalHoursHat": 1.0717214749769306,
+          "todayMed": 1.1771053176625654,
+          "todayQ1": 0.9944828893544556,
+          "tomorrow": 1.1120701349349311,
+          "inflationMkt": 0.01999395626940419,
+          "debtGdp": 1.2420252029603829,
+          "shortage": 0
+        }
+      }
+    },
+    "tariff_wall": {
+      "policy": {
+        "ownership": "private",
+        "prices": "market",
+        "money": "independent_fed",
+        "labor_tax": 0.28,
+        "corp_tax": 0.25,
+        "consumption_tax": 0.05,
+        "transfers": 0.13,
+        "public_invest": 0.055,
+        "tariff_rate": 0.45
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0
+        },
+        "1": {
+          "gdpHat": 0.9858807216077635,
+          "gdpPerHourHat": 0.9844394255796696,
+          "totalHoursHat": 1.0014640779215493,
+          "todayMed": 0.9579298475338113,
+          "todayQ1": 0.9466934962795706,
+          "tomorrow": 0.9853453370027029,
+          "inflationMkt": 0.036355327829960836,
+          "debtGdp": 1.0064470912403793,
+          "shortage": 0
+        },
+        "5": {
+          "gdpHat": 1.0706547596399132,
+          "gdpPerHourHat": 1.044676217023515,
+          "totalHoursHat": 1.0248675543609254,
+          "todayMed": 1.0200580711566023,
+          "todayQ1": 1.008092966596235,
+          "tomorrow": 1.0444544204847053,
+          "inflationMkt": 0.020067449476962883,
+          "debtGdp": 1.0013223466672958,
+          "shortage": 0
+        },
+        "10": {
+          "gdpHat": 1.176193806403384,
+          "gdpPerHourHat": 1.1220544389762916,
+          "totalHoursHat": 1.0482502145586505,
+          "todayMed": 1.0958828665431615,
+          "todayQ1": 1.083028350261322,
+          "tomorrow": 1.1134389994931309,
+          "inflationMkt": 0.02000283232842783,
+          "debtGdp": 1.025690968521142,
+          "shortage": 0
+        }
+      }
+    },
+    "nordic_model": {
+      "policy": {
+        "ownership": "mixed",
+        "prices": "market",
+        "money": "independent_fed",
+        "labor_tax": 0.38,
+        "corp_tax": 0.21,
+        "consumption_tax": 0.22,
+        "transfers": 0.205,
+        "public_invest": 0.075,
+        "tariff_rate": 0.01
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0
+        },
+        "1": {
+          "gdpHat": 0.963303469307081,
+          "gdpPerHourHat": 1.0650168594828409,
+          "totalHoursHat": 0.9044959811949356,
+          "todayMed": 0.8809478109023559,
+          "todayQ1": 1.181310264903929,
+          "tomorrow": 0.9290114491498357,
+          "inflationMkt": 0.024363613653178354,
+          "debtGdp": 1.0456774943444491,
+          "shortage": 0
+        },
+        "5": {
+          "gdpHat": 1.0319743146105378,
+          "gdpPerHourHat": 1.1247566994472151,
+          "totalHoursHat": 0.9175089289245603,
+          "todayMed": 0.9253841524591798,
+          "todayQ1": 1.2408973434643318,
+          "tomorrow": 0.9907601928764241,
+          "inflationMkt": 0.021664835471628143,
+          "debtGdp": 1.037062965161892,
+          "shortage": 0
+        },
+        "10": {
+          "gdpHat": 1.1365961380370522,
+          "gdpPerHourHat": 1.2138754242179741,
+          "totalHoursHat": 0.9363367239840873,
+          "todayMed": 0.9967107679363489,
+          "todayQ1": 1.3365430355033743,
+          "tomorrow": 1.0686489288686911,
+          "inflationMkt": 0.02017277904292219,
+          "debtGdp": 1.0467136684636082,
+          "shortage": 0
+        }
+      }
+    },
+    "state_socialism": {
+      "policy": {
+        "ownership": "state_led",
+        "prices": "targeted_caps",
+        "money": "accommodating_fed",
+        "labor_tax": 0.44,
+        "corp_tax": 0.45,
+        "consumption_tax": 0.08,
+        "transfers": 0.21,
+        "public_invest": 0.07,
+        "tariff_rate": 0.2
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0
+        },
+        "1": {
+          "gdpHat": 0.9183820123499048,
+          "gdpPerHourHat": 1.0171545206725428,
+          "totalHoursHat": 0.90289331039169,
+          "todayMed": 0.8914294750936788,
+          "todayQ1": 1.2599114740052808,
+          "tomorrow": 0.8471904575897894,
+          "inflationMkt": 0.032205182843593964,
+          "debtGdp": 1.0960002778791818,
+          "shortage": 0.013923888463313406
+        },
+        "5": {
+          "gdpHat": 0.893030587492288,
+          "gdpPerHourHat": 0.9795680760161262,
+          "totalHoursHat": 0.9116575043198799,
+          "todayMed": 0.8295670449172884,
+          "todayQ1": 1.1724775403439627,
+          "tomorrow": 0.7150284785873396,
+          "inflationMkt": 0.03139314477620726,
+          "debtGdp": 1.2265269340887408,
+          "shortage": 0.05278283122945848
+        },
+        "10": {
+          "gdpHat": 0.8973428844367107,
+          "gdpPerHourHat": 0.9702215430063702,
+          "totalHoursHat": 0.9248845182886432,
+          "todayMed": 0.7984348832429097,
+          "todayQ1": 1.1284765634859613,
+          "tomorrow": 0.6345883662651682,
+          "inflationMkt": 0.04089102004419602,
+          "debtGdp": 1.3772701967897882,
+          "shortage": 0.08059071959764635
+        }
+      }
+    },
+    "command_economy": {
+      "policy": {
+        "ownership": "command",
+        "prices": "general_controls",
+        "money": "treasury_directed",
+        "labor_tax": 0.52,
+        "corp_tax": 0.55,
+        "consumption_tax": 0.1,
+        "transfers": 0.225,
+        "public_invest": 0.08,
+        "tariff_rate": 0.5
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0
+        },
+        "1": {
+          "gdpHat": 0.7983363121111478,
+          "gdpPerHourHat": 0.9572564454926952,
+          "totalHoursHat": 0.833983741629703,
+          "todayMed": 0.6756896978404542,
+          "todayQ1": 1.041909606508818,
+          "tomorrow": 0.6414667305991302,
+          "inflationMkt": 0.04726098383582535,
+          "debtGdp": 1.240057678839196,
+          "shortage": 0.10611374734611193
+        },
+        "5": {
+          "gdpHat": 0.5270503864879001,
+          "gdpPerHourHat": 0.6617902806010744,
+          "totalHoursHat": 0.7964009172349947,
+          "todayMed": 0.32961439158821754,
+          "todayQ1": 0.5082634856457654,
+          "tomorrow": 0.20377935631471147,
+          "inflationMkt": 0.11491894569153946,
+          "debtGdp": 1.9378718938661943,
+          "shortage": 0.4547856246070923
+        },
+        "10": {
+          "gdpHat": 0.43465495032036916,
+          "gdpPerHourHat": 0.5347528477437075,
+          "totalHoursHat": 0.8128146528893053,
+          "todayMed": 0.21580020974642783,
+          "todayQ1": 0.3327626754411638,
+          "tomorrow": 0.13635300415159124,
+          "inflationMkt": 0.665860487647401,
+          "debtGdp": 1.7872132407311652,
+          "shortage": 0.48247061727291113
+        }
+      }
+    }
+  }
+}

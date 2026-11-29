@@ -1,8 +1,8 @@
-// Baseline normalizer for the USACiv Economic Strategy Simulator.
+// Baseline normalizer for the USACiv Economic Strategy Simulator (v0.2).
 // Pure DOM-free ES module (imports nothing outside web/js/sim/).
 //
 // Converts shipped static JSON datasets (nation, states, cities, counties, trade,
-// world, districts, macro_baseline) into fast Float64Array / Int16Array tables
+// world, districts, macro_baseline) into fast Float64Array / Int16Array / Uint32Array tables
 // without ever mutating input objects.
 
 import {
@@ -12,7 +12,7 @@ import {
   WORKER_YIELD_SECTORS,
   validateMacroBaseline,
 } from "./types.js";
-import { PARAMS_V1 } from "./params.js";
+import { PARAMS_V2 } from "./params.js";
 
 const N_SECTORS = SECTOR_KEYS.length;
 const YIELD_KEYS = Object.freeze(["food", "production", "gold", "science", "culture"]);
@@ -30,25 +30,35 @@ function finiteOr(val, fallback = 0) {
   return typeof val === "number" && Number.isFinite(val) ? val : fallback;
 }
 
-function normalizeSectorGdpVector(gbi, totalGdp, fallbackShares, out, offset) {
-  let rawSum = 0;
+/**
+ * Fill normalized sector GDP weights into `out[offset..offset+19]` (reconciled to `totalGdp`)
+ * while recording exact raw shipped sector values into `rawOut` and returning a 20-bit disclosure
+ * bitmask (bit `1 << i` set iff shipped `gbi[SECTOR_KEYS[i]]` is finite and > 0).
+ */
+function normalizeSectorGdpVector(gbi, totalGdp, fallbackShares, out, rawOut, offset) {
+  let rawPosSum = 0;
+  let disclosedMask = 0;
   for (let i = 0; i < N_SECTORS; i++) {
-    const v = gbi ? finiteOr(gbi[SECTOR_KEYS[i]], 0) : 0;
-    const pos = v > 0 ? v : 0;
+    const rawVal = gbi ? gbi[SECTOR_KEYS[i]] : null;
+    const isFiniteNum = typeof rawVal === "number" && Number.isFinite(rawVal);
+    const isDisclosed = isFiniteNum && rawVal !== 0;
+    const pos = isFiniteNum && rawVal > 0 ? rawVal : 0;
     out[offset + i] = pos;
-    rawSum += pos;
+    if (rawOut) rawOut[offset + i] = isFiniteNum ? rawVal : 0;
+    if (isDisclosed) disclosedMask |= (1 << i);
+    rawPosSum += pos;
   }
-  const target = totalGdp > 0 ? totalGdp : rawSum;
-  if (rawSum > 0 && target > 0) {
-    // Reconciles BEA CAGDP2 $1,000 rounding so sum_i(Y_{r,i,0}) === Y_{r,0} to < 1e-15.
-    const scale = target / rawSum;
+  const target = totalGdp > 0 ? totalGdp : rawPosSum;
+  if (rawPosSum > 0 && target > 0) {
+    // Reconciles BEA CAGDP2 $1,000 rounding / undisclosed shares so sum_i(Y_{r,i,0}) === Y_{r,0} to < 1e-15.
+    const scale = target / rawPosSum;
     for (let i = 0; i < N_SECTORS; i++) out[offset + i] *= scale;
   } else if (target > 0) {
     for (let i = 0; i < N_SECTORS; i++) out[offset + i] = target * fallbackShares[i];
   } else {
     for (let i = 0; i < N_SECTORS; i++) out[offset + i] = 0;
   }
-  return target;
+  return { gdp: target, disclosedMask };
 }
 
 function buildCountySummary(counties, stateByAbbr, cityById, stateMedianIncome, nationMedianIncome) {
@@ -160,7 +170,10 @@ export function buildBaseline({
   const pop0 = finiteOr(nat.population, 0);
   const employed0 = finiteOr(nat.employed, 0);
   const unemp0 = finiteOr(nat.unemployment, 0.0488);
-  const nationMedianIncome = finiteOr(nat.median_income, 84780);
+  const medianIncome0 = finiteOr(nat.median_income, 84780);
+  const medianRent0 = finiteOr(nat.median_rent, 1557);
+  const homeValue0 = finiteOr(nat.home_value, 371100);
+  const rentBurden0 = finiteOr(nat.rent_burden, (medianRent0 * 12) / Math.max(1, medianIncome0));
   if (!(gdp0 > 0) || !(pop0 > 0) || !(employed0 > 0)) {
     throw new Error("buildBaseline: nation gdp, population, and employed must be > 0");
   }
@@ -168,6 +181,7 @@ export function buildBaseline({
   // --- National 20-sector GDP & job shares ---
   const sectorGdp0 = new Float64Array(N_SECTORS);
   const sectorGdpShares0 = new Float64Array(N_SECTORS);
+  const sectorJobs0 = new Float64Array(N_SECTORS);
   const sectorJobShares0 = new Float64Array(N_SECTORS);
 
   let natGbiSum = 0;
@@ -190,8 +204,10 @@ export function buildBaseline({
     const k = SECTOR_KEYS[i];
     const jobKey = k === "government" ? "public_admin" : k;
     const v = finiteOr(nat.jobs?.[jobKey] ?? nat.jobs?.[k], 0);
-    sectorJobShares0[i] = v > 0 ? v : 0;
-    natJobsSum += sectorJobShares0[i];
+    const pos = v > 0 ? v : 0;
+    sectorJobs0[i] = pos;
+    sectorJobShares0[i] = pos;
+    natJobsSum += pos;
   }
   if (natJobsSum > 0) {
     for (let i = 0; i < N_SECTORS; i++) sectorJobShares0[i] /= natJobsSum;
@@ -242,11 +258,19 @@ export function buildBaseline({
     // 1. States + exact AK_HI residual
     const stateMeta = new Array(nStates);
     const stateByAbbr = new Map();
+    const stateByFips = new Map();
     const stateGdp0 = new Float64Array(nStateUnits);
     const statePop0 = new Float64Array(nStateUnits);
     const stateEmp0 = new Float64Array(nStateUnits);
-    const stateMedianIncome = new Float64Array(nStates);
+    const stateUnemp0 = new Float64Array(nStateUnits);
+    const stateMedianIncome0 = new Float64Array(nStateUnits);
+    const stateMedianRent0 = new Float64Array(nStateUnits);
+    const stateHomeValue0 = new Float64Array(nStateUnits);
+    const stateRentBurden0 = new Float64Array(nStateUnits);
     const stateSectorGdp0 = new Float64Array(nStateUnits * N_SECTORS);
+    const stateRawSectorGdp0 = new Float64Array(nStateUnits * N_SECTORS);
+    const stateSectorDisclosedMask = new Uint32Array(nStateUnits);
+    const stateSectorJobs0 = new Float64Array(nStateUnits * N_SECTORS);
     const statePriceCapWeight = new Float64Array(nStateUnits);
     const stateRawPriceCapWeight = new Float64Array(nStateUnits);
 
@@ -264,6 +288,7 @@ export function buildBaseline({
         name: st.name ?? "",
       });
       if (st.abbr) stateByAbbr.set(st.abbr, s);
+      if (st.fips) stateByFips.set(String(st.fips), s);
 
       const sGdp = finiteOr(st.gdp, 0);
       const sPop = finiteOr(st.population, 0);
@@ -271,16 +296,36 @@ export function buildBaseline({
         ? st.employed
         : sPop * empToPopRatio;
 
-      stateGdp0[s] = normalizeSectorGdpVector(
+      const normRes = normalizeSectorGdpVector(
         st.gdp_by_industry,
         sGdp,
         sectorGdpShares0,
         stateSectorGdp0,
+        stateRawSectorGdp0,
         s * N_SECTORS,
       );
+      stateGdp0[s] = normRes.gdp;
+      stateSectorDisclosedMask[s] = normRes.disclosedMask;
       statePop0[s] = sPop;
       stateEmp0[s] = sEmp;
-      stateMedianIncome[s] = finiteOr(st.median_income, nationMedianIncome);
+      stateUnemp0[s] = finiteOr(st.unemployment, unemp0);
+      stateMedianIncome0[s] = finiteOr(st.median_income, medianIncome0);
+      stateMedianRent0[s] = finiteOr(st.median_rent, medianRent0);
+      stateHomeValue0[s] = finiteOr(st.home_value, homeValue0);
+      stateRentBurden0[s] = finiteOr(
+        st.rent_burden,
+        (stateMedianRent0[s] * 12) / Math.max(1, stateMedianIncome0[s]),
+      );
+
+      // Baseline state sector jobs (mapping government -> public_admin)
+      const jobOff = s * N_SECTORS;
+      const stJobs = st.jobs || null;
+      for (let i = 0; i < N_SECTORS; i++) {
+        const k = SECTOR_KEYS[i];
+        const jobKey = k === "government" ? "public_admin" : k;
+        const jv = stJobs ? stJobs[jobKey] ?? stJobs[k] : null;
+        stateSectorJobs0[jobOff + i] = typeof jv === "number" && Number.isFinite(jv) && jv >= 0 ? jv : NaN;
+      }
 
       sumStatePop += sPop;
       sumStateEmp += sEmp;
@@ -300,28 +345,46 @@ export function buildBaseline({
     // Exact AK_HI residual across all 20 sectors: nation - sum49(states).
     let akHiGdpSum = 0;
     let akHiRawPc = 0;
+    let akHiMask = 0;
     const akOff = akHiIdx * N_SECTORS;
     for (let i = 0; i < N_SECTORS; i++) {
       const res = sectorGdp0[i] - sumStateSectorGdp[i];
       stateSectorGdp0[akOff + i] = res;
+      stateRawSectorGdp0[akOff + i] = res > 0 ? res : 0;
+      if (res > 0) akHiMask |= (1 << i);
       akHiGdpSum += res;
       akHiRawPc += res * sectorPriceCapWeight[i];
+      stateSectorJobs0[akOff + i] = NaN;
     }
     stateGdp0[akHiIdx] = akHiGdpSum;
+    stateSectorDisclosedMask[akHiIdx] = akHiMask;
     statePop0[akHiIdx] = Math.max(0, pop0 - sumStatePop);
     stateEmp0[akHiIdx] = Math.max(0, employed0 - sumStateEmp);
+    stateUnemp0[akHiIdx] = unemp0;
+    stateMedianIncome0[akHiIdx] = medianIncome0;
+    stateMedianRent0[akHiIdx] = medianRent0;
+    stateHomeValue0[akHiIdx] = homeValue0;
+    stateRentBurden0[akHiIdx] = rentBurden0;
     const akMeanPc = akHiGdpSum > 0 ? akHiRawPc / akHiGdpSum : nationalPriceCapWeight;
     stateRawPriceCapWeight[akHiIdx] = akMeanPc;
     statePriceCapWeight[akHiIdx] = akMeanPc / nationalPriceCapWeight;
 
-    // 2. Cities (524 CBSAs) with null-safe employment & yield preservation
+    // 2. Cities (524 CBSAs) with null-safe employment, yield & disclosure preservation
     const cityMeta = new Array(nCities);
     const cityById = new Map();
     const cityGdp0 = new Float64Array(nCities);
     const cityPop0 = new Float64Array(nCities);
     const cityEmp0 = new Float64Array(nCities);
     const cityHasEmployed = new Uint8Array(nCities);
+    const cityUnemp0 = new Float64Array(nCities);
+    const cityMedianIncome0 = new Float64Array(nCities);
+    const cityMedianRent0 = new Float64Array(nCities);
+    const cityHomeValue0 = new Float64Array(nCities);
+    const cityHasHomeValue = new Uint8Array(nCities);
+    const cityRentBurden0 = new Float64Array(nCities);
     const citySectorGdp0 = new Float64Array(nCities * N_SECTORS);
+    const cityRawSectorGdp0 = new Float64Array(nCities * N_SECTORS);
+    const citySectorDisclosedMask = new Uint32Array(nCities);
     const citySectorJobs0 = new Float64Array(nCities * N_SECTORS);
     const cityYields0 = new Float64Array(nCities * YIELD_KEYS.length);
     const cityYieldNullMask = new Uint8Array(nCities);
@@ -331,6 +394,7 @@ export function buildBaseline({
 
     const districtCities = districts?.cities || null;
     const gdpPerWorker0 = gdp0 / employed0;
+    let sumCityPop = 0;
 
     for (let c = 0; c < nCities; c++) {
       const city = cityList[c];
@@ -354,15 +418,37 @@ export function buildBaseline({
 
       const cGdp = finiteOr(city.gdp, 0);
       const cPop = finiteOr(city.population, 0);
-      cityGdp0[c] = normalizeSectorGdpVector(
+      const cNorm = normalizeSectorGdpVector(
         city.gdp_by_industry,
         cGdp,
         sectorGdpShares0,
         citySectorGdp0,
+        cityRawSectorGdp0,
         c * N_SECTORS,
       );
+      cityGdp0[c] = cNorm.gdp;
+      citySectorDisclosedMask[c] = cNorm.disclosedMask;
       cityPop0[c] = cPop;
+      sumCityPop += cPop;
       if (primaryStateIdx >= 0) stateCbsaGdp[primaryStateIdx] += cityGdp0[c];
+
+      const fallbackUnemp = primaryStateIdx >= 0 ? stateUnemp0[primaryStateIdx] : unemp0;
+      const fallbackInc = primaryStateIdx >= 0 ? stateMedianIncome0[primaryStateIdx] : medianIncome0;
+      const fallbackRent = primaryStateIdx >= 0 ? stateMedianRent0[primaryStateIdx] : medianRent0;
+      cityUnemp0[c] = finiteOr(city.unemployment, fallbackUnemp);
+      cityMedianIncome0[c] = finiteOr(city.median_income, fallbackInc);
+      cityMedianRent0[c] = finiteOr(city.median_rent, fallbackRent);
+      if (typeof city.home_value === "number" && Number.isFinite(city.home_value) && city.home_value > 0) {
+        cityHomeValue0[c] = city.home_value;
+        cityHasHomeValue[c] = 1;
+      } else {
+        cityHomeValue0[c] = NaN;
+        cityHasHomeValue[c] = 0;
+      }
+      cityRentBurden0[c] = finiteOr(
+        city.rent_burden,
+        (cityMedianRent0[c] * 12) / Math.max(1, cityMedianIncome0[c]),
+      );
 
       // Impute internal sim employment for null-employed micros (e.g. Palatka, Lake City,
       // Columbus MS, Eagle Pass) without mutating city objects or fabricating missing yields.
@@ -418,9 +504,11 @@ export function buildBaseline({
       cityPriceCapWeight[c] = meanPc / nationalPriceCapWeight;
     }
 
+    const ruralPop0 = Math.max(0, pop0 - sumCityPop);
+
     // 3. FAF5 merchandise trade exposure per zone, CBSA, state, and AK_HI
-    const tradeOpenCap = PARAMS_V1.trade_open_cap.value;
-    const gammaTilt = PARAMS_V1.regional_trade_tilt.value;
+    const tradeOpenCap = PARAMS_V2.trade_open_cap.value;
+    const gammaTilt = PARAMS_V2.regional_trade_tilt.value;
     const zones = Array.isArray(trade?.zones) ? trade.zones : [];
     const nZones = zones.length;
     const zoneMeta = new Array(nZones);
@@ -606,8 +694,8 @@ export function buildBaseline({
       counties,
       stateByAbbr,
       cityById,
-      stateMedianIncome,
-      nationMedianIncome,
+      stateMedianIncome0,
+      medianIncome0,
     );
 
     // Precompute worker-yield sector index lists from WORKER_YIELD_SECTORS.
@@ -626,14 +714,24 @@ export function buildBaseline({
       nZones,
       nCells,
       usCellCount,
+      ruralPop0,
       nationalPriceCapWeight,
       nationalMeanTradeOpen,
       stateMeta,
       stateByAbbr,
+      stateByFips,
       stateGdp0,
       statePop0,
       stateEmp0,
+      stateUnemp0,
+      stateMedianIncome0,
+      stateMedianRent0,
+      stateHomeValue0,
+      stateRentBurden0,
       stateSectorGdp0,
+      stateRawSectorGdp0,
+      stateSectorDisclosedMask,
+      stateSectorJobs0,
       statePriceCapWeight,
       stateRawPriceCapWeight,
       stateTradeOpen,
@@ -644,7 +742,15 @@ export function buildBaseline({
       cityPop0,
       cityEmp0,
       cityHasEmployed,
+      cityUnemp0,
+      cityMedianIncome0,
+      cityMedianRent0,
+      cityHomeValue0,
+      cityHasHomeValue,
+      cityRentBurden0,
       citySectorGdp0,
+      cityRawSectorGdp0,
+      citySectorDisclosedMask,
       citySectorJobs0,
       cityYields0,
       cityYieldNullMask,
@@ -670,8 +776,13 @@ export function buildBaseline({
     pop0,
     employed0,
     unemp0,
+    medianIncome0,
+    medianRent0,
+    homeValue0,
+    rentBurden0,
     sectorGdp0,
     sectorGdpShares0,
+    sectorJobs0,
     sectorJobShares0,
     sectorAlphaK,
     sectorImportInput,

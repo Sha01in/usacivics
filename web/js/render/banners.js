@@ -125,13 +125,21 @@ function smallCapRuns(name) {
   return runs;
 }
 
-const metrics = new Map(); // `${city.id}|${layout}` -> measured layout (fonts are fixed, so measure once)
+const metrics = new Map(); // `${city.id}|${layout}[|slot]` -> measured layout (fonts are fixed, so measure once)
 
-function measure(ctx, city, yields, nation, L, simView = null) {
+export function bannerMeasureKey(cityId, layoutName, slot = "") {
+  return `${cityId}|${layoutName}${slot ? `|${slot}` : ""}`;
+}
+
+export function bannerSpriteKey(cityId, layoutName, tiered, selected, scale, col, width, ptr, badge, slot = "") {
+  return `${cityId}|${layoutName}|${tiered ? 1 : 0}|${selected ? 1 : 0}|${scale}|${col.join(",")}|${width}|${ptr ?? ""}|${badge ? `${badge.label}|${badge.color}` : ""}${slot ? `|${slot}` : ""}`;
+}
+
+function measure(ctx, city, yields, nation, L, simView = null, slot = "") {
   const rev = simView?.rev ?? 0;
-  const key = `${city.id}|${L.name}`;
+  const key = bannerMeasureKey(city.id, L.name, slot);
   let m = metrics.get(key);
-  if (m && m.nation === nation && m.yields === yields && m.rev === rev && m.cityRef === city.name + city.population) return m;
+  if (m && m.nation === nation && m.yields === yields && m.rev === rev && m.simView === simView && m.cityRef === city.name + city.population) return m;
   const proj = simView?.city?.(city) || null;
   const popVal = proj?.population ?? city.population;
   const cityYields = proj?.yields ?? city.yields;
@@ -166,7 +174,7 @@ function measure(ctx, city, yields, nation, L, simView = null) {
   const tierW = parts.length ? Math.ceil(yieldsW + 18) : 0;
   m = {
     runs, nameW, capital, pop, popW, chevW, capW, parts, yieldsW, tierW, spec, specW, plateW,
-    growth, growthTxt, growthW, nation, yields, rev, cityRef: city.name + city.population,
+    growth, growthTxt, growthW, nation, yields, rev, simView, cityRef: city.name + city.population,
   };
   metrics.set(key, m);
   return m;
@@ -599,6 +607,7 @@ export function drawBanners(ctx, cam, w, state, yields, nation = state.nation) {
   // Horizontal room for plates: the screen, or state.bannerBounds {x0, x1} (css px) beside an open dock.
   const bx0 = state.bannerBounds?.x0 ?? 0, bx1 = state.bannerBounds?.x1 ?? cam.w;
   const badges = state.cityBadges || null; // Map id → {label, color}: the city-type tab on tiered banners
+  const compare = state.compare || null;
   const blocked = (r) => placed.some((p) => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
   let shown = 0, tiers = 0;
 
@@ -614,7 +623,10 @@ export function drawBanners(ctx, cam, w, state, yields, nation = state.nation) {
     if (sx < -200 || sy < -80 || sx > cam.w + 200 || sy > cam.h + 100) continue;
 
     const focused = focus == null || inFocus(focus, city, sel);
-    const m = measure(ctx, city, yields, nation, L, state.simView || null);
+    const isB = !!(compare && Number.isFinite(compare.x) && sx >= compare.x);
+    const simView = isB ? (compare.simView || null) : (state.simView || null);
+    const slot = isB ? "B" : "";
+    const m = measure(ctx, city, yields, nation, L, simView, slot);
     // the yield tier: the selected and hovered cities, then the biggest few in view (or the focus cities)
     const tierOk = pinned || city === hov || (focus != null ? focused : tiers < tierMax);
     let tiered = showYields && m.parts.length > 0 && tierOk;
@@ -653,11 +665,12 @@ export function drawBanners(ctx, cam, w, state, yields, nation = state.nation) {
 
     const col = w.stateColor[w.raw.owner[city.cell]] || [190, 190, 190];
     const selected = sel === city;
-    const dimmed = !selected && w.dim && w.dim[city.cell];
+    const dim = isB ? (compare.dim ?? null) : w.dim;
+    const dimmed = !selected && dim && dim[city.cell];
     const alpha = Math.min(focused || city === hov ? 1 : FOCUS_FADE, dimmed ? 0.5 : 1);
     const badge = tab ? badge0 : null;
     const flags = { selected, showYields: tiered, ptr, badge };
-    const key = `${city.id}|${L.name}|${tiered ? 1 : 0}|${selected ? 1 : 0}|${scale}|${col.join(",")}|${width}|${ptr ?? ""}|${badge ? `${badge.label}|${badge.color}` : ""}`;
+    const key = bannerSpriteKey(city.id, L.name, tiered, selected, scale, col, width, ptr, badge, slot);
     const sp = bannerSprite(key, m, L, col, width, height, scale, flags);
     if (alpha < 1) ctx.globalAlpha = alpha;
     if (sp) {

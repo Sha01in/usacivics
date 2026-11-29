@@ -1,0 +1,857 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { installPlaceCard, resolveStateIndexByFips } from "../../web/js/ext/econSim/placeCard.js";
+import { registerMapCues, prosperityBucketColor, portThroughputRatio } from "../../web/js/ext/econSim/mapCues.js";
+import { buildCityModel, applySimToModel, placeDistricts } from "../../web/js/ext/cityView/model.js";
+import { edgePath, fillPath, districtSectorDelta, plaqueText } from "../../web/js/ext/cityView/mapLayer.js";
+import { render, updateSim } from "../../web/js/ext/cityView/screen.js";
+import { prepareWorld } from "../../web/js/world.js";
+
+// --- minimal DOM & Canvas2D test harnesses (zero npm, Node ESM) ----------------------------------------------------
+
+class MiniEl {
+  constructor(tag, ownerDocument = null) {
+    this.tagName = String(tag).toUpperCase();
+    this.ownerDocument = ownerDocument;
+    this.children = [];
+    this.parentNode = null;
+    this.className = "";
+    this.dataset = {};
+    this.attrs = {};
+    this.style = { setProperty(k, v) { this[k] = v; } };
+    this.hidden = false;
+    this.scrollTop = 0;
+    this.clientHeight = 400;
+    this.scrollHeight = 800;
+    this.offsetTop = 0;
+    this.offsetHeight = 32;
+    this.open = false;
+    this._text = "";
+    this._html = "";
+    this._listeners = new Map();
+    const self = this;
+    this.classList = {
+      add(...cs) {
+        const set = new Set(self.className.split(/\s+/).filter(Boolean));
+        for (const c of cs) set.add(c);
+        self.className = [...set].join(" ");
+      },
+      remove(...cs) {
+        const set = new Set(self.className.split(/\s+/).filter(Boolean));
+        for (const c of cs) set.delete(c);
+        self.className = [...set].join(" ");
+      },
+      toggle(c, force) {
+        const set = new Set(self.className.split(/\s+/).filter(Boolean));
+        const on = force !== undefined ? !!force : !set.has(c);
+        if (on) set.add(c); else set.delete(c);
+        self.className = [...set].join(" ");
+        return on;
+      },
+      contains(c) {
+        return self.className.split(/\s+/).filter(Boolean).includes(c);
+      },
+    };
+  }
+  get textContent() {
+    if (this.children.length) return this.children.map((c) => c.textContent).join("");
+    return this._text;
+  }
+  set textContent(v) {
+    this._text = String(v ?? "");
+    this.children = [];
+  }
+  get innerHTML() {
+    if (this.children.length) return this.children.map((c) => c.innerHTML || c.textContent).join("");
+    return this._html || this._text;
+  }
+  set innerHTML(v) {
+    this._html = String(v ?? "");
+    this._text = this._html;
+    this.children = [];
+  }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.children.indexOf(this);
+    return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+  }
+  get isConnected() { return true; }
+  appendChild(child) {
+    if (child.parentNode) child.remove();
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+  insertBefore(child, ref) {
+    if (child.parentNode) child.remove();
+    child.parentNode = this;
+    const idx = ref ? this.children.indexOf(ref) : -1;
+    if (idx >= 0) this.children.splice(idx, 0, child);
+    else this.children.push(child);
+    return child;
+  }
+  insertAdjacentElement(pos, el) {
+    if (pos === "afterend" && this.parentNode) {
+      return this.parentNode.insertBefore(el, this.nextSibling);
+    }
+    return this.appendChild(el);
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const i = this.parentNode.children.indexOf(this);
+    if (i >= 0) this.parentNode.children.splice(i, 1);
+    this.parentNode = null;
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  addEventListener(type, fn) {
+    if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+    this._listeners.get(type).add(fn);
+  }
+  removeEventListener(type, fn) {
+    this._listeners.get(type)?.delete(fn);
+  }
+  dispatchEvent(ev) {
+    const set = this._listeners.get(ev.type);
+    if (set) for (const fn of [...set]) fn(ev);
+    return true;
+  }
+  matches(sel) {
+    for (const part of sel.split(",").map((s) => s.trim())) {
+      if (part.startsWith(".")) {
+        const cls = part.slice(1).split(".");
+        if (cls.every((c) => this.classList.contains(c))) return true;
+      } else if (part.startsWith("[") && part.endsWith("]")) {
+        const attr = part.slice(1, -1);
+        if (attr in this.attrs) return true;
+      } else if (part.toUpperCase() === this.tagName) {
+        return true;
+      }
+    }
+    return false;
+  }
+  querySelector(sel) {
+    const stack = [...this.children];
+    while (stack.length) {
+      const node = stack.shift();
+      if (node.matches(sel)) return node;
+      stack.unshift(...node.children);
+    }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (n) => {
+      for (const c of n.children) {
+        if (c.matches(sel)) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+}
+
+function makeMiniDoc() {
+  const byId = new Map();
+  const doc = {
+    head: null,
+    createElement(tag) { return new MiniEl(tag, doc); },
+    getElementById(id) { return byId.get(id) || null; },
+    _register(id, el) { byId.set(id, el); return el; },
+  };
+  return doc;
+}
+
+function makeEmitter() {
+  const listeners = new Map();
+  return {
+    on(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+      return () => listeners.get(type)?.delete(fn);
+    },
+    emit(type, payload) {
+      const set = listeners.get(type);
+      if (set) for (const fn of [...set]) fn(payload);
+    },
+  };
+}
+
+function makeRecorderCtx() {
+  const ops = [];
+  const ctx = {
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    lineJoin: "miter",
+    lineCap: "butt",
+    font: "",
+    textAlign: "left",
+    textBaseline: "alphabetic",
+    globalAlpha: 1,
+    save() { ops.push({ op: "save" }); },
+    restore() { ops.push({ op: "restore" }); },
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    arc(x, y, r, a0, a1) { ops.push({ op: "arc", x, y, r, a0, a1 }); },
+    arcTo() {},
+    clip() { ops.push({ op: "clip" }); },
+    fill(arg) { ops.push({ op: "fill", style: ctx.fillStyle, hasPath: !!arg }); },
+    stroke(arg) { ops.push({ op: "stroke", style: ctx.strokeStyle, lw: ctx.lineWidth, hasPath: !!arg }); },
+    fillText(text, x, y) { ops.push({ op: "fillText", text, x, y, style: ctx.fillStyle }); },
+    measureText: (t) => ({ width: String(t).length * 6 }),
+  };
+  return { ctx, ops };
+}
+
+// --- 1. placeCard.js tests -----------------------------------------------------------------------------------------
+
+test("placeCard.js: Explore zero-op, sim card creation + in-place patch preserving scrollTop, null masking, and cleanup", () => {
+  const doc = makeMiniDoc();
+  const panel = doc._register("city-panel", doc.createElement("aside"));
+  panel.dataset.kind = "city";
+  const head = doc.createElement("div");
+  head.className = "cp-head";
+  const baseSec = doc.createElement("section");
+  baseSec.className = "cp-section";
+  panel.appendChild(head);
+  panel.appendChild(baseSec);
+
+  const city = { id: "35620", name: "New York", population: 19_000_000, employed: null };
+  const emitter = makeEmitter();
+  const app = {
+    ...emitter,
+    panels: { element: panel },
+    state: { selectedCity: city, selectedState: null, simView: null, compare: null },
+    data: { states: [], cities: [city] },
+    w: { raw: { states: [] } },
+  };
+
+  const dispose = installPlaceCard(app);
+  try {
+    // Explore mode: panel:render must NOT insert .es-place
+    panel.dispatchEvent({ type: "panel:render", detail: { type: "city", data: { kind: "city" }, el: panel } });
+    assert.equal(panel.querySelector(".es-place"), null, "Explore mode must never insert .es-place");
+
+    // Turn 3: Nordic Model active (with null employed + 1 undisclosed huge sector + 4 disclosed sectors)
+    const sim1 = {
+      rev: 3,
+      year: 2028,
+      presetId: "nordic_model",
+      presetLabel: "Nordic Model",
+      rulesCount: 2,
+      cityMicro: () => ({
+        gdp: 2.3e12,
+        gdpVsSq: 0.042,
+        population: 19_100_000,
+        employed: null, // must mask to "–"
+        unemployment: 0.041,
+        median_income: 96000,
+        median_rent: 2150,
+        home_value: 680000,
+        rent_burden: 0.27,
+        net_migration: -18000,
+        net_migration_rate: -0.001,
+        shortage: 0.08,
+        vsSq: {
+          gdp: 0.042,
+          population: 0.005,
+          median_income: 0.031,
+          median_rent: -0.022,
+          home_value: 0.015,
+          unemploymentPp: -0.004,
+          rentBurdenPp: -0.008,
+        },
+        sectors: [
+          { key: "mining", gdp: 1e9, gdpVsSq: 0.99, disclosed: false }, // withheld -> MUST be excluded!
+          { key: "manufacturing", gdp: 1e11, gdpVsSq: -0.064, disclosed: true },
+          { key: "finance", gdp: 5e11, gdpVsSq: 0.052, disclosed: true },
+          { key: "health", gdp: 2e11, gdpVsSq: 0.038, disclosed: true },
+          { key: "retail", gdp: 1e11, gdpVsSq: 0.011, disclosed: true },
+        ],
+      }),
+      nationMicro: () => ({ gdp: 31e12 }),
+    };
+
+    app.state.simView = sim1;
+    panel.dispatchEvent({ type: "panel:render", detail: { type: "city", data: { kind: "city" }, el: panel } });
+
+    const card1 = panel.querySelector(".es-place");
+    assert.ok(card1, "sim mode must insert .es-place");
+    assert.equal(panel.children[1], card1, ".es-place must sit directly under .cp-head");
+    assert.equal(card1._esRefs.title.textContent, "Simulated · 2028 · Nordic Model");
+    assert.ok(card1._esRefs.sub.textContent.includes("Custom Rules (2)"));
+    assert.equal(card1._esRefs.chipGdp.textContent, "+4.2% vs SQ");
+    assert.equal(card1._esRefs.chipShortage.textContent, "Shortage 8%");
+    assert.equal(card1._esRefs.chipShortage.hidden, false);
+    assert.equal(card1._esRefs.chipMig.textContent, "Net mig −18K/yr");
+    assert.equal(card1._esRefs.stats.employed.b.textContent, "–", "null employed must mask to –");
+    assert.equal(card1._esRefs.movers[0].name.textContent, "Manufacturing", "top disclosed mover sorted by |gdpVsSq|");
+    assert.equal(card1._esRefs.movers[1].name.textContent, "Finance");
+    assert.equal(card1._esRefs.movers[2].name.textContent, "Health care");
+    assert.ok(!card1.textContent.includes("Mining"), "undisclosed sector must never appear in movers");
+
+    // Simulate user scrolling down, then stepping to Turn 6 during Play -> MUST patch in place!
+    panel.scrollTop = 240;
+    app.state.simView = {
+      ...sim1,
+      rev: 6,
+      year: 2031,
+      presetId: "tariff_wall",
+      presetLabel: "Tariff Wall",
+      rulesCount: 0,
+      cityMicro: () => ({
+        ...sim1.cityMicro(),
+        gdpVsSq: -0.055,
+        shortage: 0.22,
+        vsSq: { ...sim1.cityMicro().vsSq, gdp: -0.055 },
+      }),
+    };
+    app.emit("sim", app.state.simView);
+
+    const card2 = panel.querySelector(".es-place");
+    assert.equal(card2, card1, "in-place patch must reuse the exact same .es-place DOM node");
+    assert.equal(panel.scrollTop, 240, "in-place patch must NEVER reset panel.scrollTop");
+    assert.equal(card2._esRefs.title.textContent, "Simulated · 2031 · Tariff Wall");
+    assert.equal(card2._esRefs.chipGdp.textContent, "−5.5% vs SQ");
+    assert.equal(card2._esRefs.chipShortage.textContent, "Shortage 22%");
+    assert.ok(card2._esRefs.chipShortage.className.includes("es-chip-danger"));
+
+    // Split View compare mode -> switches cleanly to two-column A vs B card
+    app.state.compare = {
+      x: 520,
+      presetId: "free_market",
+      label: "Free Market",
+      simView: {
+        rev: 6,
+        year: 2031,
+        presetId: "free_market",
+        presetLabel: "Free Market",
+        cityMicro: () => ({
+          ...sim1.cityMicro(),
+          gdpVsSq: 0.033,
+          shortage: 0,
+          vsSq: { ...sim1.cityMicro().vsSq, gdp: 0.033 },
+        }),
+      },
+    };
+    app.emit("compare", app.state.compare);
+    const cmpCard = panel.querySelector(".es-place");
+    assert.equal(cmpCard.dataset.mode, "compare");
+    assert.equal(cmpCard._esRefs.colA.textContent, "A: Tariff Wall");
+    assert.equal(cmpCard._esRefs.colB.textContent, "B: Free Market");
+    assert.equal(cmpCard._esRefs.rows.gdpVsSq.valA.textContent, "−5.5%");
+    assert.equal(cmpCard._esRefs.rows.gdpVsSq.valB.textContent, "+3.3%");
+
+    // Closing sim removes .es-place cleanly (Explore restored)
+    app.state.compare = null;
+    app.state.simView = null;
+    app.emit("sim", null);
+    assert.equal(panel.querySelector(".es-place"), null, "closing sim must remove .es-place");
+  } finally {
+    dispose();
+  }
+});
+
+test("placeCard.js: resolves state index strictly by FIPS even when array indices are misaligned", () => {
+  const doc = makeMiniDoc();
+  const panel = doc._register("city-panel", doc.createElement("aside"));
+  panel.dataset.kind = "state";
+  const head = doc.createElement("div");
+  head.className = "cp-head";
+  panel.appendChild(head);
+
+  const queriedIdx = [];
+  const emitter = makeEmitter();
+  const app = {
+    ...emitter,
+    panels: { element: panel },
+    w: { raw: { states: [{ fips: "06", abbr: "CA", name: "California" }, { fips: "48", abbr: "TX", name: "Texas" }] } },
+    data: {
+      states: [
+        { fips: "48", abbr: "TX", name: "Texas" },
+        { fips: "36", abbr: "NY", name: "New York" },
+        { fips: "06", abbr: "CA", name: "California" }, // intentionally misaligned at index 2!
+      ],
+    },
+    state: {
+      selectedCity: null,
+      selectedState: 0, // world.states index 0 is CA (FIPS 06)
+      simView: {
+        rev: 2,
+        year: 2027,
+        presetId: "nordic_model",
+        presetLabel: "Nordic Model",
+        regional: {
+          states: [
+            { fips: "48", abbr: "TX" },
+            { fips: "36", abbr: "NY" },
+            { fips: "06", abbr: "CA" },
+          ],
+        },
+        stateMicro(idx) {
+          queriedIdx.push(idx);
+          return { gdp: 4.1e12, gdpVsSq: 0.025, population: 39_000_000, employed: 18_500_000, unemployment: 0.048, median_income: 95000, median_rent: 2100, home_value: 760000, rent_burden: 0.27, shortage: 0, net_migration: 12000, net_migration_rate: 0.0003, vsSq: { gdp: 0.025 }, sectors: [] };
+        },
+      },
+    },
+  };
+
+  assert.equal(resolveStateIndexByFips(app, { data: { sub: "CA · FIPS 06" } }), 2);
+  const dispose = installPlaceCard(app);
+  try {
+    panel.dispatchEvent({ type: "panel:render", detail: { type: "state", data: { fips: "06", sub: "CA · FIPS 06" }, el: panel } });
+    assert.equal(queriedIdx.at(-1), 2, "stateMicro must be called with FIPS-matched index 2, not raw index 0");
+    assert.ok(panel.querySelector(".es-place"), "state card must render .es-place");
+  } finally {
+    dispose();
+  }
+});
+
+// --- 2. mapCues.js tests -------------------------------------------------------------------------------------------
+
+test("mapCues.js: pure helpers, zero draws when simView==null, all 4 cues draw & respect opts.simView", () => {
+  assert.equal(prosperityBucketColor(0.09), "#2dd4bf");
+  assert.equal(prosperityBucketColor(0.04), "#4ecdc4");
+  assert.equal(prosperityBucketColor(0.015), "#78bfb2");
+  assert.equal(prosperityBucketColor(0.005), null);
+  assert.equal(prosperityBucketColor(-0.02), "#d8967c");
+  assert.equal(prosperityBucketColor(-0.05), "#e47864");
+  assert.equal(prosperityBucketColor(-0.12), "#e04f47");
+
+  const port = { foreign: 100, imports: 60, exports: 40, rank: 1, x: 20, y: 20 };
+  assert.ok(Math.abs(portThroughputRatio(port, 0.5, 1.0) - 0.7) < 1e-12);
+  assert.equal(portThroughputRatio({ foreign: 0, imports: 10, exports: 10 }, 0.5, 1.0), null);
+  assert.equal(portThroughputRatio({ foreign: 100, imports: null, exports: 40 }, 0.5, 1.0), null);
+
+  const prevPath2D = globalThis.Path2D;
+  if (typeof globalThis.Path2D === "undefined") {
+    globalThis.Path2D = class { moveTo() {} lineTo() {} closePath() {} };
+  }
+
+  try {
+    const rawWorld = {
+      width: 200,
+      height: 200,
+      grid: { radius: 20, cols: 3, rows: 3 },
+      owner: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      elev: new Array(9).fill(100),
+      water: new Array(9).fill(0),
+      relief: new Array(9).fill(0),
+      cover: new Array(9).fill(9),
+      rivers: [],
+      states: [{ abbr: "AA", fips: "01", name: "Testia" }],
+    };
+    const city = { id: "c1", name: "Metro One", cell: 4, footprint: [3, 4, 5], population: 2_000_000 };
+    const w = prepareWorld(rawWorld, [city]);
+
+    const registered = [];
+    const app = {
+      w,
+      state: { cities: [city], simView: null, compare: null },
+      data: { cities: [city], infrastructure: { ports: [port] } },
+      registerStaticLayer(l) {
+        registered.push(l);
+        return () => {
+          const i = registered.indexOf(l);
+          if (i >= 0) registered.splice(i, 1);
+        };
+      },
+    };
+
+    const cleanup = registerMapCues(app);
+    assert.equal(registered.length, 4);
+    assert.deepEqual(registered.map((l) => l.z), [59, 61, 65.5, 66]);
+
+    const vp = { x0: -50, y0: -50, x1: 200, y1: 200, s: 1.8, dpr: 1 };
+    const mkOpts = (sv) => ({
+      Rpx: 36,
+      s: 1.8,
+      dpr: 1,
+      simView: sv,
+      screen() {},
+      world() {},
+      toScreen: (x, y) => [(x - vp.x0) * vp.s, (y - vp.y0) * vp.s],
+    });
+
+    // When simView == null: visible() is false and draw() emits ZERO canvas calls
+    for (const l of registered) {
+      assert.equal(l.visible(), false, `${l.id} must be invisible in Explore`);
+      const { ctx, ops } = makeRecorderCtx();
+      l.draw(ctx, vp, w, mkOpts(null));
+      assert.equal(ops.length, 0, `${l.id} must emit 0 draw calls when simView == null`);
+    }
+
+    // Active Regime A (prosperous + port contraction + inflow migration) vs Split View B (distressed + shortage hatch + outflow)
+    const simA = {
+      rev: 5,
+      national: { importsHat: 0.6, exportsHat: 0.85 },
+      city: () => ({ gdpVsSq: 0.09, shortage: 0 }),
+      cityMicro: () => ({ gdpVsSq: 0.09, shortage: 0, net_migration_rate: 0.012 }),
+    };
+    const simB = {
+      rev: 5,
+      national: { importsHat: 0.999, exportsHat: 1.001 }, // within 1% -> no port ring!
+      city: () => ({ gdpVsSq: -0.14, shortage: 0.25 }),
+      cityMicro: () => ({ gdpVsSq: -0.14, shortage: 0.25, net_migration_rate: -0.008 }),
+    };
+    app.state.simView = simA;
+    for (const l of registered) assert.equal(l.visible(), true);
+
+    // Pass A (opts.simView = simA)
+    const recA = makeRecorderCtx();
+    registered[0].draw(recA.ctx, vp, w, mkOpts(simA)); // footprint border
+    assert.ok(recA.ops.some((o) => o.op === "stroke" && o.style === "#2dd4bf"), "prosperous metro draws teal border");
+
+    const recPortA = makeRecorderCtx();
+    registered[2].draw(recPortA.ctx, vp, w, mkOpts(simA)); // port throughput ring + label at Rpx=36
+    assert.ok(recPortA.ops.some((o) => o.op === "arc"), "port throughput ring draws arc");
+    assert.ok(recPortA.ops.some((o) => o.op === "fillText" && o.text === "−30% vs '25"), "port ring draws exact −30% vs '25 label");
+
+    const recMigA = makeRecorderCtx();
+    registered[3].draw(recMigA.ctx, vp, w, mkOpts(simA)); // migration chevron
+    assert.ok(recMigA.ops.some((o) => o.op === "fill" && o.style === "#7fe8c6"), "inflow migration draws teal chevron");
+
+    // Pass B (opts.simView = simB, even while app.state.simView === simA!)
+    const recBorderB = makeRecorderCtx();
+    registered[0].draw(recBorderB.ctx, vp, w, mkOpts(simB));
+    assert.ok(recBorderB.ops.some((o) => o.op === "stroke" && o.style === "#e04f47"), "B pass must respect opts.simView (deep crimson border)");
+
+    const recDistressB = makeRecorderCtx();
+    registered[1].draw(recDistressB.ctx, vp, w, mkOpts(simB));
+    assert.ok(recDistressB.ops.some((o) => o.op === "fill" && String(o.style).startsWith("rgba(14, 12, 18")), "distress dark wash draws");
+    assert.ok(recDistressB.ops.some((o) => o.op === "clip") && recDistressB.ops.some((o) => o.op === "stroke" && String(o.style).startsWith("rgba(235, 118, 92")), "shortage >= 15% draws clipped 45° hatch");
+
+    const recPortB = makeRecorderCtx();
+    registered[2].draw(recPortB.ctx, vp, w, mkOpts(simB));
+    assert.equal(recPortB.ops.length, 0, "port within 1% of baseline must draw nothing");
+
+    const recMigB = makeRecorderCtx();
+    registered[3].draw(recMigB.ctx, vp, w, mkOpts(simB));
+    assert.ok(recMigB.ops.some((o) => o.op === "fill" && o.style === "#f28b74"), "outflow migration draws coral chevron");
+
+    cleanup();
+    assert.equal(registered.length, 0, "cleanup must unregister all 4 static layers");
+  } finally {
+    globalThis.Path2D = prevPath2D;
+  }
+});
+
+test("mapCues.js: port callout collision culling emits 1 pill for co-located ports (largest tonnage wins) and keeps separated ports", () => {
+  const prevPath2D = globalThis.Path2D;
+  if (typeof globalThis.Path2D === "undefined") {
+    globalThis.Path2D = class { moveTo() {} lineTo() {} closePath() {} };
+  }
+  try {
+    const rawWorld = {
+      width: 240,
+      height: 240,
+      grid: { radius: 20, cols: 3, rows: 3 },
+      owner: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      elev: new Array(9).fill(100),
+      water: new Array(9).fill(0),
+      relief: new Array(9).fill(0),
+      cover: new Array(9).fill(9),
+      rivers: [],
+      states: [{ abbr: "TX", fips: "48", name: "Texas" }],
+    };
+    const w = prepareWorld(rawWorld, []);
+    // Put smaller port BEFORE larger port at the exact same coordinates to prove foreign-tonnage sorting!
+    const portSmall = { name: "Texas City", foreign: 50, imports: 50, exports: 0, rank: 8, x: 20, y: 20 };
+    const portBig = { name: "Houston", foreign: 500, imports: 300, exports: 200, rank: 1, x: 20, y: 20 };
+    const portFar = { name: "Corpus Christi", foreign: 180, imports: 36, exports: 144, rank: 5, x: 160, y: 150 };
+
+    const registered = [];
+    const simView = {
+      rev: 9,
+      national: { importsHat: 0.5, exportsHat: 1.0 },
+      city: () => null,
+      cityMicro: () => null,
+    };
+    const app = {
+      w,
+      state: { cities: [], simView, compare: null },
+      data: { cities: [], infrastructure: { ports: [portSmall, portBig] } },
+      registerStaticLayer(l) {
+        registered.push(l);
+        return () => {
+          const i = registered.indexOf(l);
+          if (i >= 0) registered.splice(i, 1);
+        };
+      },
+    };
+
+    const cleanup = registerMapCues(app);
+    const vp = { x0: -40, y0: -40, x1: 240, y1: 240, s: 1.8, dpr: 1 };
+    const opts = {
+      Rpx: 36,
+      s: 1.8,
+      dpr: 1,
+      simView,
+      screen() {},
+      world() {},
+      toScreen: (x, y) => [(x - vp.x0) * vp.s, (y - vp.y0) * vp.s],
+    };
+
+    // Two co-located ports -> exactly 1 pill emitted, strictly the larger foreign-tonnage port (−30% vs '25, not −50%)!
+    const rec2 = makeRecorderCtx();
+    registered[2].draw(rec2.ctx, vp, w, opts);
+    const texts2 = rec2.ops.filter((o) => o.op === "fillText").map((o) => o.text);
+    assert.deepEqual(texts2, ["−30% vs '25"], "co-located ports must emit 1 culled pill for largest foreign tonnage");
+    assert.equal(app.data.infrastructure.ports[0], portSmall, "mapCues must never mutate app.data.infrastructure.ports order");
+
+    // Adding a well-separated third port emits 2 total pills (Houston + Corpus Christi −10% vs '25)
+    app.data.infrastructure.ports = [portSmall, portBig, portFar];
+    const rec3 = makeRecorderCtx();
+    registered[2].draw(rec3.ctx, vp, w, opts);
+    const texts3 = rec3.ops.filter((o) => o.op === "fillText").map((o) => o.text);
+    assert.deepEqual(texts3, ["−30% vs '25", "−10% vs '25"], "separated ports must not be culled");
+
+    cleanup();
+  } finally {
+    globalThis.Path2D = prevPath2D;
+  }
+});
+
+// --- 3. cityView/model.js, mapLayer.js & screen.js live projection tests -------------------------------------------
+
+test("cityView/model.js & mapLayer.js: live sim micro projection preserves baseline identity, masks nulls/withheld, and never mutates app.data", () => {
+  const rawWorld = {
+    width: 120,
+    height: 120,
+    grid: { radius: 20, cols: 2, rows: 2 },
+    owner: [0, 0, 0, 0],
+    elev: [100, 100, 100, 100],
+    water: [0, 0, 0, 0],
+    relief: [0, 0, 0, 0],
+    cover: [9, 9, 9, 9],
+    rivers: [],
+    states: [{ abbr: "MA", fips: "25", name: "Massachusetts" }],
+  };
+  const city = {
+    id: "14460",
+    name: "Boston",
+    full: "Boston-Cambridge-Newton, MA-NH",
+    cell: 0,
+    footprint: [0, 1, 2],
+    states: ["MA"],
+    population: 4_900_000,
+    employed: null, // test null-employed micro preservation!
+    unemployment: 0.036,
+    median_income: 105_000,
+    median_rent: 2_200,
+    home_value: 640_000,
+    rent_burden: 0.26,
+    gdp: 600_000_000_000,
+    gdp_year: 2023,
+    gdp_by_industry: {
+      professional: 150_000_000_000,
+      manufacturing: 60_000_000_000,
+      mining: null, // BEA-withheld in baseline
+    },
+    gdp_undisclosed: 20_000_000_000,
+    jobs: { professional: 500_000, manufacturing: 200_000 },
+    yields: { food: 10_000, production: 250_000, gold: 600_000_000_000, science: 500_000, culture: 80_000 },
+    ranks: { population: 11, gdp: 9 },
+    peers: [],
+    counties: [],
+  };
+  const nation = {
+    vintage: "ACS 2025",
+    gdp_vintage: "BEA 2023",
+    yields: [{ key: "gold", label: "Gold", unit: "usd", color: "#f2c94c" }],
+    industries: { professional: "Professional services", manufacturing: "Manufacturing", mining: "Mining" },
+    nation: {
+      population: 340_000_000,
+      employed: 162_000_000,
+      unemployment: 0.041,
+      median_income: 80_000,
+      median_rent: 1_500,
+      home_value: 360_000,
+      rent_burden: 0.24,
+      gdp: 30_000_000_000_000,
+      gdp_by_industry: { professional: 4e12, manufacturing: 3e12, mining: 0.5e12 },
+      jobs: { professional: 20e6, manufacturing: 15e6 },
+    },
+  };
+  const w = prepareWorld(rawWorld, [city]);
+  const app = {
+    w,
+    state: { simView: null },
+    cityById: new Map([[city.id, city]]),
+    data: { nation, cities: [city], states: [{ name: "Massachusetts", abbr: "MA" }], resources: null, lenses: null },
+  };
+
+  const snapCity = JSON.stringify(city);
+  const snapNation = JSON.stringify(nation);
+
+  const simView = {
+    rev: 4,
+    turn: 6,
+    year: 2031,
+    presetId: "nordic_model",
+    presetLabel: "Nordic Model",
+    cityMicro: () => ({
+      gdp: 660_000_000_000,
+      gdpVsSq: 0.054,
+      population: 5_020_000,
+      employed: 2_500_000, // imputed value from baseline must stay masked to null because city.employed === null!
+      unemployment: 0.032,
+      median_income: 114_000,
+      median_rent: 2_120,
+      home_value: 660_000,
+      rent_burden: 0.23,
+      net_migration: 14_000,
+      net_migration_rate: 0.0028,
+      shortage: 0.04,
+      vsSq: { gdp: 0.054, population: 0.012, median_income: 0.048, median_rent: -0.025, home_value: 0.018, unemploymentPp: -0.004, rentBurdenPp: -0.011 },
+      sectors: [
+        { key: "professional", gdp: 175_000_000_000, gdpVsSq: 0.068, jobs: 540_000, disclosed: true },
+        { key: "manufacturing", gdp: 55_000_000_000, gdpVsSq: -0.032, jobs: 185_000, disclosed: true },
+        { key: "mining", gdp: 5_000_000_000, gdpVsSq: 0.12, jobs: 5_000, disclosed: false },
+      ],
+      yields: { food: 10_200, production: 240_000, gold: 660_000_000_000, science: 540_000, culture: 83_000 },
+    }),
+    nationMicro: () => ({
+      year: 2031,
+      gdp: 33_000_000_000_000,
+      population: 350_000_000,
+      employed: 168_000_000,
+      unemployment: 0.038,
+      median_income: 86_000,
+      median_rent: 1_540,
+      home_value: 380_000,
+      rent_burden: 0.23,
+      sectors: [
+        { key: "professional", gdp: 4.5e12, jobs: 22e6 },
+        { key: "manufacturing", gdp: 3.1e12, jobs: 14.8e6 },
+      ],
+    }),
+  };
+
+  const m = buildCityModel(app, city, simView);
+  assert.equal(m.city, city, "m.city MUST stay the exact baseline identity reference");
+  assert.equal(m.liveCity.gdp, 660_000_000_000);
+  assert.equal(m.liveCity.population, 5_020_000);
+  assert.equal(m.liveCity.employed, null, "null baseline employed must stay masked to null in liveCity");
+  assert.equal(m.liveNation.nation.gdp, 33_000_000_000_000, "liveNation must reflect nationMicro for sim-to-sim ratios");
+  assert.equal(m.liveCity.gdp_by_industry.mining, null, "BEA-withheld sector must stay null");
+  assert.ok(m.gdpInds.some((r) => r.undisclosed), "BEA undisclosed row must be preserved");
+  const profRow = m.gdpInds.find((r) => r.key === "professional");
+  assert.equal(profRow.value, 175_000_000_000);
+  assert.equal(profRow.gdpVsSq, 0.068);
+
+  // Zero mutation of app.data!
+  assert.equal(JSON.stringify(city), snapCity, "city in app.data must NEVER be mutated");
+  assert.equal(JSON.stringify(nation), snapNation, "nation in app.data must NEVER be mutated");
+
+  // MapLayer plaque delta chips & single plaqueText helper
+  const campusDelta = districtSectorDelta({ id: "campus" }, simView, city, m.sim.sectorMap);
+  assert.ok(Math.abs(campusDelta - 0.068) < 1e-9);
+  assert.equal(plaqueText({ short: "Campus", lq: 2.1 }, campusDelta).full, "Campus ×2.1 ▲6.8%");
+  assert.equal(plaqueText({ short: "Campus", lq: 2.1 }, null).full, "Campus ×2.1");
+  assert.equal(districtSectorDelta({ id: "encampment" }, simView, city, m.sim.sectorMap), null, "encampment gets no market chip");
+
+  // In-place applySimToModel(m, null) preserves placed districts & restores exact baseline!
+  placeDistricts(m, [{ id: "campus", short: "Campus", mapLq: 2.1, color: "#2b4f8a", icon: "y-science" }]);
+  assert.equal(m.placed.length, 1);
+  applySimToModel(m, null);
+  assert.equal(m.sim, null);
+  assert.equal(m.liveCity, city);
+  assert.equal(m.liveNation, nation);
+  assert.equal(m.placed.length, 1, "applySimToModel must preserve placed districts in place");
+
+  // Also check mapLayer.js exports edgePath & fillPath cleanly
+  assert.equal(typeof edgePath, "function");
+  assert.equal(typeof fillPath, "function");
+});
+
+test("cityView/screen.js: updateSim patches live slots preserving scrollTop and restores baseline cleanly", () => {
+  const doc = makeMiniDoc();
+  const dock = doc.createElement("aside");
+  const bannerSlot = doc.createElement("div"); bannerSlot.setAttribute("data-cv-sim-banner", "");
+  const crest = doc.createElement("span");
+  const headSlot = doc.createElement("div"); headSlot.setAttribute("data-cv-headline", "");
+  const statsSlot = doc.createElement("div"); statsSlot.setAttribute("data-cv-stats", "");
+  const econSlot = doc.createElement("div"); econSlot.setAttribute("data-cv-economy-live", "");
+  const econSource = doc.createElement("p"); econSource.setAttribute("data-cv-economy-source", "");
+  const wfSlot = doc.createElement("div"); wfSlot.setAttribute("data-cv-workforce-live", "");
+  const wfSource = doc.createElement("p"); wfSource.setAttribute("data-cv-workforce-source", "");
+  dock.appendChild(bannerSlot);
+  dock.appendChild(crest);
+  dock.appendChild(headSlot);
+  dock.appendChild(statsSlot);
+  dock.appendChild(econSlot);
+  dock.appendChild(econSource);
+  dock.appendChild(wfSlot);
+  dock.appendChild(wfSource);
+
+  const baseCity = {
+    id: "1", name: "Testville", population: 1_000_000, employed: 500_000, unemployment: 0.04,
+    median_income: 80_000, median_rent: 1_600, home_value: 380_000, rent_burden: 0.24, gdp: 100e9,
+    yields: { gold: 100e9 }, ranks: { gdp: 20 },
+  };
+  const baseNation = {
+    vintage: "ACS 2025",
+    gdp_vintage: "BEA 2023",
+    yields: [{ key: "gold", label: "Gold", unit: "usd", color: "#f2c94c" }],
+    nation: { population: 340e6, employed: 160e6, unemployment: 0.04, median_income: 80_000, median_rent: 1_500, home_value: 360_000, rent_burden: 0.23, gdp: 30e12 },
+  };
+  const m = {
+    city: baseCity,
+    liveCity: { ...baseCity, gdp: 108e9, gdp_year: 2031, population: 1_040_000 },
+    nation: baseNation,
+    liveNation: baseNation,
+    cityList: [baseCity],
+    inds: [],
+    gdpInds: [],
+    sim: {
+      year: 2031,
+      presetLabel: "Nordic Model",
+      gdpVsSq: 0.08,
+      shortage: 0.18,
+      netMigration: 9_500,
+      netMigrationRate: 0.009,
+      vsSq: { gdp: 0.08, population: 0.04, unemploymentPp: -0.005 },
+    },
+  };
+
+  dock.scrollTop = 310;
+  const seenEvents = [];
+  dock.addEventListener("cityview:render", (ev) => seenEvents.push(ev.detail));
+  updateSim(dock, m);
+
+  assert.equal(dock.scrollTop, 310, "updateSim must preserve dock scrollTop");
+  assert.equal(dock.classList.contains("cv-sim"), true);
+  assert.ok(bannerSlot.innerHTML.includes("Simulated · 2031 · Nordic Model"));
+  assert.ok(bannerSlot.innerHTML.includes("Supply shortages: <b>18%</b>"));
+  assert.ok(headSlot.innerHTML.includes("+8.0% vs SQ"));
+  assert.equal(
+    econSource.innerHTML,
+    "Simulated · 2031 · Nordic Model (from 2025 BEA/ACS baseline)",
+    "Economy source note must switch to simulated disclosure while m.sim is active",
+  );
+  assert.equal(
+    wfSource.innerHTML,
+    "Simulated · 2031 · Nordic Model (from 2025 BEA/ACS baseline)",
+    "Workforce source note must switch to simulated disclosure while m.sim is active",
+  );
+  assert.equal(seenEvents.length, 1);
+  assert.equal(typeof render, "function");
+
+  // Restore baseline when sim closes
+  m.sim = null;
+  m.liveCity = baseCity;
+  updateSim(dock, m);
+  assert.equal(dock.classList.contains("cv-sim"), false);
+  assert.equal(bannerSlot.innerHTML, "", "Explore mode must leave sim banner empty");
+  assert.ok(econSource.innerHTML.includes("BEA 2023"), "Economy source note must restore baseline BEA vintage on exit");
+  assert.ok(!econSource.innerHTML.includes("Simulated"), "Economy source note must clear Simulated text on exit");
+  assert.ok(wfSource.innerHTML.includes("ACS 2025, table C24030"), "Workforce source note must restore baseline ACS note on exit");
+  assert.ok(!wfSource.innerHTML.includes("Simulated"), "Workforce source note must clear Simulated text on exit");
+  assert.equal(dock.scrollTop, 310);
+});

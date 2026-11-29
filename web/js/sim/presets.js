@@ -1,36 +1,56 @@
-// Preset policy helpers, schedule builders, policy validation, and baseline diffing.
+// Generic preset policy helpers, schedule builders, policy validation, and baseline diffing.
+// Driven generically by CIVICS and SLIDERS (no hand-enumerated policy fields).
 // Pure DOM-free ES module; imports strictly within web/js/sim/.
 
-import { CIVICS, SLIDERS, PRESETS, PRESET_CODES, CODE_TO_PRESET } from "./params.js";
-import { validatePolicy as validatePolicyCore } from "./types.js";
+import {
+  CIVICS,
+  SLIDERS,
+  PRESETS,
+  PRESETS_V1_FROZEN,
+  PRESET_CODES,
+  CODE_TO_PRESET,
+} from "./params.js";
+import {
+  DEFAULT_LABOUR_CIVIC,
+  validatePolicy as validatePolicyCore,
+} from "./types.js";
 
 export const DEFAULT_HORIZON = 10;
 export const MAX_HORIZON = 20;
 
-const CIVIC_KEYS = Object.freeze(Object.keys(CIVICS));
-const SLIDER_BY_KEY = Object.freeze(Object.fromEntries(SLIDERS.map((s) => [s.key, s])));
+export const CIVIC_KEYS = Object.freeze(Object.keys(CIVICS));
+export const SLIDER_BY_KEY = Object.freeze(Object.fromEntries(SLIDERS.map((s) => [s.key, s])));
 const CIVIC_OPTIONS_BY_KEY = Object.freeze(
   Object.fromEntries(CIVIC_KEYS.map((k) => [k, new Set(CIVICS[k].options.map((o) => o.id))])),
 );
 
-/** Clone a PolicyPackage cleanly. */
+function resolveCivicVal(policy, col) {
+  if (col === "labour" && policy[col] === undefined) return DEFAULT_LABOUR_CIVIC;
+  return policy[col];
+}
+
+/** Clone a PolicyPackage cleanly across all registered CIVICS and SLIDERS. */
 export function clonePolicy(policy) {
-  return {
-    ownership: policy.ownership,
-    prices: policy.prices,
-    money: policy.money,
-    labor_tax: policy.labor_tax,
-    corp_tax: policy.corp_tax,
-    consumption_tax: policy.consumption_tax,
-    transfers: policy.transfers,
-    public_invest: policy.public_invest,
-    tariff_rate: policy.tariff_rate,
-  };
+  if (!policy || typeof policy !== "object") {
+    throw new TypeError("clonePolicy: policy must be an object");
+  }
+  const out = {};
+  for (const col of CIVIC_KEYS) {
+    out[col] = resolveCivicVal(policy, col);
+  }
+  for (const s of SLIDERS) {
+    out[s.key] = policy[s.key];
+  }
+  return out;
 }
 
 /** Return a fresh PolicyPackage for a preset ID or short preset code (e.g., "nordic_model" or "nd"). */
 export function getPresetPolicy(presetIdOrCode) {
-  const id = PRESETS[presetIdOrCode] ? presetIdOrCode : CODE_TO_PRESET[presetIdOrCode];
+  const id = Object.hasOwn(PRESETS, presetIdOrCode)
+    ? presetIdOrCode
+    : Object.hasOwn(CODE_TO_PRESET, presetIdOrCode)
+      ? CODE_TO_PRESET[presetIdOrCode]
+      : null;
   const def = id ? PRESETS[id] : null;
   if (!def) {
     throw new RangeError(`Unknown preset "${presetIdOrCode}". Valid presets: ${Object.keys(PRESETS).join(", ")}`);
@@ -45,14 +65,15 @@ export function validatePolicy(policy, civics = CIVICS, sliders = SLIDERS) {
 
 /** Clamp and snap a partial or full policy object onto valid civic ids and slider step grids. */
 export function clampAndSnapPolicy(partial = {}, fallback = PRESETS.status_quo.policy) {
+  const src = partial && typeof partial === "object" ? partial : {};
   const out = {};
   for (const col of CIVIC_KEYS) {
-    const val = partial[col];
-    out[col] = CIVIC_OPTIONS_BY_KEY[col].has(val) ? val : fallback[col];
+    const val = src[col];
+    out[col] = CIVIC_OPTIONS_BY_KEY[col].has(val) ? val : resolveCivicVal(fallback, col);
   }
   for (const s of SLIDERS) {
-    const raw = typeof partial[s.key] === "number" && Number.isFinite(partial[s.key])
-      ? partial[s.key]
+    const raw = typeof src[s.key] === "number" && Number.isFinite(src[s.key])
+      ? src[s.key]
       : fallback[s.key];
     const clamped = Math.min(s.max, Math.max(s.min, raw));
     const steps = Math.round((clamped - s.min) / s.step);
@@ -62,13 +83,14 @@ export function clampAndSnapPolicy(partial = {}, fallback = PRESETS.status_quo.p
   return out;
 }
 
-/** Check exact equality of two PolicyPackages within numeric tolerance. */
+/** Check exact equality of two PolicyPackages within numeric tolerance across all CIVICS & SLIDERS. */
 export function policiesEqual(a, b, tol = 1e-9) {
   if (!a || !b) return false;
   for (const col of CIVIC_KEYS) {
-    if (a[col] !== b[col]) return false;
+    if (resolveCivicVal(a, col) !== resolveCivicVal(b, col)) return false;
   }
   for (const s of SLIDERS) {
+    if (typeof a[s.key] !== "number" || typeof b[s.key] !== "number") return false;
     if (Math.abs(a[s.key] - b[s.key]) > tol) return false;
   }
   return true;
@@ -148,18 +170,20 @@ export function policyAtTurn(schedule, turn) {
 export function policyDiffFromBaseline(policy, basePolicy = PRESETS.status_quo.policy) {
   const diffs = [];
   for (const col of CIVIC_KEYS) {
-    if (policy[col] !== basePolicy[col]) {
+    const curVal = resolveCivicVal(policy, col);
+    const baseVal = resolveCivicVal(basePolicy, col);
+    if (curVal !== baseVal) {
       const def = CIVICS[col];
-      const fromOpt = def.options.find((o) => o.id === basePolicy[col]);
-      const toOpt = def.options.find((o) => o.id === policy[col]);
+      const fromOpt = def.options.find((o) => o.id === baseVal);
+      const toOpt = def.options.find((o) => o.id === curVal);
       diffs.push({
         key: col,
         kind: "civic",
         label: def.label,
-        from: basePolicy[col],
-        to: policy[col],
-        fromLabel: fromOpt ? fromOpt.label : basePolicy[col],
-        toLabel: toOpt ? toOpt.label : policy[col],
+        from: baseVal,
+        to: curVal,
+        fromLabel: fromOpt ? fromOpt.label : baseVal,
+        toLabel: toOpt ? toOpt.label : curVal,
         delta: null,
       });
     }
@@ -203,4 +227,4 @@ export function detectPresetId(policyOrSchedule) {
   return "custom";
 }
 
-export { PRESETS, PRESET_CODES, CODE_TO_PRESET, SLIDER_BY_KEY };
+export { PRESETS, PRESETS_V1_FROZEN, PRESET_CODES, CODE_TO_PRESET };

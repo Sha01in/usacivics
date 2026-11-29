@@ -130,6 +130,12 @@ export function showPanel(spec) {
     spec.onPedia?.();
   };
   spec.wire?.(panel);
+  if (typeof panel.dispatchEvent === "function") {
+    const detail = { type: spec.kind, kind: spec.kind, data: spec.data ?? spec, el: panel };
+    panel.dispatchEvent(typeof CustomEvent === "function"
+      ? new CustomEvent("panel:render", { detail })
+      : { type: "panel:render", detail });
+  }
 }
 
 export function hidePanel() {

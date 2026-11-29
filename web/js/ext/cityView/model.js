@@ -104,11 +104,150 @@ function landOf(w, cell) {
 }
 
 /**
+ * Overlay (or clear when simView == null) live projected simulation metrics onto a City View model
+ * IN PLACE without mutating app.data.* or replacing m.city (so identity checks, bannerFocus, border
+ * animations, and placed districts stay intact).
+ */
+export function applySimToModel(m, simView = null) {
+  const baseCity = m.city;
+  const baseNation = m._baseNation || m.nation;
+  m._baseNation = baseNation;
+
+  const micro = simView && typeof simView.cityMicro === "function" ? simView.cityMicro(baseCity) : null;
+  if (!simView || !micro) {
+    m.sim = null;
+    m.liveCity = baseCity;
+    m.liveNation = baseNation;
+    m.inds = jobIndustries(baseCity, baseNation);
+    m.gdpInds = gdpIndustries(baseCity, baseNation);
+    return m;
+  }
+
+  const natMicro = typeof simView.nationMicro === "function" ? simView.nationMicro() : null;
+  const sectorMap = new Map();
+  if (Array.isArray(micro.sectors)) {
+    for (const s of micro.sectors) {
+      if (s && s.key) sectorMap.set(s.key, s);
+    }
+  }
+
+  // Build derived simulated city record with strict null & BEA-withheld masking (never mutating baseCity).
+  const projCity = {
+    ...baseCity,
+    gdp: micro.gdp ?? baseCity.gdp,
+    gdp_year: simView.year ?? baseCity.gdp_year,
+    population: micro.population ?? baseCity.population,
+    employed: baseCity.employed == null ? null : (micro.employed ?? baseCity.employed),
+    unemployment: micro.unemployment ?? baseCity.unemployment,
+    median_income: micro.median_income ?? baseCity.median_income,
+    median_rent: micro.median_rent ?? baseCity.median_rent,
+    home_value: baseCity.home_value == null ? null : (micro.home_value ?? baseCity.home_value),
+    rent_burden: micro.rent_burden ?? baseCity.rent_burden,
+    net_migration: micro.net_migration ?? 0,
+    net_migration_rate: micro.net_migration_rate ?? 0,
+    shortage: micro.shortage ?? 0,
+    vsSq: micro.vsSq ?? null,
+    yields: micro.yields ?? simView.city?.(baseCity)?.yields ?? baseCity.yields,
+  };
+
+  if (Array.isArray(micro.sectors) && micro.sectors.length && baseCity.gdp_by_industry) {
+    const gdpByInd = {};
+    let disclosedSum = 0;
+    let hasWithheld = false;
+    for (const s of micro.sectors) {
+      const disclosed = s.disclosed !== false && baseCity.gdp_by_industry[s.key] != null;
+      if (disclosed && Number.isFinite(s.gdp)) {
+        gdpByInd[s.key] = s.gdp;
+        disclosedSum += s.gdp;
+      } else {
+        gdpByInd[s.key] = null;
+        if (s.key in baseCity.gdp_by_industry) hasWithheld = true;
+      }
+    }
+    projCity.gdp_by_industry = gdpByInd;
+    if (hasWithheld || (Number.isFinite(baseCity.gdp_undisclosed) && baseCity.gdp_undisclosed > 0)) {
+      projCity.gdp_undisclosed = Number.isFinite(projCity.gdp) ? Math.max(0, projCity.gdp - disclosedSum) : 0;
+    } else {
+      projCity.gdp_undisclosed = 0;
+    }
+  }
+
+  if (baseCity.employed != null && Array.isArray(micro.sectors) && micro.sectors.length && baseCity.jobs) {
+    const simJobs = { ...baseCity.jobs };
+    for (const s of micro.sectors) {
+      const jKey = s.key === "government" ? "public_admin" : s.key;
+      if (baseCity.jobs[jKey] != null && Number.isFinite(s.jobs)) {
+        simJobs[jKey] = s.jobs;
+      }
+    }
+    projCity.jobs = simJobs;
+  }
+
+  // Build derived simulated nation record so "▲ US" and share ratios always compare sim-to-sim.
+  const n0 = baseNation.nation;
+  const projNatInner = { ...n0 };
+  if (natMicro) {
+    if (natMicro.gdp != null) projNatInner.gdp = natMicro.gdp;
+    if (natMicro.population != null) projNatInner.population = natMicro.population;
+    if (natMicro.employed != null) projNatInner.employed = natMicro.employed;
+    if (natMicro.unemployment != null) projNatInner.unemployment = natMicro.unemployment;
+    if (natMicro.median_income != null) projNatInner.median_income = natMicro.median_income;
+    if (natMicro.median_rent != null) projNatInner.median_rent = natMicro.median_rent;
+    if (natMicro.home_value != null) projNatInner.home_value = natMicro.home_value;
+    if (natMicro.rent_burden != null) projNatInner.rent_burden = natMicro.rent_burden;
+    if (Array.isArray(natMicro.sectors) && natMicro.sectors.length) {
+      const ng = { ...(n0.gdp_by_industry || {}) };
+      const nj = { ...(n0.jobs || {}) };
+      for (const s of natMicro.sectors) {
+        if (Number.isFinite(s.gdp)) ng[s.key] = s.gdp;
+        const jKey = s.key === "government" ? "public_admin" : s.key;
+        if (Number.isFinite(s.jobs)) nj[jKey] = s.jobs;
+      }
+      projNatInner.gdp_by_industry = ng;
+      projNatInner.jobs = nj;
+    }
+  }
+  const projNation = { ...baseNation, nation: projNatInner };
+
+  const inds = jobIndustries(projCity, projNation);
+  const gdpInds = gdpIndustries(projCity, projNation).map((row) => {
+    const entry = sectorMap.get(row.key);
+    const gdpVsSq = entry && entry.disclosed !== false && Number.isFinite(entry.gdpVsSq) ? entry.gdpVsSq : null;
+    return gdpVsSq != null ? { ...row, gdpVsSq } : row;
+  });
+
+  m.sim = {
+    rev: simView.rev ?? 0,
+    turn: simView.turn ?? 0,
+    year: simView.year ?? 2025,
+    presetId: simView.presetId || "status_quo",
+    presetLabel: simView.presetLabel || simView.presetId || "Simulation",
+    rulesCount: simView.rulesCount ?? 0,
+    isV1Legacy: !!simView.isV1Legacy,
+    micro,
+    nationMicro: natMicro,
+    city: projCity,
+    nation: projNation,
+    sectorMap,
+    vsSq: micro.vsSq ?? null,
+    gdpVsSq: micro.vsSq?.gdp ?? micro.gdpVsSq ?? null,
+    shortage: micro.shortage ?? 0,
+    netMigration: micro.net_migration ?? 0,
+    netMigrationRate: micro.net_migration_rate ?? 0,
+  };
+  m.liveCity = projCity;
+  m.liveNation = projNation;
+  m.inds = inds;
+  m.gdpInds = gdpInds;
+  return m;
+}
+
+/**
  * Everything the City View shows for one city.
  * Per footprint hex: estimated residents (lens "density" value × hex area: an estimate, not a count) and the
  * dominant land-use group with its share of the hex's land.
  */
-export function buildModel(app, city) {
+export function buildModel(app, city, simView = app?.state?.simView || null) {
   const { w } = app;
   const { nation, cities, resources, lenses } = app.data;
   const grid = w.grid;
@@ -151,10 +290,6 @@ export function buildModel(app, city) {
     };
   });
 
-  // Industries (ACS) and GDP by industry (BEA). The map's districts are the real ones from districts.json (BLS
-  // QCEW), placed by placeDistricts() once that file arrives; until then there are none.
-  const inds = jobIndustries(city, nation);
-  const gdpInds = gdpIndustries(city, nation);
   // District plaques go on footprint hexes near the centre that have no resource site and no other city; the rest
   // (small metros) sit in a row inside the city's own hex.
   const cx = grid.cx(city.cell), cy = grid.cy(city.cell);
@@ -183,13 +318,17 @@ export function buildModel(app, city) {
   });
   const residentsSum = tiles.reduce((a, t) => a + (t.residents || 0), 0);
 
-  return {
-    city, N, nation, stateIdx, hexArea: area, stateRGB, states, footprint, mask, tiles, residentsSum,
-    sites, siteCells, inds, gdpInds, free, districts: [], placed: [], inCity: [],
+  const model = {
+    city, N, nation, _baseNation: nation, liveCity: city, liveNation: nation, sim: null,
+    stateIdx, hexArea: area, stateRGB, states, footprint, mask, tiles, residentsSum,
+    sites, siteCells, inds: [], gdpInds: [], free, districts: [], placed: [], inCity: [],
     bbox: Number.isFinite(x0) ? { x0, y0, x1, y1 } : null,
     peers,
   };
+  return applySimToModel(model, simView);
 }
+
+export { buildModel as buildCityModel };
 
 /**
  * Put the metro's districts on the map (schematic positions): the first ones on the free footprint hexes nearest

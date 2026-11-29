@@ -1,5 +1,5 @@
 import { Camera } from "./camera.js";
-import { prepareWorld, applyLens, stateIndex } from "./world.js";
+import { prepareWorld, applyLens, lensColors, stateIndex } from "./world.js";
 import * as mapRender from "./render/map.js";
 import { drawBanners } from "./render/banners.js";
 import { renderTopbar } from "./ui/topbar.js";
@@ -15,7 +15,7 @@ import { icon } from "./ui/icon.js";
 import { initSearch } from "./app/search.js";
 import { createEmitter, createHashState, createModes, createUi, createMapToggles } from "./app/api.js";
 import { drawHighlight, drawOverlays, invalidateHighlight, highlightBounds } from "./render/overlays.js";
-import { resourceFilterSig, layerActive, layerError, Z as LAYER_Z } from "./render/map.js";
+import { staticCacheKey, layerActive, layerError, Z as LAYER_Z } from "./render/map.js";
 import { installExtensions } from "./ext/index.js";
 import { initShare } from "./app/share.js";
 import { initHelp } from "./app/help.js";
@@ -60,6 +60,7 @@ async function main() {
     cities, lens: null, band: null, hoverCell: -1, selectedCity: null, selectedState: null, showResources: !!w.resources,
     highlight: null, // {cells?, cities?, states?, resources?, dimOthers?, color?} (render/overlays.js)
     resourceFilter: null, // {types?: Set<typeId>, minValue?: number}
+    compare: null, // {x, simView, lens, colors?, dim?, label?} (Split View)
   };
   const states = Array.isArray(statesData) ? statesData : null;
   const lensById = new Map(lensFile.lenses.map((l) => [l.id, l]));
@@ -104,6 +105,17 @@ async function main() {
   // plus a margin. Panning blits it; zooming blits it scaled and re-renders once the camera settles.
   const cache = { cv: document.createElement("canvas"), key: null, vp: null, hits: { resources: [] } };
   const cctx = cache.cv.getContext("2d");
+  const cacheB = { cv: null, ctx: null };
+  const resolveCompareColors = (cmp) => {
+    let colors = Array.isArray(cmp.colors) ? cmp.colors : cmp.colors?.colors;
+    let dim = cmp.dim !== undefined ? cmp.dim : (cmp.colors?.dim ?? null);
+    if (!colors) {
+      const lc = lensColors(w, cmp.lens || null, null);
+      colors = lc.colors;
+      dim = lc.dim;
+    }
+    return { colors, dim };
+  };
   // Each registered layer's id, visibility and own sig() are part of the key, so toggling or restyling a layer
   // re-renders the cache (and nothing else does).
   const layersSig = () => staticLayers.map((l) => {
@@ -116,9 +128,7 @@ async function main() {
     }
     return `${l.id}:${vis}:${sig}`;
   }).join(";");
-  const cacheKey = () =>
-    `${state.lens ? `${state.lens.id}@${state.lens.rev ?? 0}` : "terrain"}|${state.band ? state.band.join(",") : ""}|${state.showResources ? 1 : 0}|${dpr}|${cam.w}x${cam.h}` +
-    `|${state.selectedCity?.id ?? ""}|${resourceFilterSig(state.resourceFilter)}|${layersSig()}`;
+  const cacheKey = () => staticCacheKey(state, { dpr, w: cam.w, h: cam.h, layersSig: layersSig() });
 
   // lead: [-1|0|1, -1|0|1], the direction a pan ran off the cache; the new cache reaches further that way (and less
   // the other way, same size), so a steady pan re-renders less often.
@@ -140,8 +150,28 @@ async function main() {
     const hitsOut = {};
     drawStatic(cctx, vp, w, {
       lens: state.lens, showResources: state.showResources, resourceFilter: state.resourceFilter, selectedCity: state.selectedCity, hits: hitsOut,
-      layers: staticLayers, app,
+      layers: staticLayers, app, simView: state.simView ?? null,
     });
+    if (state.compare) {
+      if (!cacheB.cv) {
+        cacheB.cv = document.createElement("canvas");
+        cacheB.ctx = cacheB.cv.getContext("2d");
+      }
+      if (cacheB.cv.width !== W || cacheB.cv.height !== H) {
+        cacheB.cv.width = W;
+        cacheB.cv.height = H;
+      }
+      const { colors, dim } = resolveCompareColors(state.compare);
+      drawStatic(cacheB.ctx, vp, w, {
+        lens: state.compare.lens || null, showResources: state.showResources, resourceFilter: state.resourceFilter, selectedCity: state.selectedCity,
+        layers: staticLayers, app, colors, dim, simView: state.compare.simView ?? null,
+      });
+    } else if (cacheB.cv) {
+      cacheB.cv.width = 0;
+      cacheB.cv.height = 0;
+      cacheB.cv = null;
+      cacheB.ctx = null;
+    }
     cache.hits = { resources: hitsOut.resources || [] };
     cache.vp = vp;
     cache.key = cacheKey();
@@ -233,6 +263,15 @@ async function main() {
     ctx.imageSmoothingEnabled = true;
     const [dx, dy] = cam.toScreen(vp.x0, vp.y0);
     ctx.drawImage(cache.cv, dx, dy, vp.cssW * k, vp.cssH * k);
+    if (state.compare && cacheB.cv) {
+      const sx = Number.isFinite(state.compare.x) ? Math.max(0, Math.min(cam.w, state.compare.x)) : cam.w / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(sx, 0, cam.w - sx, cam.h);
+      ctx.clip();
+      ctx.drawImage(cacheB.cv, dx, dy, vp.cssW * k, vp.cssH * k);
+      ctx.restore();
+    }
 
     const s = cam.scale;
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (cam.w / 2 - cam.x * s), dpr * (cam.h / 2 - cam.y * s));
@@ -720,27 +759,78 @@ async function main() {
     };
     snap.x = inside(cx, fw, world.width);
     snap.y = inside(cy - 14 / snap.scale, fh, world.height); // nudged up: banners stand above their cities
+    const isSimOrCompare = !!(state.simView || state.lens?.isSim || state.compare);
+    if (isSimOrCompare && typeof snapshot?.renderToCanvas !== "function") {
+      throw new Error("share: snapshot module unavailable for simulated or split-view map");
+    }
     const shot = { ...state, hoverCell: -1 };
     const c = target.getContext("2d");
     c.fillStyle = OCEAN_BG;
     c.fillRect(0, 0, W, H);
     // Map first, then a vignette that sinks any off-world fog at the frame edges into deep water, then banners.
     const s = snap.scale;
+    const snapOverlays = overlays.filter((o) => o.snapshot && (o.z ?? 0) < 100);
+    const snapStaticLayers = staticLayers.filter((l) => l.snapshot !== false);
+    let splitPx = null;
     if (typeof snapshot?.renderToCanvas === "function") {
-      snapshot.renderToCanvas(target, snap, w, shot, nation, {
-        banners: false, dpr: k, scale: s, x: snap.x, y: snap.y, app, overlays: overlays.filter((o) => o.snapshot && (o.z ?? 0) < 100),
-        staticLayers: staticLayers.filter((l) => l.snapshot !== false),
-      });
+      if (state.compare) {
+        const cmp = state.compare;
+        const liveX = Number.isFinite(cmp.x) ? cmp.x : (a.x0 + a.x1) / 2;
+        const [splitWx] = cam.toWorld(liveX, (a.y0 + a.y1) / 2);
+        const [rawSplitCssX] = snap.toScreen(splitWx, snap.y);
+        splitPx = Math.round(Math.max(W * 0.15, Math.min(W * 0.85, rawSplitCssX * k)));
+        shot.compare = { ...cmp, x: splitPx / k };
+
+        snapshot.renderToCanvas(target, snap, w, shot, nation, {
+          banners: false, dpr: k, scale: s, x: snap.x, y: snap.y, app, overlays: [],
+          staticLayers: snapStaticLayers, simView: state.simView ?? null,
+        });
+        const cvB = document.createElement("canvas");
+        cvB.width = W;
+        cvB.height = H;
+        const { colors, dim } = resolveCompareColors(cmp);
+        const shotB = { ...shot, lens: cmp.lens ?? null, simView: cmp.simView ?? null };
+        snapshot.renderToCanvas(cvB, snap, w, shotB, nation, {
+          banners: false, dpr: k, scale: s, x: snap.x, y: snap.y, app, overlays: [],
+          staticLayers: snapStaticLayers, lens: cmp.lens ?? null, colors, dim, simView: cmp.simView ?? null,
+        });
+        c.save();
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.beginPath();
+        c.rect(splitPx, 0, W - splitPx, H);
+        c.clip();
+        c.drawImage(cvB, 0, 0);
+        c.restore();
+        cvB.width = 0;
+        cvB.height = 0;
+        if (snapOverlays.length) {
+          const shotApp = Object.create(app, { state: { value: shot, enumerable: true } });
+          drawOverlays(c, snap, snapOverlays, shotApp, { dpr: k, zMax: 100 });
+        }
+      } else {
+        snapshot.renderToCanvas(target, snap, w, shot, nation, {
+          banners: false, dpr: k, scale: s, x: snap.x, y: snap.y, app, overlays: snapOverlays,
+          staticLayers: snapStaticLayers, simView: state.simView ?? null,
+        });
+      }
     } else {
       const v = snap.view();
       drawStatic(c, { x0: v.x0, y0: v.y0, x1: v.x1, y1: v.y1, s, dpr: k, cssW, cssH }, w, {
-        lens: state.lens, showResources: state.showResources, layers: staticLayers.filter((l) => l.snapshot !== false), app, snapshot: true,
+        lens: state.lens, showResources: state.showResources, layers: snapStaticLayers, app, snapshot: true,
       });
       c.setTransform(k * s, 0, 0, k * s, k * (cssW / 2 - snap.x * s), k * (cssH / 2 - snap.y * s));
       drawOverlay(c, snap, w, shot, 0);
     }
     c.setTransform(1, 0, 0, 1, 0, 0);
     shareVignette(c, W, H, snap, k);
+    if (splitPx != null) {
+      c.save();
+      c.fillStyle = "rgba(12, 10, 6, 0.78)";
+      c.fillRect(splitPx - 2.5, 0, 5, H);
+      c.fillStyle = "#e6c36e";
+      c.fillRect(splitPx - 1, 0, 2, H);
+      c.restore();
+    }
     c.setTransform(k, 0, 0, k, 0, 0);
     drawBanners(c, snap, w, shot, nation.yields, nation);
     c.setTransform(1, 0, 0, 1, 0, 0);
@@ -783,6 +873,7 @@ async function main() {
   }
   const shareInfo = () => {
     const isSim = !!state.simView || state.lens?.isSim === true;
+    const isCompare = !!state.compare;
     const base = {
       renderMap: renderShareMap,
       lens: state.lens,
@@ -791,6 +882,8 @@ async function main() {
         : state.selectedState != null ? { kind: "state", name: stateName(state.selectedState) } : null,
       isSim,
       simClaimed: false,
+      isCompare,
+      compareClaimed: false,
     };
     let out = base;
     for (const fn of [...shareDecorators]) {
@@ -799,7 +892,7 @@ async function main() {
         if (next && typeof next === "object") out = next;
       } catch (err) {
         console.error("share decorator failed", err);
-        if (isSim) return { ...base, isSim: true, simClaimed: false };
+        if (isSim || isCompare) return { ...base, isSim, simClaimed: false, isCompare, compareClaimed: false };
       }
     }
     return out;
@@ -964,7 +1057,10 @@ async function main() {
     }
     if (city) showCityTooltip(mx, my, city);
     else if (tip != null && tip !== "") showHtmlTooltip(mx, my, tip);
-    else if (cell >= 0) showCellTooltip(mx, my, w, cell, state.lens, state.showResources);
+    else if (cell >= 0) {
+      const tipLens = state.compare && Number.isFinite(state.compare.x) && mx >= state.compare.x ? (state.compare.lens ?? null) : state.lens;
+      showCellTooltip(mx, my, w, cell, tipLens, state.showResources);
+    }
     else hideTooltip();
     if (events.has("hover")) emitHover(cell, city || w.cityByCell.get(cell) || null, hitResource(mx, my), mx, my, lh);
   }

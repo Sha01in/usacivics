@@ -65,6 +65,7 @@ function layerOpts(ctx, vp, w, opts, extra) {
     Rpx, s, dpr, lod: lodFor(Rpx),
     lens: opts.lens || null, selectedCity: opts.selectedCity || null, showResources: !!opts.showResources,
     snapshot: !!opts.snapshot, app: opts.app || null,
+    simView: opts.simView !== undefined ? opts.simView : (opts.app?.state?.simView ?? null),
     // ctx back to world units (km, the default when draw() is called) or to screen css px of this canvas
     world: () => ctx.setTransform(dpr * s, 0, 0, dpr * s, -vp.x0 * dpr * s, -vp.y0 * dpr * s),
     screen: () => ctx.setTransform(dpr, 0, 0, dpr, 0, 0),
@@ -145,12 +146,14 @@ export function drawStatic(ctx, vp, w, opts) {
   // Corners grown by ~0.7px so neighbouring fills overlap (no seams).
   const grow = (R + 0.7 / s) / R;
   const K = grid.corners.map(([x, y]) => [x * grow, y * grow]);
+  const colors = opts.colors ?? w.colors;
+  const dim = opts.dim !== undefined ? opts.dim : w.dim;
   const tile = (i) => {
     const x = grid.cx(i), y = grid.cy(i);
     ctx.beginPath();
     ctx.moveTo(x + K[0][0], y + K[0][1]);
     for (let k = 1; k < 6; k++) ctx.lineTo(x + K[k][0], y + K[k][1]);
-    ctx.fillStyle = w.colors[i];
+    ctx.fillStyle = colors[i];
     ctx.fill();
   };
 
@@ -163,7 +166,7 @@ export function drawStatic(ctx, vp, w, opts) {
   upTo(Z.LAND);
   for (const i of cells) if (!w.water[i]) tile(i);
   lap("land");
-  if (w.dim) drawBandEdge(ctx, w, r0, r1, c0, c1, s);
+  if (dim) drawBandEdge(ctx, w, r0, r1, c0, c1, s, dim);
 
   // 3. Hex grid lines once hexes are big enough to read.
   upTo(Z.GRID);
@@ -213,7 +216,7 @@ export function drawStatic(ctx, vp, w, opts) {
   // 8. Screen-space bits: resources, then the big state names.
   upTo(Z.RESOURCES);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const placed = opts.showResources && w.resources ? drawResources(ctx, vp, w, r0, r1, c0, c1, Rpx, opts.resourceFilter) : [];
+  const placed = opts.showResources && w.resources ? drawResources(ctx, vp, w, r0, r1, c0, c1, Rpx, opts.resourceFilter, dim) : [];
   if (opts.hits) opts.hits.resources = placed;
   lap("resources");
   upTo(Z.LABELS);
@@ -422,7 +425,17 @@ export function resourceFilterSig(f) {
   return `${f.types ? [...f.types].sort().join(",") : "*"}|${f.minValue ?? ""}`;
 }
 
-function drawResources(ctx, vp, w, r0, r1, c0, c1, Rpx, filterSpec = null) {
+/** Static-cache key for main.js. Byte-identical when state.compare == null; never includes compare.x. */
+export function staticCacheKey(state, { dpr, w, h, layersSig = "" }) {
+  const base =
+    `${state.lens ? `${state.lens.id}@${state.lens.rev ?? 0}` : "terrain"}|${state.band ? state.band.join(",") : ""}|${state.showResources ? 1 : 0}|${dpr}|${w}x${h}` +
+    `|${state.selectedCity?.id ?? ""}|${resourceFilterSig(state.resourceFilter)}|${layersSig}`;
+  const cmp = state.compare;
+  if (!cmp) return base;
+  return `${base}|B:${cmp.lens ? `${cmp.lens.id}@${cmp.lens.rev ?? 0}` : "terrain"}`;
+}
+
+function drawResources(ctx, vp, w, r0, r1, c0, c1, Rpx, filterSpec = null, dim = w.dim) {
   if (Rpx < RESOURCE_OVERVIEW_MIN_RPX) return [];
   const filter = resourcePredicate(filterSpec);
   const overview = Rpx < RESOURCE_MIN_RPX ? overviewItems(w, filter, resourceFilterSig(filterSpec)) : null;
@@ -467,7 +480,7 @@ function drawResources(ctx, vp, w, r0, r1, c0, c1, Rpx, filterSpec = null) {
       const [sx, sy] = toS(grid.cx(i) + slots[k][0] * R, grid.cy(i) + slots[k][1] * R);
       if (!free(sx, sy, size / 2)) continue;
       placed.push([sx, sy, size / 2]);
-      draws.push({ it, sx, sy, size, dim: w.dim && w.dim[i] });
+      draws.push({ it, sx, sy, size, dim: dim && dim[i] });
       shown++;
       last = [sx, sy, size];
     }
@@ -528,8 +541,8 @@ function pill(ctx, x, y, w, h) {
 // --- lens band edge ------------------------------------------------------------------------------------------------
 
 // A thin bright line where in-band cells meet dimmed US cells, so the selected range reads as a region.
-function drawBandEdge(ctx, w, r0, r1, c0, c1, s) {
-  const { grid, dim } = w;
+function drawBandEdge(ctx, w, r0, r1, c0, c1, s, dim = w.dim) {
+  const { grid } = w;
   const owner = w.raw.owner;
   ctx.beginPath();
   for (let r = r0; r <= r1; r++) {

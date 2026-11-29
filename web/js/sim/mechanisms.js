@@ -1,10 +1,10 @@
-// Pure economic mechanism functions for all 8 balanced channels.
+// Pure economic mechanism functions for all balanced channels (v0.2 incl. Labour civic).
 // DOM-free ES module; imports strictly within web/js/sim/.
-// Every scalar model constant is read from `p` (paramValues(PARAMS_V1)) or baseline data;
+// Every scalar model constant is read from `p` (paramValues(PARAMS_V2)) or baseline data;
 // numeric literals in code are restricted to {0, 1, 2, DT, 1e-12}.
 
-import { CIVICS } from "./params.js";
-import { DT } from "./types.js";
+import { CIVICS, LABOUR_COMP_SHIFTS } from "./params.js";
+import { DT, DEFAULT_LABOUR_CIVIC } from "./types.js";
 
 const EPS = 1e-12;
 
@@ -12,14 +12,17 @@ export function clamp(x, lo, hi) {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
-/** Resolve active civic options to their registered PARAMS_V1 scalar values. */
+/** Resolve active civic options (ownership, prices, money, labour) to their registered PARAMS_V2 scalar values. */
 export function resolveCivics(policy, p) {
   const ownOpt = CIVICS.ownership.options.find((o) => o.id === policy.ownership);
   const pcOpt = CIVICS.prices.options.find((o) => o.id === policy.prices);
   const monOpt = CIVICS.money.options.find((o) => o.id === policy.money);
+  const labId = policy.labour === undefined ? DEFAULT_LABOUR_CIVIC : policy.labour;
+  const labOpt = CIVICS.labour.options.find((o) => o.id === labId);
   if (!ownOpt) throw new RangeError(`Unknown ownership civic: ${policy.ownership}`);
   if (!pcOpt) throw new RangeError(`Unknown prices civic: ${policy.prices}`);
   if (!monOpt) throw new RangeError(`Unknown money civic: ${policy.money}`);
+  if (!labOpt) throw new RangeError(`Unknown labour civic: ${policy.labour}`);
   return {
     thetaStar: p[ownOpt.soeKey],
     piExprop: p[ownOpt.expropKey],
@@ -31,7 +34,25 @@ export function resolveCivics(policy, p) {
     muMon: p[monOpt.monKey],
     dMon: p[monOpt.dmonKey],
     rateBias: p[monOpt.biasKey],
+    omegaLabStar: p[labOpt.omegaKey],
+    deltaNairuStar: p[labOpt.nairuKey],
+    wageCompStar: p[labOpt.compKey],
   };
+}
+
+/** Step Labour civic state (reallocation TFP, structural NAIRU wedge, pre-tax wage compression) exponentially. */
+export function stepLabourCivic(state, policy, p, dt) {
+  const labId = policy.labour === undefined ? DEFAULT_LABOUR_CIVIC : policy.labour;
+  const labOpt = CIVICS.labour.options.find((o) => o.id === labId);
+  if (!labOpt) throw new RangeError(`Unknown labour civic: ${policy.labour}`);
+  const omegaStar = p[labOpt.omegaKey];
+  const nairuStar = p[labOpt.nairuKey];
+  const compStar = p[labOpt.compKey];
+  const stepFrac = 1 - Math.pow(2, -dt / Math.max(EPS, p.labour_halflife_yr));
+  const omegaLab = state.omegaLab + stepFrac * (omegaStar - state.omegaLab);
+  const deltaNairu = state.deltaNairu + stepFrac * (nairuStar - state.deltaNairu);
+  const wageComp = state.wageComp + stepFrac * (compStar - state.wageComp);
+  return { omegaLab, deltaNairu, wageComp };
 }
 
 /** Solow balanced-growth trend rate g_bgp = g_A0 / (1 - alpha_k) + n_0. */
@@ -88,7 +109,7 @@ export function stepPublicCapital(kgHat, pubInvest, basePubInvest, gBgp, dt, p) 
 
 /**
  * Step RoW trade & tariff channel:
- * - Landed import price hat keeps cited pass-through (0.92).
+ * - Landed import price hat keeps calibrated pass-through (0.92).
  * - RER appreciation hits exports only (0.30).
  * - Armington sigma ramps from short-run to long-run over trade_ramp_quarters.
  * - Sector efficiency combines immediate intermediate cost drag, export retaliation/RER loss
@@ -253,8 +274,9 @@ export function stepDemandAndMonetary(state, policy, civics, revL, revK, dPiTari
   const fStance = computeFiscalStance(policy.public_invest, policy.transfers, revL, revK, p);
   const df = fStance - state.fBar;
   const fBar = state.fBar + dt * p.fiscal_ref_adapt * df;
-  const psiSlack = (p.fiscal_mult_neutral * p.fiscal_mult_slack)
-    / Math.max(EPS, p.fiscal_mult_neutral + (p.fiscal_mult_slack - p.fiscal_mult_neutral) * Math.exp(p.fiscal_mult_slope * state.gap));
+  const slackCap = Math.max(p.fiscal_mult_neutral, p.fiscal_mult_slack);
+  const psiSlack = (p.fiscal_mult_neutral * slackCap)
+    / Math.max(EPS, p.fiscal_mult_neutral + (slackCap - p.fiscal_mult_neutral) * Math.exp(p.fiscal_mult_slope * state.gap));
   const dmEase = -p.mon_gap_sens * ((policyRate - state.piExp) - neutralRate);
   const gap = clamp(
     (1 - p.gap_reversion * dt) * state.gap + dt * psiSlack * df + dt * dmEase,
@@ -318,8 +340,8 @@ export function stepPrivateCapital(kpHat, yHatPrev, thetaSoe, theta0, uK, uK0, g
   return { kpHat: nextKp, ipHat };
 }
 
-/** Compute effective labor keep-share, extensive LFP, intensive hours, Okun unemployment, and total hours. */
-export function computeLaborSupply(popHat, policy, baseRates, keep0, shortage, gap, unemp0, p) {
+/** Compute effective labor keep-share, extensive LFP, structural NAIRU, intensive hours, Okun unemployment, and total hours. */
+export function computeLaborSupply(popHat, policy, baseRates, keep0, shortage, gap, unemp0, p, deltaNairu = 0) {
   const excessTr = Math.max(0, policy.transfers - baseRates.transfers);
   const keepEff = Math.max(
     EPS,
@@ -327,24 +349,28 @@ export function computeLaborSupply(popHat, policy, baseRates, keep0, shortage, g
   );
   const keepRatio = keepEff / Math.max(EPS, keep0);
   const laborIntElas = Math.max(0, p.labor_supply_total - p.labor_ext_elas);
-  const lPotHat = popHat * Math.pow(keepRatio, p.labor_ext_elas);
+  const uStar = clamp(unemp0 + deltaNairu, p.unemp_floor, p.unemp_cap);
+  const lPotRaw = popHat * Math.pow(keepRatio, p.labor_ext_elas);
+  const lPotHat = lPotRaw * ((1 - uStar) / Math.max(EPS, 1 - unemp0));
   const hoursHat = Math.max(EPS, Math.pow(keepRatio, laborIntElas) * (1 - p.queue_hours_drag * shortage));
   const unemployment = clamp(
-    unemp0 - p.okun_beta * gap + p.pc_unemp_drag * shortage,
+    uStar - p.okun_beta * gap + p.pc_unemp_drag * shortage,
     p.unemp_floor,
     p.unemp_cap,
   );
-  const lEmpHat = lPotHat * ((1 - unemployment) / Math.max(EPS, 1 - unemp0));
+  const lEmpHat = lPotRaw * ((1 - unemployment) / Math.max(EPS, 1 - unemp0));
   const totalHoursHat = Math.max(EPS, lEmpHat * hoursHat);
-  return { keepEff, lPotHat, hoursHat, unemployment, lEmpHat, totalHoursHat };
+  return { keepEff, lPotRaw, lPotHat, hoursHat, uStar, unemployment, lEmpHat, totalHoursHat };
 }
 
 /** Evaluate Y_pot_hat and Y_hat strictly from current end-of-quarter stocks so logs sum with zero residual. */
 export function computeOutputHats(factors, p) {
+  const omegaLab = factors.omegaLab ?? 1;
   const yPotHat = factors.aHat
     * factors.omegaOwn
     * factors.omegaPrice
     * factors.omegaTrade
+    * omegaLab
     * Math.pow(factors.kpHat, p.alpha_k)
     * Math.pow(factors.kgHat, p.pub_cap_elas)
     * Math.pow(factors.hoursHat * factors.lPotHat, 1 - p.alpha_k);
@@ -366,11 +392,29 @@ export function computeQuintileBaselines(baseRates, quintiles, p) {
   return qBase;
 }
 
-/** Compute real purchasing power across all 5 quintiles (both pre-shortage paper and shortage-adjusted Today). */
-export function computeQuintileWelfare(yHat, popHat, policy, baseRates, pmHat, piMkt, shortage, quintiles, pceImportShare, qBase, p) {
+/**
+ * Compute real purchasing power across all 5 quintiles (both pre-shortage paper and shortage-adjusted Today),
+ * incorporating zero-sum Labour civic wage compression and Q1 structural unemployment incidence.
+ */
+export function computeQuintileWelfare(
+  yHat,
+  popHat,
+  policy,
+  baseRates,
+  pmHat,
+  piMkt,
+  shortage,
+  quintiles,
+  pceImportShare,
+  qBase,
+  p,
+  wageComp = 0,
+  deltaNairu = 0,
+) {
   const nQ = qBase.length;
   const quintileToday = new Float64Array(nQ);
   const quintilePaper = new Float64Array(nQ);
+  const quintileMktShares = new Float64Array(nQ);
   const laborShare = 1 - p.alpha_k;
   const yPerCap = yHat / Math.max(EPS, popHat);
   const consPriceFactor = (1 + policy.consumption_tax) / (1 + baseRates.consumption_tax);
@@ -378,9 +422,38 @@ export function computeQuintileWelfare(yHat, popHat, policy, baseRates, pmHat, p
   const inflWageFactor = 1 + p.infl_wage_drag * inflExcess;
   const shortageHaircut = Math.max(0, 1 - p.shortage_welfare_wt * shortage);
 
+  let shareSum = 0;
+  for (let i = 0; i < nQ; i++) {
+    const shift = i < LABOUR_COMP_SHIFTS.length ? LABOUR_COMP_SHIFTS[i] : 0;
+    const wi = Math.max(0, quintiles.market_income_shares[i] + wageComp * shift);
+    quintileMktShares[i] = wi;
+    shareSum += wi;
+  }
+  if (shareSum > EPS && Math.abs(shareSum - 1) > EPS) {
+    for (let i = 0; i < nQ; i++) quintileMktShares[i] /= shareSum;
+  }
+
+  // Low-skill excess structural unemployment incidence on Q1 market earnings (conserving sum_q w_q === 1)
+  const excessNairu = Math.max(0, deltaNairu);
+  if (excessNairu > 0 && nQ > 2) {
+    const q1Haircut = clamp(p.lab_unemp_q1_inc * excessNairu, 0, 1);
+    const q1Loss = quintileMktShares[0] * q1Haircut;
+    quintileMktShares[0] -= q1Loss;
+    const lastIdx = nQ - 1;
+    const prevIdx = lastIdx - 1;
+    const upperSum = quintileMktShares[prevIdx] + quintileMktShares[lastIdx];
+    if (upperSum > EPS) {
+      quintileMktShares[prevIdx] += q1Loss * (quintileMktShares[prevIdx] / upperSum);
+      quintileMktShares[lastIdx] += q1Loss * (quintileMktShares[lastIdx] / upperSum);
+    } else {
+      quintileMktShares[prevIdx] += q1Loss / 2;
+      quintileMktShares[lastIdx] += q1Loss / 2;
+    }
+  }
+
   for (let i = 0; i < nQ; i++) {
     const gammaM = pceImportShare * quintiles.tradable_spend_rel_mult[i];
-    const mkt = quintiles.market_income_shares[i] * laborShare * yPerCap
+    const mkt = quintileMktShares[i] * laborShare * yPerCap
       * Math.max(0, 1 - quintiles.labor_tax_rel_mult[i] * policy.labor_tax);
     const tr = quintiles.transfer_shares[i] * policy.transfers * yPerCap;
     const denom = consPriceFactor * Math.pow(Math.max(EPS, pmHat), gammaM) * inflWageFactor;
@@ -393,6 +466,7 @@ export function computeQuintileWelfare(yHat, popHat, policy, baseRates, pmHat, p
   return {
     quintileToday,
     quintilePaper,
+    quintileMktShares,
     todayQ1: quintileToday[0],
     todayMed: quintileToday[2],
     paperMed: quintilePaper[2],
@@ -424,6 +498,7 @@ export function computeSectorProjections(yHat, gdp0, lEmpHat, factors, sectorTra
   const sectorGdp = new Float64Array(nSec);
   const sectorHats = new Float64Array(nSec);
   const sectorEmpHats = new Float64Array(nSec);
+  const omegaLab = factors.omegaLab ?? 1;
   const hL = factors.hoursHat * factors.lPotHat;
   const kgPow = Math.pow(factors.kgHat, p.pub_cap_elas);
 
@@ -433,6 +508,7 @@ export function computeSectorProjections(yHat, gdp0, lEmpHat, factors, sectorTra
     const yTilde = factors.aHat
       * Math.pow(factors.omegaOwn, baseline.sectorSoeWeight[i])
       * Math.pow(factors.omegaPrice, baseline.sectorPriceCapWeight[i])
+      * omegaLab
       * sectorTradeOmega[i]
       * Math.pow(factors.kpHat, alphaI)
       * kgPow

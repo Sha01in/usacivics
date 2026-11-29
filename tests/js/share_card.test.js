@@ -6,7 +6,16 @@ import { fileURLToPath } from "node:url";
 
 import { MODEL_VERSION } from "../../web/js/sim/types.js";
 import { composeImage, IMG_W, IMG_H, CAPTION_H } from "../../web/js/app/share.js";
-import { registerSimShareDecorator, paintSimShareCaption } from "../../web/js/ext/econSim/shareCard.js";
+import {
+  SIM_BRAND,
+  getShareBrandOverrides,
+  getCompareShareOverrides,
+} from "../../web/js/ext/econSim/brand.js";
+import {
+  registerSimShareDecorator,
+  decorateSimShareInfo,
+  paintSimShareCaption,
+} from "../../web/js/ext/econSim/shareCard.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -71,16 +80,18 @@ function makeMockGeom() {
   };
 }
 
-function makeMockApp(simView = null, { selectedCity = null, selectedState = null } = {}) {
+function makeMockApp(simView = null, { selectedCity = null, selectedState = null, compare = null } = {}) {
   const decorators = [];
   const app = {
     state: {
       simView,
+      compare,
       selectedCity,
       selectedState,
       lens: {
         id: "sim-prosperity",
         name: "Prosperity",
+        isSim: true,
         ramp: ["#7a1f2b", "#c2463d", "#efe6d2", "#2e9c8a", "#0f5e57"],
       },
     },
@@ -111,6 +122,10 @@ function makeSimView(presetId, {
   sqNational = {},
   regional = null,
   useTypesAlias = false,
+  rulesSig = "",
+  rulesCount = 0,
+  isV1Legacy = false,
+  modelVersion = MODEL_VERSION,
 } = {}) {
   const sq = {
     turn,
@@ -147,6 +162,10 @@ function makeSimView(presetId, {
     year,
     presetId,
     ...(presetLabel ? { presetLabel } : {}),
+    ...(rulesSig !== undefined ? { rulesSig } : {}),
+    rulesCount,
+    isV1Legacy,
+    modelVersion,
     regional: reg,
     city(c) {
       if (!c) return null;
@@ -189,6 +208,36 @@ function assertInsideCaptionBounds(geom, texts, rects) {
   }
 }
 
+test("brand.js defaults to MODEL_VERSION (PARAMS_V2), formats Custom Rules overrides, and exports getCompareShareOverrides", () => {
+  assert.equal(SIM_BRAND.modelVersion, MODEL_VERSION);
+  assert.equal(MODEL_VERSION, "PARAMS_V2");
+
+  const def = getShareBrandOverrides({ regimeLabel: "Nordic Model", year: 2035 });
+  assert.equal(def.modelVersion, "PARAMS_V2");
+  assert.equal(def.badge, "SIMULATION \u2014 not a forecast");
+  assert.ok(def.credit.includes("PARAMS_V2"));
+  assert.ok(!def.badge.includes("Custom Rules"));
+  assert.ok(def.credit.length <= 50);
+
+  const custom = getShareBrandOverrides({ regimeLabel: "Nordic Model", year: 2035, rulesCount: 2 });
+  assert.match(custom.badge, /SIMULATION \u2014 not a forecast .* Custom Rules \(2\)/);
+  assert.match(custom.credit, /Custom Rules \(2\)/);
+  assert.ok(custom.credit.includes("PARAMS_V2"));
+  assert.ok(custom.credit.length <= 50, `custom credit must stay compact: "${custom.credit}"`);
+
+  const cmp = getCompareShareOverrides({ regimeA: "Nordic Model", regimeB: "Free Market", year: 2031, rulesCount: 3 });
+  assert.equal(cmp.title, "Split View");
+  assert.match(cmp.subtitle, /Nordic Model vs Free Market/);
+  assert.match(cmp.subtitle, /2031/);
+  assert.match(cmp.badge, /Custom Rules \(3\)/);
+  assert.match(cmp.credit, /Custom Rules \(3\)/);
+  assert.ok(cmp.credit.length <= 50, `compare credit must stay compact: "${cmp.credit}"`);
+  for (const f of ["title", "subtitle", "badge", "credit", "site"]) {
+    assert.ok(!/karpathy\.ai/i.test(cmp[f]));
+    assert.ok(!/atlas of the real economy/i.test(cmp[f]));
+  }
+});
+
 test("registerSimShareDecorator passes Explore info through unchanged when simView is null and cleans up", () => {
   const app = makeMockApp(null);
   const cleanup = registerSimShareDecorator(app);
@@ -213,7 +262,59 @@ test("registerSimShareDecorator passes Explore info through unchanged when simVi
   assert.equal(after.simClaimed, false);
 });
 
-test("registerSimShareDecorator claims sim card, blocks Karpathy/Explore bleed, sets clean filename, and composes end-to-end", () => {
+test("Fable #89 fail-closed rulesSig guard: decorateSimShareInfo throws when simView.rulesSig or compare.simView.rulesSig is missing", () => {
+  const baseInfo = {
+    renderMap: () => true,
+    lens: null,
+    formatValue: () => "0%",
+    selection: null,
+    isSim: true,
+    simClaimed: false,
+    isCompare: false,
+    compareClaimed: false,
+  };
+
+  // Missing rulesSig (undefined) -> throws!
+  const svUndefined = makeSimView("free_market", { rulesSig: undefined });
+  delete svUndefined.rulesSig;
+  assert.throws(
+    () => decorateSimShareInfo(baseInfo, makeMockApp(svUndefined)),
+    /rulesSig/,
+  );
+
+  // Null rulesSig -> throws!
+  const svNull = makeSimView("free_market", { rulesSig: null });
+  assert.throws(
+    () => decorateSimShareInfo(baseInfo, makeMockApp(svNull)),
+    /rulesSig/,
+  );
+
+  // Compare active with missing compare.simView -> throws!
+  const svOk = makeSimView("nordic_model", { rulesSig: "" });
+  assert.throws(
+    () => decorateSimShareInfo({ ...baseInfo, isCompare: true }, makeMockApp(svOk, { compare: { x: 500, simView: null } })),
+    /compare\.simView/,
+  );
+
+  // Compare active with missing compare.simView.rulesSig -> throws!
+  const svBNoSig = makeSimView("free_market", { rulesSig: null });
+  assert.throws(
+    () => decorateSimShareInfo({ ...baseInfo, isCompare: true }, makeMockApp(svOk, { compare: { x: 500, simView: svBNoSig } })),
+    /compare\.simView\.rulesSig/,
+  );
+
+  // End-to-end main.js fail-closed behavior: when decorator throws, composeImage refuses to render!
+  assert.throws(
+    () => composeImage({ ...baseInfo, isSim: true, simClaimed: false }),
+    /refusing to render simulated view/,
+  );
+  assert.throws(
+    () => composeImage({ ...baseInfo, isSim: true, simClaimed: true, isCompare: true, compareClaimed: false }),
+    /refusing to render split-view compare/,
+  );
+});
+
+test("registerSimShareDecorator claims sim card, appends Custom Rules badge/credit when active, blocks Karpathy/Explore bleed, and composes end-to-end", () => {
   const prevDoc = globalThis.document;
   const canvases = [];
   globalThis.document = {
@@ -230,6 +331,8 @@ test("registerSimShareDecorator claims sim card, blocks Karpathy/Explore bleed, 
     const simView = makeSimView("command_economy", {
       turn: 10,
       year: 2035,
+      rulesSig: "ls5.el8",
+      rulesCount: 2,
       national: {
         gdpHat: 0.78,
         gdpPerHourHat: 0.88,
@@ -260,7 +363,8 @@ test("registerSimShareDecorator claims sim card, blocks Karpathy/Explore bleed, 
     assert.equal(decorated.simClaimed, true);
     assert.equal(decorated.hideDefaultLens, true);
     assert.equal(decorated.title, "Command Economy", "title omits EconSim: prefix so long regimes never truncate (UI-4/S9)");
-    assert.equal(decorated.badge, "SIMULATION — not a forecast");
+    assert.equal(decorated.badge, "SIMULATION \u2014 not a forecast \u00b7 Custom Rules (2)");
+    assert.match(decorated.credit, /Custom Rules \(2\)/);
     assert.equal(decorated.fileName, "usaciv-sim-command_economy-2035.png");
     assert.equal(typeof decorated.decorate, "function");
 
@@ -285,12 +389,149 @@ test("registerSimShareDecorator claims sim card, blocks Karpathy/Explore bleed, 
     assert.ok(creditEntry.x - estCreditWidth > 1180, `credit left edge (${creditEntry.x - estCreditWidth}) must clear Shortages tile (1172)`);
 
     const allPainted = outCanvas._mock.texts.map((t) => t.text).join(" | ");
-    assert.match(allPainted, /SIMULATION — not a forecast/);
+    assert.match(allPainted, /SIMULATION \u2014 not a forecast \u00b7 Custom Rules \(2\)/);
     assert.match(allPainted, /Command Economy/);
     assert.ok(!/EconSim: Command/.test(allPainted), "title must not emit truncated EconSim: prefix");
     assert.match(allPainted, new RegExp(MODEL_VERSION));
     assert.ok(!/karpathy\.ai/i.test(allPainted), `karpathy.ai leaked onto composed canvas: ${allPainted}`);
     assert.ok(!/atlas of the real economy/i.test(allPainted), `Explore tagline leaked onto composed canvas: ${allPainted}`);
+
+    cleanup();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("Split View Share Card sets compareClaimed: true, paints A vs B header + 5 B-subline tiles + plaques, clean filename, zero bleed and zero truncation", () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, "canvas");
+      const mock = makeMockCtx();
+      return { width: 0, height: 0, getContext: () => mock.ctx, _mock: mock };
+    },
+  };
+
+  try {
+    const viewA = makeSimView("nordic_model", {
+      turn: 6,
+      year: 2031,
+      rulesSig: "ls5.rd4",
+      rulesCount: 2,
+      national: {
+        gdpHat: 1.15,
+        gdpPerHourHat: 1.14,
+        todayMed: 1.12,
+        todayQ1: 1.21,
+        tomorrow: 1.07,
+        inflationMkt: 0.022,
+        inflationOff: 0.022,
+        shortage: 0,
+      },
+      sqNational: {
+        gdpHat: 1.12,
+        todayMed: 1.10,
+        todayQ1: 1.09,
+        tomorrow: 1.04,
+        inflationMkt: 0.021,
+        shortage: 0,
+      },
+    });
+    const viewB = makeSimView("free_market", {
+      turn: 6,
+      year: 2031,
+      rulesSig: "ls5.rd4",
+      rulesCount: 2,
+      national: {
+        gdpHat: 1.18,
+        gdpPerHourHat: 1.16,
+        todayMed: 1.15,
+        todayQ1: 1.08,
+        tomorrow: 1.10,
+        inflationMkt: 0.020,
+        inflationOff: 0.020,
+        shortage: 0,
+      },
+      sqNational: {
+        gdpHat: 1.12,
+        todayMed: 1.10,
+        todayQ1: 1.09,
+        tomorrow: 1.04,
+        inflationMkt: 0.021,
+        shortage: 0,
+      },
+    });
+
+    const app = makeMockApp(viewA, {
+      compare: {
+        x: 640,
+        presetId: "free_market",
+        label: "Free Market",
+        simView: viewB,
+        lens: { id: "sim-growth", name: "Growth since 2025", isSim: true, ramp: ["#4a0e17", "#efe6d2", "#0f5a55"] },
+      },
+    });
+    const cleanup = registerSimShareDecorator(app);
+
+    const baseInfo = {
+      renderMap: () => true,
+      lens: app.state.compare.lens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+      isCompare: true,
+      compareClaimed: false,
+    };
+
+    const decorated = app.runDecorators(baseInfo);
+    assert.equal(decorated.isSim, true);
+    assert.equal(decorated.simClaimed, true);
+    assert.equal(decorated.isCompare, true);
+    assert.equal(decorated.compareClaimed, true, "Split View decorator must claim compareClaimed: true");
+    assert.equal(decorated.fileName, "usaciv-compare-nordic_model-vs-free_market-2031.png");
+    assert.match(decorated.badge, /Custom Rules \(2\)/);
+    assert.match(decorated.credit, /Custom Rules \(2\)/);
+
+    const outCanvas = composeImage(decorated);
+    assert.equal(outCanvas.width, IMG_W);
+    assert.equal(outCanvas.height, IMG_H);
+
+    const texts = outCanvas._mock.texts;
+    const joined = texts.map((t) => t.text).join(" | ");
+    assert.match(joined, /NORDIC MODEL vs FREE MARKET \u00b7 YEAR 6 \(2031\)/, `missing compare header in "${joined}"`);
+    assert.match(joined, /B \+5\.4%/, `expected B GDP delta sub-line in "${joined}"`);
+    assert.match(joined, /B \+4\.5%/, `expected B Today delta sub-line in "${joined}"`);
+    assert.match(joined, /B \+5\.8%/, `expected B Tomorrow delta sub-line in "${joined}"`);
+    assert.match(joined, /B 2\.0%/, `expected B Inflation sub-line in "${joined}"`);
+    assert.match(joined, /B 0\.0%/, `expected B Shortages sub-line in "${joined}"`);
+    assert.match(joined, /A \u00b7 NORDIC MODEL/);
+    assert.match(joined, /B \u00b7 FREE MARKET/);
+
+    // Verify zero karpathy.ai bleed and zero text truncation ("…") across ALL painted strings!
+    for (const t of texts) {
+      assert.ok(!/karpathy\.ai/i.test(t.text), `karpathy.ai leaked: ${t.text}`);
+      assert.ok(!/atlas of the real economy/i.test(t.text), `Explore tagline leaked: ${t.text}`);
+      assert.ok(!t.text.includes("\u2026"), `unexpected truncation in Split View Share Card text: "${t.text}"`);
+    }
+
+    // Verify credit still clears Shortages tile (x > 1180)
+    const creditEntry = texts.find((t) => t.text === decorated.credit);
+    assert.ok(creditEntry, "credit text rendered onto Split View canvas");
+    const estCreditWidth = decorated.credit.length * 14 * 0.56;
+    assert.ok(creditEntry.x - estCreditWidth > 1180, `compare credit left edge (${creditEntry.x - estCreditWidth}) must clear 1180`);
+
+    // Stress-test longest preset pair ("Command Economy" vs "Status Quo 2025") for zero truncation too!
+    const longA = makeSimView("command_economy", { turn: 10, year: 2035, rulesSig: "" });
+    const longB = makeSimView("status_quo", { turn: 10, year: 2035, rulesSig: "" });
+    app.state.simView = longA;
+    app.state.compare = { x: 640, presetId: "status_quo", label: "Status Quo 2025", simView: longB, lens: app.state.compare.lens };
+    const longDec = app.runDecorators(baseInfo);
+    assert.equal(longDec.fileName, "usaciv-compare-command_economy-vs-status_quo-2035.png");
+    const longCanvas = composeImage(longDec);
+    for (const t of longCanvas._mock.texts) {
+      assert.ok(!t.text.includes("\u2026"), `unexpected truncation for long regime names: "${t.text}"`);
+    }
 
     cleanup();
   } finally {
@@ -440,8 +681,120 @@ test("decorate(ctx, geom) paints crisp labels inside caption bounds across Statu
   }
 });
 
-test("Wave 2B shareCard.js and share_card.test.js use pure LF line endings (0 CRLF)", () => {
-  for (const rel of ["web/js/ext/econSim/shareCard.js", "tests/js/share_card.test.js"]) {
+test("Wave 3 B2: isV1Legacy appends 'v1 link' to Share Card badge in single and Split View modes", () => {
+  // Brand helpers directly
+  const singleV1 = getShareBrandOverrides({ regimeLabel: "Nordic Model", year: 2035, isV1Legacy: true });
+  assert.equal(singleV1.badge, "SIMULATION \u2014 not a forecast \u00b7 v1 link");
+  assert.equal(singleV1.isV1Legacy, true);
+
+  const singleV1Rules = getShareBrandOverrides({ regimeLabel: "Nordic Model", year: 2035, rulesCount: 2, isV1Legacy: true });
+  assert.equal(singleV1Rules.badge, "SIMULATION \u2014 not a forecast \u00b7 Custom Rules (2) \u00b7 v1 link");
+
+  const compareV1 = getCompareShareOverrides({ regimeA: "Nordic Model", regimeB: "Free Market", year: 2035, rulesCount: 1, isV1Legacy: true });
+  assert.equal(compareV1.badge, "SIMULATION \u2014 not a forecast \u00b7 Custom Rules (1) \u00b7 v1 link");
+  assert.equal(compareV1.isV1Legacy, true);
+
+  const nonV1 = getCompareShareOverrides({ regimeA: "Nordic Model", regimeB: "Free Market", year: 2035, isV1Legacy: false });
+  assert.equal(nonV1.badge.includes("v1 link"), false);
+
+  // End-to-end via decorateSimShareInfo in single & compare modes
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, "canvas");
+      const mock = makeMockCtx();
+      return { width: 0, height: 0, getContext: () => mock.ctx, _mock: mock };
+    },
+  };
+  try {
+    const svLegacy = makeSimView("nordic_model", { turn: 10, year: 2035, rulesSig: "sq5", rulesCount: 1, isV1Legacy: true });
+    const appSingle = makeMockApp(svLegacy);
+    const baseInfo = {
+      renderMap: () => true,
+      lens: appSingle.state.lens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    };
+    const decSingle = decorateSimShareInfo(baseInfo, appSingle);
+    assert.match(decSingle.badge, /Custom Rules \(1\) \u00b7 v1 link$/);
+    const cvSingle = composeImage(decSingle);
+    assert.ok(cvSingle._mock.texts.some((t) => t.text.includes("v1 link")), "single-view v1 canvas must paint v1 link badge");
+
+    const svB = makeSimView("status_quo", { turn: 10, year: 2035, rulesSig: "sq5", rulesCount: 1, isV1Legacy: false });
+    const appCompare = makeMockApp(svLegacy, {
+      compare: {
+        x: 640,
+        presetId: "status_quo",
+        label: "Status Quo 2025",
+        simView: svB,
+        lens: { id: "sim-growth", name: "Growth since 2025", isSim: true, ramp: ["#4a0e17", "#efe6d2", "#0f5a55"] },
+      },
+    });
+    const decCompare = decorateSimShareInfo({ ...baseInfo, isCompare: true, compareClaimed: false }, appCompare);
+    assert.equal(decCompare.compareClaimed, true);
+    assert.match(decCompare.badge, /Custom Rules \(1\) \u00b7 v1 link$/);
+    const cvCompare = composeImage(decCompare);
+    assert.ok(cvCompare._mock.texts.some((t) => t.text.includes("v1 link")), "split-view v1 canvas must paint v1 link badge");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("Wave 3 S8: non-sim Explore lens prints '<lens.name> · 2025 baseline' beside mini ramp in paintSimShareCaption", () => {
+  const geom = makeMockGeom();
+  const view = makeSimView("command_economy", { turn: 10, year: 2035, rulesSig: "" });
+  const app = makeMockApp(view);
+
+  const exploreLenses = [
+    { id: "income", name: "Median Income", isSim: false, ramp: ["#2c3e50", "#efe6d2", "#2e9c8a"] },
+    { id: "bachelors", name: "Bachelor's Degree", ramp: ["#1f2d3d", "#c9a45c", "#f3e6c4"] },
+  ];
+
+  for (const exploreLens of exploreLenses) {
+    const info = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: exploreLens,
+      formatValue: () => "$80K",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    }, app);
+    const { ctx, texts, rects } = makeMockCtx();
+    info.decorate(ctx, geom);
+    assertInsideCaptionBounds(geom, texts, rects);
+
+    const expectedLabel = `${exploreLens.name} \u00b7 2025 baseline`;
+    assert.ok(
+      texts.some((t) => t.text === expectedLabel),
+      `expected explicit "${expectedLabel}" beside ramp, got: ${texts.map((t) => t.text).join(" | ")}`,
+    );
+    for (const t of texts) {
+      assert.ok(!t.text.includes("\u2026"), `Explore-lens sim caption must not truncate: "${t.text}"`);
+    }
+  }
+
+  // Contrast: real sim lens (isSim: true) does NOT print '2025 baseline' beside the mini ramp.
+  const simInfo = decorateSimShareInfo({
+    renderMap: () => true,
+    lens: app.state.lens,
+    formatValue: () => "0%",
+    selection: null,
+    isSim: true,
+    simClaimed: false,
+  }, app);
+  const { ctx: simCtx, texts: simTexts } = makeMockCtx();
+  simInfo.decorate(simCtx, geom);
+  assert.equal(simTexts.some((t) => t.text.includes("2025 baseline")), false, "sim lens must not print Explore 2025 baseline tag");
+});
+
+test("v0.2 Wave 1E brand.js, shareCard.js, and share_card.test.js use pure LF line endings (0 CRLF)", () => {
+  for (const rel of [
+    "web/js/ext/econSim/brand.js",
+    "web/js/ext/econSim/shareCard.js",
+    "tests/js/share_card.test.js",
+  ]) {
     const raw = fs.readFileSync(path.join(ROOT, rel), "utf8");
     assert.equal(raw.includes("\r\n"), false, `${rel} must use pure LF (0 CRLF)`);
   }

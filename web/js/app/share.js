@@ -62,6 +62,9 @@ export function composeImage(info, { height = IMG_H } = {}) {
   if (info?.isSim && !info.simClaimed) {
     throw new Error("share: refusing to render simulated view without a sim share decorator");
   }
+  if (info?.isCompare && !info.compareClaimed) {
+    throw new Error("share: refusing to render split-view compare without a compare share decorator");
+  }
   const imgH = Math.max(CAPTION_H + 100, Math.round(height)); // a shorter frame serves 1.91:1 social cards
   const cv = document.createElement("canvas");
   cv.width = IMG_W;
@@ -79,6 +82,7 @@ export function composeImage(info, { height = IMG_H } = {}) {
   try {
     ok = info.renderMap(map, IMG_W, mapH);
   } catch (err) {
+    if (info?.isSim || info?.isCompare) throw err;
     console.warn("share: map render failed", err);
   }
   if (ok) ctx.drawImage(map, 0, 0);

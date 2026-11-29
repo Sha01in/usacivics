@@ -2,14 +2,23 @@
 // Installs the top-bar "Simulate" button and registers the `#sim=` hash key immediately,
 // while deferring session.js, engine/regional modules, and macro_baseline.json until first use.
 
-function injectCss() {
+function injectStyleLink(id, relHref) {
   if (typeof document === "undefined" || !document.head) return;
-  if (document.getElementById("econsim-css")) return;
+  if (document.getElementById(id)) return;
   const l = document.createElement("link");
-  l.id = "econsim-css";
+  l.id = id;
   l.rel = "stylesheet";
-  l.href = new URL("../../../css/econsim.css", import.meta.url).href;
+  l.href = new URL(relHref, import.meta.url).href;
   document.head.appendChild(l);
+}
+
+function injectCss() {
+  injectStyleLink("econsim-css", "../../../css/econsim.css");
+}
+
+function injectSessionCss() {
+  injectStyleLink("econsim-drawer-css", "../../../css/econsim-drawer.css");
+  injectStyleLink("econsim-place-css", "../../../css/econsim-place.css");
 }
 
 /**
@@ -41,6 +50,7 @@ export function install(app) {
 
   async function ensureSession() {
     if (session) return session;
+    injectSessionCss();
     if (!sessionPromise) {
       loading = true;
       sessionPromise = import("./session.js")

@@ -10,11 +10,11 @@
 //   * Banners: zoomed in, the banners that show their yield row also carry the city-type badge (districts.json),
 //     handed to render/banners.js as app.state.cityBadges; districts.json loads the first time the map is zoomed in
 //     that far (or a City View opens).
-import { buildModel, placeDistricts } from "./model.js";
+import { buildModel, applySimToModel, placeDistricts } from "./model.js";
 import { badgeOf } from "./districts.js";
 import { createMapLayer } from "./mapLayer.js";
 import { createBannerFocus } from "./bannerFocus.js";
-import { render, goToSection } from "./screen.js";
+import { render, updateSim, goToSection } from "./screen.js";
 import { icon } from "../../ui/icon.js";
 import { esc } from "../../format.js";
 
@@ -42,7 +42,7 @@ export async function install(app) {
   const banners = createBannerFocus(app);
   const layer = createMapLayer(app, { focusRect: banners.focusRect });
   const cv = {
-    city: null, model: null, dock: null, legend: null, highlight: null,
+    city: null, model: null, dock: null, legend: null, highlight: null, offSim: null,
     pinned: -1, prevCam: null, fromPreview: false, restoreCam: true, exiting: false, resForced: false, timer: 0,
   };
   const origCityPanel = app.panels.city;
@@ -112,7 +112,7 @@ export async function install(app) {
     if (!city) return;
     const same = cv.city === city && cv.dock && !cv.dock.hidden;
     cv.city = city;
-    const m = buildModel(app, city);
+    const m = buildModel(app, city, app.state?.simView || null);
     m.cityList = app.data.cities;
     m.landColor = layer.landColor;
     cv.model = m;
@@ -328,6 +328,13 @@ export async function install(app) {
         show(city);
       }
       startAnim();
+      cv.offSim?.();
+      cv.offSim = typeof app.on === "function" ? app.on("sim", (simView) => {
+        if (app.mode !== MODE || !cv.model || !cv.dock || cv.dock.hidden) return;
+        applySimToModel(cv.model, simView || null);
+        updateSim(cv.dock, cv.model);
+        app.requestDraw();
+      }) : null;
       const tip = document.getElementById("tooltip");
       if (tip) tipObserver.observe(tip, { childList: true, subtree: true, characterData: true });
     },
@@ -335,6 +342,8 @@ export async function install(app) {
       cv.exiting = true;
       try {
         stopAnim();
+        cv.offSim?.();
+        cv.offSim = null;
         const city = cv.city;
         cv.city = null;
         cv.model = null;
@@ -342,7 +351,7 @@ export async function install(app) {
         banners.set(null);
         tipObserver.disconnect();
         if (cv.dock) {
-          cv.dock.classList.remove("cv-dock");
+          cv.dock.classList.remove("cv-dock", "cv-sim");
           cv.dock.onscroll = null;
           cv.dock.style.transform = "";
         }

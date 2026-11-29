@@ -1,9 +1,10 @@
-// Complete scalar-only parameter registry (PARAMS_V1), Civ IV Civic columns,
-// Fiscal/Trade Sliders, and 6 Preset Loadouts.
+// Complete scalar-only parameter registry (PARAMS_V2), Civ IV Civic columns (incl. Labour),
+// Fiscal/Trade Sliders, 6 Preset Loadouts, frozen v0.1.0 preset vectors, and Model Book Dials.
 // Pure DOM-free ES module (imports nothing outside web/js/sim/).
 //
 // Provenance rules:
-// - "cited": verified against a specific published paper/table (fixed across Wave 1/3).
+// - "cited": verified against a specific published paper/table (strictly 3 scalars:
+//   taylor_pi_indep, taylor_y_indep, debt_yield_slope).
 // - "calibrated": structural functional-form calibration (tunable within `range` with logged diff).
 // - Every numeric constant used by mechanisms.js / engine.js / regional.js lives here so
 //   both the engine and the in-app Model Book read the exact same registry.
@@ -20,7 +21,7 @@ const P = (value, range, basis, unit, group, label, cite) => ({
   value, range, basis, unit, group, label, cite,
 });
 
-export const PARAMS_V1 = deepFreeze({
+export const PARAMS_V2 = deepFreeze({
   // --- Growth, Production, Capital & Public Investment ---
   alpha_k: P(0.34, [0.28, 0.40], "calibrated", "share", "growth",
     "Private capital income share (alpha)",
@@ -118,7 +119,7 @@ export const PARAMS_V1 = deepFreeze({
     "Maximum unemployment ceiling",
     "Calibrated Great-Depression-scale unemployment upper bound"),
 
-  // --- Labor Supply, Hours & Quintile Purchasing Power ---
+  // --- Labor Supply, Hours, Labour Civic Institutions & Quintile Purchasing Power ---
   labor_supply_total: P(0.33, [0.20, 0.50], "calibrated", "elasticity", "labor",
     "Steady-state labor supply elasticity (split across LFP & hours)",
     "Anchored to Chetty (2012), Econometrica 80(3), Table I intensive benchmark (0.33); split into extensive (labor_ext_elas) and residual intensive margins"),
@@ -140,6 +141,39 @@ export const PARAMS_V1 = deepFreeze({
   infl_drag_thresh: P(0.03, [0.02, 0.05], "calibrated", "rate/yr", "labor",
     "Inflation threshold where high-inflation real distortions begin",
     "Calibrated threshold above Fed target where menu/shoe-leather/tax-bracket distortions bite"),
+  labour_halflife_yr: P(1.5, [0.5, 3.0], "calibrated", "years", "labor",
+    "Half-life of labour institution transition",
+    "Calibrated institutional adjustment speed for collective bargaining or employment-mandate reforms"),
+  lab_omega_flex: P(1.000, [1.0, 1.0], "calibrated", "ratio", "labor",
+    "Reallocation TFP multiplier: At-Will Market civic",
+    "U.S. baseline at-will labour-market reallocation normalization (1.000)"),
+  lab_omega_bargain: P(0.992, [0.97, 1.00], "calibrated", "ratio", "labor",
+    "Reallocation TFP multiplier: Sectoral Bargaining civic",
+    "Stylized calibration; direction per Calmfors & Driffill (1988) and Andersen & Svarer (2007) coordinated-bargaining reallocation friction"),
+  lab_omega_rigid: P(0.960, [0.90, 0.99], "calibrated", "ratio", "labor",
+    "Reallocation TFP multiplier: Strict Job Protection civic",
+    "Stylized calibration; direction per Hopenhayn & Rogerson (1993), JPE 101(5) firing-cost job-reallocation TFP drag"),
+  lab_nairu_flex: P(0.000, [0.0, 0.0], "calibrated", "rate", "labor",
+    "Structural NAIRU wedge: At-Will Market civic",
+    "U.S. baseline structural unemployment normalization (0.0 pp)"),
+  lab_nairu_bargain: P(0.005, [0.0, 0.02], "calibrated", "rate", "labor",
+    "Structural NAIRU wedge: Sectoral Bargaining civic",
+    "Stylized calibration; direction per Calmfors & Driffill (1988) and Andersen & Svarer (2007) coordinated-bargaining structural unemployment"),
+  lab_nairu_rigid: P(0.025, [0.01, 0.06], "calibrated", "rate", "labor",
+    "Structural NAIRU wedge: Strict Job Protection civic",
+    "Stylized calibration; direction per Blanchard & Wolfers (2000), EJ 110(462) and Lindbeck & Snower (1988) dismissal-protection NAIRU wedge"),
+  lab_comp_flex: P(0.00, [0.0, 0.0], "calibrated", "intensity", "labor",
+    "Pre-tax wage compression intensity: At-Will Market civic",
+    "U.S. baseline market wage-dispersion normalization (0.00)"),
+  lab_comp_bargain: P(0.12, [0.04, 0.22], "calibrated", "intensity", "labor",
+    "Pre-tax wage compression intensity: Sectoral Bargaining civic",
+    "Stylized calibration; direction per Farber et al. (2021), QJE 136(3) union and sectoral-bargaining pre-tax wage compression"),
+  lab_comp_rigid: P(0.18, [0.08, 0.30], "calibrated", "intensity", "labor",
+    "Pre-tax wage compression intensity: Strict Job Protection civic",
+    "Stylized calibration; direction per Lindbeck & Snower (1988) statutory wage-floor compression among employed insiders"),
+  lab_unemp_q1_inc: P(2.20, [1.0, 3.5], "calibrated", "ratio", "labor",
+    "Excess structural unemployment incidence on Q1 market earnings",
+    "Anchored to Aaronson et al. (2019), BPEA disproportionate low-skill disemployment sensitivity"),
 
   // --- Ownership / SOE Civics & Soft-Budget Constraints ---
   soe_halflife_yr: P(2.2, [0.5, 2.5], "calibrated", "years", "ownership",
@@ -238,7 +272,7 @@ export const PARAMS_V1 = deepFreeze({
     "U.S. Treasury weighted-average maturity (~5.5 yr) effective annual coupon repricing share"),
   debt_yield_slope: P(0.030, [0.020, 0.045], "cited", "slope", "fiscal",
     "Real 10-yr Treasury yield slope per 1.0 Debt/GDP",
-    "Laubach (2009), RESTAT 91(4), Table 2 (3-4 bps per percentage point of Debt/GDP)"),
+    "Laubach (2009), JEEA 7(4), 858–885 (3–4 bps per pp)"),
   debt_nonlinear_thresh: P(1.30, [1.10, 1.55], "calibrated", "ratio GDP", "fiscal",
     "Debt/GDP threshold where sovereign risk premium turns convex",
     "Calibrated fiscal-space inflection point above 130% Debt/GDP"),
@@ -344,7 +378,7 @@ export const PARAMS_V1 = deepFreeze({
     "Annual hyperinflation cap",
     "Numerical safety cap keeping extreme command monetization bounded"),
 
-  // --- RoW Tariffs, Retaliation & Regional Tilt ---
+  // --- RoW Tariffs, Retaliation & Regional Trade Tilt ---
   tariff_passthrough: P(0.92, [0.80, 1.00], "calibrated", "elasticity", "trade",
     "Tariff pass-through into domestic landed import prices",
     "Anchored to Amiti, Redding & Weinstein (2019), JEP 33(4), Fajgelbaum et al. (2020), QJE 135(1), and Cavallo et al. (2021), AER:I (~92-100% border pass-through)"),
@@ -398,7 +432,52 @@ export const PARAMS_V1 = deepFreeze({
   tmrw_repressed_wt: P(1.00, [0.50, 1.80], "calibrated", "weight", "tomorrow",
     "Tomorrow stability penalty on repressed price overhang",
     "Calibrated deferred inflation & rationing-collapse overhang weight"),
+
+  // --- Regional Migration, Housing & Micro Indicators (v0.2) ---
+  mig_income_elas: P(0.35, [0.10, 0.70], "calibrated", "rate/yr", "regional",
+    "Annual domestic migration elasticity to relative local output",
+    "Anchored to Blanchard & Katz (1992), BPEA regional employment-shock labor mobility response"),
+  mig_rent_elas: P(0.035, [0.01, 0.08], "calibrated", "rate/yr", "regional",
+    "Annual domestic migration outflow sensitivity to excess rent burden",
+    "Anchored to Hsieh & Moretti (2019), AEJ:Macro housing-cost spatial misallocation and coastal out-migration"),
+  mig_shortage_elas: P(0.08, [0.02, 0.20], "calibrated", "rate/yr", "regional",
+    "Annual domestic migration outflow sensitivity to local shortage intensity",
+    "Calibrated Rosen-Roback disamenity response to localized rationing and housing queues"),
+  mig_controls_lock: P(0.55, [0.20, 0.85], "calibrated", "share", "regional",
+    "Domestic mobility lock-in reduction under price/rent controls",
+    "Anchored to Diamond, McQuade & Qian (2019), AER 109(9) rent-control incumbent mobility lock-in"),
+  mig_rate_cap: P(0.025, [0.01, 0.05], "calibrated", "rate/yr", "regional",
+    "Maximum annual net domestic migration rate per region",
+    "Calibrated annual metro/state domestic migration flow cap (+/-2.5%/yr) matching post-2000 Census bounds"),
+  reg_okun_beta: P(0.30, [0.10, 0.50], "calibrated", "ratio", "regional",
+    "Regional Okun unemployment sensitivity to relative per-capita output",
+    "Calibrated sub-national unemployment dispersion response around national Okun path"),
+  reg_inc_output_elas: P(0.75, [0.40, 1.00], "calibrated", "elasticity", "regional",
+    "Regional median income pass-through from relative per-capita output",
+    "Calibrated local wage and household-income pass-through from metro/state productivity differentials"),
+  rent_mig_elas: P(0.70, [0.30, 1.20], "calibrated", "elasticity", "regional",
+    "Local market rent elasticity to cumulative regional migration",
+    "Anchored to Saiz (2010), QJE 125(3) inverse housing-supply demand pressure from local population inflows"),
+  rent_supply_elas: P(0.35, [0.10, 0.70], "calibrated", "elasticity", "regional",
+    "Market rent sensitivity to national construction-sector output share",
+    "Calibrated aggregate residential-construction supply relief elasticity on real rents"),
+  rent_cap_pass: P(0.50, [0.20, 0.80], "calibrated", "share", "regional",
+    "Observed rent suppression pass-through under administrative price caps",
+    "Calibrated partial pass-through of administrative price ceilings into statutory observed median rents"),
+  home_rate_semi_elas: P(4.5, [2.0, 8.0], "calibrated", "semi-elas", "regional",
+    "Real home-value semi-elasticity to real 10-year Treasury yields",
+    "Anchored to Himmelberg, Mayer & Sinai (2005), JEP 19(4) user-cost capitalization of long-term real rates"),
+  home_soe_disc: P(0.35, [0.10, 0.70], "calibrated", "slope", "regional",
+    "Private residential valuation discount under state ownership expansion",
+    "Calibrated private property-rights and asset-market capitalization discount under elevated SOE share"),
 });
+
+// Backward-compatible alias so Wave 0/1 callers importing PARAMS_V1 resolve cleanly to PARAMS_V2.
+export const PARAMS_V1 = PARAMS_V2;
+
+// Fixed zero-sum quintile pre-tax wage-compression shift vector (sums identically to 0.000).
+// Exported outside PARAMS_V2 so PARAMS_V2 remains strictly scalar and mechanisms.js uses zero magic literals.
+export const LABOUR_COMP_SHIFTS = Object.freeze([0.055, 0.075, 0.045, 0.025, -0.200]);
 
 export const CIVICS = deepFreeze({
   ownership: {
@@ -432,6 +511,37 @@ export const CIVICS = deepFreeze({
       { id: "treasury_directed", label: "Treasury-Directed", summary: "Rates pegged low (-200 bps) & 55% monetization of deficits >3% GDP.", piKey: "taylor_pi_treas", yKey: "taylor_y_treas", iotaKey: "fed_iota_treas", monKey: "fed_mon_treas", dmonKey: "fed_dmon_treas", biasKey: "fed_bias_treas" },
     ],
   },
+  labour: {
+    id: "labour",
+    label: "Labour",
+    subtitle: "Wage bargaining & employment protection",
+    options: [
+      {
+        id: "flexible_market",
+        label: "At-Will Market",
+        summary: "At-will hiring and decentralized wage setting (U.S. baseline).",
+        omegaKey: "lab_omega_flex",
+        nairuKey: "lab_nairu_flex",
+        compKey: "lab_comp_flex",
+      },
+      {
+        id: "collective_bargaining",
+        label: "Sectoral Bargaining",
+        summary: "Coordinated sectoral wage agreements; compresses pre-tax wages with modest structural friction.",
+        omegaKey: "lab_omega_bargain",
+        nairuKey: "lab_nairu_bargain",
+        compKey: "lab_comp_bargain",
+      },
+      {
+        id: "rigid_mandates",
+        label: "Strict Job Protection",
+        summary: "Strong dismissal restrictions and statutory wage floors; compresses insider pay while raising structural unemployment.",
+        omegaKey: "lab_omega_rigid",
+        nairuKey: "lab_nairu_rigid",
+        compKey: "lab_comp_rigid",
+      },
+    ],
+  },
 });
 
 export const SLIDERS = deepFreeze([
@@ -456,6 +566,84 @@ export const CODE_TO_PRESET = deepFreeze(
   Object.fromEntries(Object.entries(PRESET_CODES).map(([id, code]) => [code, id])),
 );
 
+// Frozen v0.1.0 preset policy vectors + neutral Labour civic ("flexible_market").
+// Used strictly by codec.js when decoding legacy `#sim=1.…` links so historical replay links
+// preserve their exact original loadouts rather than inheriting v0.2 preset revisions.
+export const PRESETS_V1_FROZEN = deepFreeze({
+  status_quo: {
+    ownership: "private",
+    prices: "market",
+    money: "independent_fed",
+    labour: "flexible_market",
+    labor_tax: 0.28,
+    corp_tax: 0.25,
+    consumption_tax: 0.05,
+    transfers: 0.130,
+    public_invest: 0.055,
+    tariff_rate: 0.03,
+  },
+  free_market: {
+    ownership: "private",
+    prices: "market",
+    money: "independent_fed",
+    labour: "flexible_market",
+    labor_tax: 0.23,
+    corp_tax: 0.15,
+    consumption_tax: 0.05,
+    transfers: 0.100,
+    public_invest: 0.055,
+    tariff_rate: 0.00,
+  },
+  nordic_model: {
+    ownership: "mixed",
+    prices: "market",
+    money: "independent_fed",
+    labour: "flexible_market",
+    labor_tax: 0.38,
+    corp_tax: 0.21,
+    consumption_tax: 0.22,
+    transfers: 0.205,
+    public_invest: 0.075,
+    tariff_rate: 0.01,
+  },
+  tariff_wall: {
+    ownership: "private",
+    prices: "market",
+    money: "independent_fed",
+    labour: "flexible_market",
+    labor_tax: 0.28,
+    corp_tax: 0.25,
+    consumption_tax: 0.05,
+    transfers: 0.130,
+    public_invest: 0.055,
+    tariff_rate: 0.45,
+  },
+  state_socialism: {
+    ownership: "state_led",
+    prices: "targeted_caps",
+    money: "accommodating_fed",
+    labour: "flexible_market",
+    labor_tax: 0.44,
+    corp_tax: 0.45,
+    consumption_tax: 0.08,
+    transfers: 0.210,
+    public_invest: 0.070,
+    tariff_rate: 0.20,
+  },
+  command_economy: {
+    ownership: "command",
+    prices: "general_controls",
+    money: "treasury_directed",
+    labour: "flexible_market",
+    labor_tax: 0.52,
+    corp_tax: 0.55,
+    consumption_tax: 0.10,
+    transfers: 0.225,
+    public_invest: 0.080,
+    tariff_rate: 0.50,
+  },
+});
+
 export const PRESETS = deepFreeze({
   status_quo: {
     id: "status_quo",
@@ -467,6 +655,7 @@ export const PRESETS = deepFreeze({
       ownership: "private",
       prices: "market",
       money: "independent_fed",
+      labour: "flexible_market",
       labor_tax: 0.28,
       corp_tax: 0.25,
       consumption_tax: 0.05,
@@ -480,11 +669,12 @@ export const PRESETS = deepFreeze({
     code: "fm",
     label: "Free Market",
     short: "Free Market",
-    summary: "Lower labor & corporate taxes paired with transfer restraint, open trade, and steady infrastructure.",
+    summary: "Lower labor & corporate taxes paired with transfer restraint, at-will labour, open trade, and steady infrastructure.",
     policy: {
       ownership: "private",
       prices: "market",
       money: "independent_fed",
+      labour: "flexible_market",
       labor_tax: 0.23,
       corp_tax: 0.15,
       consumption_tax: 0.05,
@@ -498,11 +688,12 @@ export const PRESETS = deepFreeze({
     code: "nd",
     label: "Nordic Model",
     short: "Nordic Model",
-    summary: "High VAT & labor taxes funding generous transfers and public investment, with low corporate tax, open trade, and an independent Fed.",
+    summary: "High VAT & labor taxes funding generous transfers and public investment, paired with sectoral bargaining, low corporate tax, open trade, and an independent Fed.",
     policy: {
       ownership: "mixed",
       prices: "market",
       money: "independent_fed",
+      labour: "collective_bargaining",
       labor_tax: 0.38,
       corp_tax: 0.21,
       consumption_tax: 0.22,
@@ -516,11 +707,12 @@ export const PRESETS = deepFreeze({
     code: "tw",
     label: "Tariff Wall",
     short: "Tariff Wall",
-    summary: "45% across-the-board goods tariffs with Status Quo fiscal and monetary settings, isolating import-input, retaliation, and customs-revenue channels.",
+    summary: "45% across-the-board goods tariffs with Status Quo fiscal, monetary, and labour settings, isolating import-input, retaliation, and customs-revenue channels.",
     policy: {
       ownership: "private",
       prices: "market",
       money: "independent_fed",
+      labour: "flexible_market",
       labor_tax: 0.28,
       corp_tax: 0.25,
       consumption_tax: 0.05,
@@ -534,11 +726,12 @@ export const PRESETS = deepFreeze({
     code: "ss",
     label: "State Socialism",
     short: "State Socialism",
-    summary: "State-led commanding heights, targeted price caps, accommodating central bank, high taxes & 20% tariffs.",
+    summary: "State-led commanding heights, targeted price caps, strict job protection, accommodating central bank, high taxes & 20% tariffs.",
     policy: {
       ownership: "state_led",
       prices: "targeted_caps",
       money: "accommodating_fed",
+      labour: "rigid_mandates",
       labor_tax: 0.44,
       corp_tax: 0.45,
       consumption_tax: 0.08,
@@ -552,11 +745,12 @@ export const PRESETS = deepFreeze({
     code: "cm",
     label: "Command Economy",
     short: "Command",
-    summary: "Comprehensive state monopoly, economy-wide price controls, Treasury-directed deficit monetization, and high-tariff 50% duties.",
+    summary: "Comprehensive state monopoly, economy-wide price controls, strict job protection, Treasury-directed deficit monetization, and 50% tariffs.",
     policy: {
       ownership: "command",
       prices: "general_controls",
       money: "treasury_directed",
+      labour: "rigid_mandates",
       labor_tax: 0.52,
       corp_tax: 0.55,
       consumption_tax: 0.10,
@@ -567,8 +761,242 @@ export const PRESETS = deepFreeze({
   },
 });
 
-/** Extract a plain key -> scalar number map from PARAMS_V1 (or custom overrides). */
-export function paramValues(registry = PARAMS_V1) {
+function makeDial(code, key, min, max, step, format, label, note) {
+  const spec = PARAMS_V2[key];
+  const maxStep = Math.ceil((max - min) / step - 1e-9);
+  return {
+    code,
+    key,
+    min,
+    max,
+    step,
+    maxStep,
+    defaultValue: spec.value,
+    unit: spec.unit,
+    format,
+    label,
+    note,
+  };
+}
+
+// Top-10 safe tweakable Model Book elasticity dials (frozen, append-only 2-char URL codes).
+export const MODEL_BOOK_DIALS = deepFreeze([
+  makeDial("ls", "labor_supply_total", 0.20, 0.50, 0.01, "dec2",
+    "Labor Supply Elasticity",
+    "Hours and participation response to after-tax keep-share (Chetty micro 0.20 vs. macro 0.50)."),
+  makeDial("el", "eti_labor_total", 0.13, 0.40, 0.01, "dec2",
+    "Taxable Labor Income Elasticity",
+    "Tax-base avoidance sensitivity governing the labor Laffer peak (Saez et al.)."),
+  makeDial("iu", "inv_usercost_elas", 0.50, 1.20, 0.05, "dec2",
+    "Investment User-Cost Elasticity",
+    "Private capital formation response to corporate tax wedges and real yields (Hassett & Hubbard)."),
+  makeDial("pc", "pub_cap_elas", 0.05, 0.12, 0.01, "dec2",
+    "Public Capital Output Elasticity",
+    "Output return on core infrastructure stock (Bom & Ligthart meta-range)."),
+  makeDial("rd", "rd_spillover", 0.001, 0.008, 0.0005, "pct2",
+    "Public R&D & Infrastructure Spillover",
+    "Frontier TFP growth spillover from public investment and basic research."),
+  makeDial("fm", "fiscal_mult_neutral", 0.40, 1.00, 0.05, "dec2",
+    "Neutral Fiscal Demand Multiplier",
+    "Short-run aggregate-demand multiplier at zero output gap (Ramey normal-times range)."),
+  makeDial("sq", "soe_quad", 0.12, 0.45, 0.02, "dec2",
+    "Convex State-Ownership Drag",
+    "Quadratic information and incentive misallocation drag at high state ownership."),
+  makeDial("ps", "pc_supply_elas", 0.30, 0.85, 0.05, "dec2",
+    "Price-Control Supply Contraction",
+    "Output contraction exponent from repressed price gaps under administrative ceilings."),
+  makeDial("dy", "debt_yield_slope", 0.020, 0.045, 0.002, "dec3",
+    "Debt-to-Yield Slope (Laubach)",
+    "Real 10-year Treasury yield rise per 100 pp of Debt/GDP (Laubach 2009)."),
+  makeDial("as", "armington_sigma", 2.0, 4.5, 0.1, "dec1",
+    "Armington Trade Elasticity",
+    "Long-run trade volume substitution elasticity for tariffs and foreign retaliation."),
+]);
+
+export const MODEL_BOOK_DIAL_BY_CODE = deepFreeze(
+  Object.fromEntries(MODEL_BOOK_DIALS.map((d) => [d.code, d])),
+);
+
+export const MODEL_BOOK_DIAL_BY_KEY = deepFreeze(
+  Object.fromEntries(MODEL_BOOK_DIALS.map((d) => [d.key, d])),
+);
+
+const DIALS_SORTED_BY_CODE = Object.freeze(
+  [...MODEL_BOOK_DIALS].sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0)),
+);
+
+const RULE_TOKEN_RE = /^([a-z]{2})([0-9a-z])$/;
+const OVERRIDE_MEMO_LIMIT = 256;
+const overrideMemo = new Map();
+
+function round6(x) {
+  return Math.round(x * 1e6) / 1e6;
+}
+
+function dialValueFromStep(dial, stepIdx) {
+  const clampedStep = Math.max(0, Math.min(dial.maxStep, Math.trunc(stepIdx)));
+  const raw = dial.min + clampedStep * dial.step;
+  return round6(Math.min(dial.max, Math.max(dial.min, raw)));
+}
+
+function dialStepFromValue(dial, value) {
+  const clamped = Math.min(dial.max, Math.max(dial.min, value));
+  if (Math.abs(clamped - dial.max) <= 1e-12) return dial.maxStep;
+  const rawStep = Math.round((clamped - dial.min) / dial.step);
+  return Math.max(0, Math.min(dial.maxStep, rawStep));
+}
+
+function readOverrideEntries(overrides) {
+  if (!overrides) return [];
+  if (overrides instanceof Map) return [...overrides.entries()];
+  if (typeof overrides === "object") return Object.entries(overrides);
+  return [];
+}
+
+function isParamRegistry(obj) {
+  return Boolean(
+    obj
+    && typeof obj === "object"
+    && !(obj instanceof Map)
+    && Object.hasOwn(obj, "alpha_k")
+    && obj.alpha_k
+    && typeof obj.alpha_k === "object"
+    && typeof obj.alpha_k.value === "number",
+  );
+}
+
+/**
+ * Encode modified Model Book dial overrides as a deterministic rules signature:
+ * dot-separated `<2-char-code><base36-step>` tokens in strictly ascending code order,
+ * omitting dials equal to their PARAMS_V2 default. Returns "" when no dials differ.
+ *
+ * @param {Record<string, number>|Map<string, number>|null|undefined} overrides
+ * @returns {string}
+ */
+export function formatRulesSig(overrides) {
+  if (!overrides) return "";
+  const isMap = overrides instanceof Map;
+  const tokens = [];
+  for (const dial of DIALS_SORTED_BY_CODE) {
+    let raw;
+    if (isMap) {
+      raw = overrides.has(dial.key) ? overrides.get(dial.key) : undefined;
+    } else if (typeof overrides === "object" && Object.hasOwn(overrides, dial.key)) {
+      raw = overrides[dial.key];
+    }
+    if (typeof raw !== "number" || !Number.isFinite(raw)) continue;
+    const stepIdx = dialStepFromValue(dial, raw);
+    const snapped = dialValueFromStep(dial, stepIdx);
+    if (Math.abs(snapped - dial.defaultValue) <= 1e-12) continue;
+    tokens.push(`${dial.code}${stepIdx.toString(36)}`);
+  }
+  return tokens.join(".");
+}
+
+/**
+ * Strictly parse a rules signature (`<2-char-code><base36-step>` tokens joined by `.`,
+ * codes strictly ascending). Clamps valid step indices to each dial's `[min, max]`, omits
+ * default-equal values, and returns `null` on any malformed, unknown, duplicate, or
+ * out-of-order token.
+ *
+ * @param {string} sig
+ * @returns {Record<string, number>|null}
+ */
+export function parseRulesSig(sig) {
+  if (typeof sig !== "string") return null;
+  if (sig.length === 0) return {};
+  const tokens = sig.split(".");
+  const out = {};
+  let prevCode = "";
+  for (const tok of tokens) {
+    const m = RULE_TOKEN_RE.exec(tok);
+    if (!m) return null;
+    const code = m[1];
+    const stepChar = m[2];
+    if (!Object.hasOwn(MODEL_BOOK_DIAL_BY_CODE, code)) return null;
+    if (code <= prevCode) return null;
+    prevCode = code;
+    const dial = MODEL_BOOK_DIAL_BY_CODE[code];
+    const rawStep = parseInt(stepChar, 36);
+    if (!Number.isSafeInteger(rawStep) || rawStep < 0) return null;
+    const val = dialValueFromStep(dial, rawStep);
+    if (Math.abs(val - dial.defaultValue) > 1e-12) {
+      out[dial.key] = val;
+    }
+  }
+  return out;
+}
+
+/**
+ * Return a memoized, deeply frozen parameter registry applying clamped overrides on top of `base`
+ * without ever mutating `PARAMS_V2` or `base`.
+ *
+ * Canonical call: `withOverrides(overrides, base = PARAMS_V2)`.
+ * Also safely handles `(base, overrides)` if a registry is passed as the first argument.
+ *
+ * @param {Record<string, number>|Map<string, number>|null|undefined} overrides
+ * @param {object} [base=PARAMS_V2]
+ * @returns {typeof PARAMS_V2}
+ */
+export function withOverrides(overrides = null, base = PARAMS_V2) {
+  let effOverrides = overrides;
+  let effBase = base;
+  if (isParamRegistry(overrides) && !isParamRegistry(base)) {
+    effBase = overrides;
+    effOverrides = base;
+  }
+  if (!effBase || typeof effBase !== "object") effBase = PARAMS_V2;
+
+  const entries = readOverrideEntries(effOverrides);
+  if (entries.length === 0) return effBase;
+
+  const normalized = [];
+  for (const [key, rawVal] of entries) {
+    if (!Object.hasOwn(effBase, key)) continue;
+    if (typeof rawVal !== "number" || !Number.isFinite(rawVal)) continue;
+    const spec = effBase[key];
+    const dial = Object.hasOwn(MODEL_BOOK_DIAL_BY_KEY, key) ? MODEL_BOOK_DIAL_BY_KEY[key] : null;
+    const lo = dial ? dial.min : spec.range[0];
+    const hi = dial ? dial.max : spec.range[1];
+    const clamped = round6(Math.min(hi, Math.max(lo, rawVal)));
+    if (Math.abs(clamped - spec.value) <= 1e-12) continue;
+    normalized.push([key, clamped]);
+  }
+  if (normalized.length === 0) return effBase;
+
+  normalized.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+  const useMemo = effBase === PARAMS_V2;
+  const cacheKey = useMemo
+    ? normalized.map(([k, v]) => `${k}=${v}`).join("|")
+    : null;
+  if (useMemo && overrideMemo.has(cacheKey)) {
+    return overrideMemo.get(cacheKey);
+  }
+
+  const next = { ...effBase };
+  for (const [key, val] of normalized) {
+    const orig = effBase[key];
+    next[key] = Object.freeze({
+      ...orig,
+      value: val,
+      range: Object.freeze([...orig.range]),
+    });
+  }
+  const frozen = Object.freeze(next);
+
+  if (useMemo) {
+    if (overrideMemo.size >= OVERRIDE_MEMO_LIMIT) {
+      const oldestKey = overrideMemo.keys().next().value;
+      overrideMemo.delete(oldestKey);
+    }
+    overrideMemo.set(cacheKey, frozen);
+  }
+  return frozen;
+}
+
+/** Extract a plain key -> scalar number map from PARAMS_V2 (or custom overrides). */
+export function paramValues(registry = PARAMS_V2) {
   const out = {};
   for (const [k, spec] of Object.entries(registry)) out[k] = spec.value;
   return out;

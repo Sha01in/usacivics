@@ -277,6 +277,7 @@ export function buildData(app) {
     levels: { states: states_, metros, counties: counties_ },
     stateCells, countyCells, cellMetro, metroByCity,
     items, typeById,
+    simRev: 0,
     source: (id) => srcTitle.get(id) || null,
   };
 }
@@ -315,6 +316,23 @@ function makeLevel(def) {
         if (fieldByKey.has(f.key)) continue;
         def.fields.push(f);
         fieldByKey.set(f.key, f);
+      }
+    },
+    /** Remove dynamically added fields and delete their keys from every row's value map. */
+    removeFields(keys) {
+      const set = keys instanceof Set ? keys : new Set(keys || []);
+      if (!set.size) return;
+      for (let i = def.fields.length - 1; i >= 0; i--) {
+        const k = def.fields[i].key;
+        if (set.has(k)) {
+          def.fields.splice(i, 1);
+          fieldByKey.delete(k);
+        }
+      }
+      for (const k of set) fieldByKey.delete(k);
+      for (const r of def.rows) {
+        if (!r?.v) continue;
+        for (const k of set) delete r.v[k];
       }
     },
   };
@@ -462,4 +480,103 @@ export function rowsHighlight(level, rows, opts = {}) {
   const one = rows.length === 1 ? rows[0] : null;
   const label = opts.label ?? (one ? (one.level === "states" ? one.name : `${one.full || one.name}${one.sub ? `, ${one.sub}` : ""}`) : "");
   return { ...level.highlight(rows, opts), dimOthers: !!opts.dim, color: opts.color, label };
+}
+
+// --- live simulation columns (states and metros only; counties have no simulation resolution) ----------------------
+export const SIM_EXPLORER_KEYS = Object.freeze([
+  "sim_gdp_vs_sq",
+  "sim_shortage",
+  "sim_net_mig",
+  "sim_unemp",
+  "sim_rent_vs_sq",
+]);
+
+function makeSimFields() {
+  // Strictly lens: null on every simulation field so Explorer can never create a stale sim lens.
+  return [
+    F4("sim_gdp_vs_sq", "Sim GDP vs SQ", "signed", {
+      unit: "vs Status Quo", higher_is: "good", group: "Simulation", lens: null, derived: true,
+      description: "Simulated real GDP percentage difference relative to same-year Status Quo.",
+    }),
+    F4("sim_shortage", "Sim Shortage", "pct", {
+      unit: "shortage index", higher_is: "bad", group: "Simulation", lens: null, derived: true,
+      description: "Simulated local rationing and queue severity under price controls (0% = market clearing).",
+    }),
+    F4("sim_net_mig", "Sim Net Migration", "signed", {
+      unit: "% of population / yr", higher_is: "neutral", group: "Simulation", lens: null, derived: true,
+      description: "Simulated annual domestic net migration rate as a share of local population (zero-sum nationwide).",
+    }),
+    F4("sim_unemp", "Sim Unemployment", "pct", {
+      unit: "unemployed ÷ labour force", higher_is: "bad", group: "Simulation", lens: null, derived: true,
+      description: "Simulated regional unemployment rate at the active simulation turn.",
+    }),
+    F4("sim_rent_vs_sq", "Sim Rent vs SQ", "signed", {
+      unit: "vs Status Quo", higher_is: "bad", group: "Simulation", lens: null, derived: true,
+      description: "Simulated median rent percentage difference relative to same-year Status Quo.",
+    }),
+  ];
+}
+
+const numOrNull = (x) => (fin(x) ? x : null);
+
+function writeSimValues(row, rec) {
+  if (!row?.v) return;
+  const pop = fin(rec?.population) ? rec.population : row.v.population;
+  row.v.sim_gdp_vs_sq = numOrNull(rec?.gdpVsSq ?? rec?.vsSq?.gdp);
+  row.v.sim_shortage = numOrNull(rec?.shortage);
+  row.v.sim_net_mig = fin(rec?.net_migration_rate)
+    ? rec.net_migration_rate
+    : ratio(rec?.net_migration, pop);
+  row.v.sim_unemp = numOrNull(rec?.unemployment);
+  row.v.sim_rent_vs_sq = numOrNull(rec?.vsSq?.median_rent ?? rec?.rentVsSq);
+}
+
+function hasAnySimField(states, metros) {
+  return SIM_EXPLORER_KEYS.some((k) => Boolean(states?.field?.(k) || metros?.field?.(k)));
+}
+
+/**
+ * Sync the 5 live simulation columns onto Advisor states and metros (never counties).
+ * Returns true when fields or values changed and the caller should rebuild; false on no-op / matching rev.
+ */
+export function syncSimFields(data, simView) {
+  if (!data) return false;
+  const states = data.levels?.states ?? data.states ?? null;
+  const metros = data.levels?.metros ?? data.metros ?? null;
+
+  if (simView == null) {
+    if (!data.simRev && !hasAnySimField(states, metros)) return false;
+    states?.removeFields?.(SIM_EXPLORER_KEYS);
+    metros?.removeFields?.(SIM_EXPLORER_KEYS);
+    data.simRev = 0;
+    return true;
+  }
+
+  const hasRev = fin(simView.rev);
+  const alreadySynced = hasAnySimField(states, metros);
+  if (hasRev && alreadySynced && data.simRev === simView.rev) return false;
+
+  if (states) {
+    states.addFields(makeSimFields());
+    const getStateMicro = typeof simView.stateMicro === "function" ? simView.stateMicro : null;
+    const getStateBase = typeof simView.state === "function" ? simView.state : null;
+    for (const r of states.rows) {
+      const rec = (getStateMicro ? getStateMicro(r.ref) : null) ?? (getStateBase ? getStateBase(r.ref) : null);
+      writeSimValues(r, rec);
+    }
+  }
+
+  if (metros) {
+    metros.addFields(makeSimFields());
+    const getCityMicro = typeof simView.cityMicro === "function" ? simView.cityMicro : null;
+    const getCityBase = typeof simView.city === "function" ? simView.city : null;
+    for (const r of metros.rows) {
+      const target = r.ref ?? r.key;
+      const rec = (getCityMicro ? getCityMicro(target) : null) ?? (getCityBase ? getCityBase(target) : null);
+      writeSimValues(r, rec);
+    }
+  }
+
+  data.simRev = hasRev ? simView.rev : 1;
+  return true;
 }

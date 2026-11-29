@@ -13,7 +13,20 @@ const reduced = (() => {
   try { return matchMedia("(prefers-reduced-motion: reduce)"); } catch { return { matches: false }; }
 })();
 
-function edgePath(grid, mask) {
+export const DISTRICT_SECTORS = Object.freeze({
+  campus: Object.freeze(["professional", "information", "education"]),
+  commercial_hub: Object.freeze(["finance"]),
+  industrial_zone: Object.freeze(["manufacturing", "mining"]),
+  harbor: Object.freeze(["transportation"]),
+  theater_square: Object.freeze(["arts", "information"]),
+  entertainment_complex: Object.freeze(["accommodation", "arts"]),
+  aerodrome: Object.freeze(["transportation", "manufacturing"]),
+  government_plaza: Object.freeze(["government"]),
+  encampment: null,
+  aqueduct: Object.freeze(["utilities"]),
+});
+
+export function edgePath(grid, mask) {
   const p = new Path2D();
   const C = grid.corners;
   for (const i of mask) {
@@ -28,7 +41,7 @@ function edgePath(grid, mask) {
   return p;
 }
 
-function fillPath(grid, mask) {
+export function fillPath(grid, mask) {
   const p = new Path2D();
   const C = grid.corners;
   for (const i of mask) {
@@ -83,6 +96,43 @@ function tentMark(ctx, x, y, r) {
 }
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+
+export function districtSectorDelta(d, simView, city, sectorMap = null) {
+  const keys = DISTRICT_SECTORS[d?.id];
+  if (!keys || !keys.length) return null;
+  let map = sectorMap;
+  if (!map && simView && typeof simView.cityMicro === "function" && city) {
+    const micro = simView.cityMicro(city);
+    if (Array.isArray(micro?.sectors)) {
+      map = new Map();
+      for (const s of micro.sectors) {
+        if (s && s.disclosed !== false && Number.isFinite(s.gdpVsSq)) map.set(s.key, s);
+      }
+    }
+  }
+  if (!map || !map.size) return null;
+  let wSum = 0;
+  let vSum = 0;
+  for (const k of keys) {
+    const entry = map.get(k);
+    if (!entry || entry.disclosed === false) continue;
+    const val = typeof entry === "number" ? entry : entry.gdpVsSq;
+    if (!Number.isFinite(val)) continue;
+    const weight = typeof entry === "object" && Number.isFinite(entry.gdp) && entry.gdp > 0 ? entry.gdp : 1;
+    wSum += weight;
+    vSum += val * weight;
+  }
+  if (!(wSum > 0)) return null;
+  const avg = vSum / wSum;
+  return Math.abs(avg) >= 0.002 ? avg : null;
+}
+
+export function plaqueText(d, delta = null) {
+  const base = `${clip(d.short || "", 18)}${d.lq != null ? ` ×${d.lq.toFixed(1)}` : ""}`;
+  if (delta == null || !Number.isFinite(delta)) return { base, chip: "", full: base };
+  const chip = ` ${delta >= 0 ? "▲" : "▼"}${(Math.abs(delta) * 100).toFixed(1)}%`;
+  return { base, chip, full: base + chip };
+}
 
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
@@ -180,15 +230,29 @@ export function createMapLayer(app, { focusRect = () => null } = {}) {
 
     // 2. Districts (real, from districts.json; schematic positions): hex plaques with the industry icon and, nearer, its name and LQ. Their screen
     //    rects (with the label) and the open city's banner are the obstacles the site labels keep clear of.
+    const simView = app?.state?.simView || null;
+    let sectorMap = m.sim?.sectorMap || null;
+    if (!sectorMap && simView && typeof simView.cityMicro === "function") {
+      const micro = simView.cityMicro(m.city);
+      if (Array.isArray(micro?.sectors)) {
+        sectorMap = new Map();
+        for (const s of micro.sectors) {
+          if (s && s.disclosed !== false && Number.isFinite(s.gdpVsSq)) sectorMap.set(s.key, s);
+        }
+      }
+    }
     const obstacles = banner ? [{ x: banner.x - 2, y: banner.y - 2, w: banner.w + 4, h: banner.h + 4 }] : [];
     const plaques = []; // laid out first (they win every collision), drawn after the pills
-    const plaque = (d, sx, sy, r, label) => plaques.push([d, sx, sy, r, label]);
-    const drawPlaque = (d, sx, sy, r, label) => {
-      let txt = "", tw = 0;
-      if (label) {
+    const plaque = (d, sx, sy, r, label) => {
+      const delta = label && simView ? districtSectorDelta(d, simView, m.city, sectorMap) : null;
+      const text = label ? plaqueText(d, delta) : null;
+      plaques.push([d, sx, sy, r, label, text, delta]);
+    };
+    const drawPlaque = (d, sx, sy, r, label, text, delta) => {
+      let tw = 0;
+      if (label && text) {
         ctx.font = `600 ${Math.round(Math.min(11, Math.max(9, r * 0.32)))}px ${SANS}`;
-        txt = `${clip(d.short || "", 18)}${d.lq != null ? ` ×${d.lq.toFixed(1)}` : ""}`;
-        tw = ctx.measureText(txt).width + 10;
+        tw = ctx.measureText(text.full).width + 10;
       }
       const rect = label
         ? { x: Math.min(sx - r, sx - tw / 2), y: sy - r, w: Math.max(2 * r, tw), h: r * 0.98 + 7 + r }
@@ -210,7 +274,7 @@ export function createMapLayer(app, { focusRect = () => null } = {}) {
       ctx.stroke();
       const iy = sy - (label ? r * 0.08 : 0);
       if (!(d.icon && hasIcon(d.icon) && drawIcon(ctx, d.icon, sx, iy, r * 1.05, { bg: d.color }))) tentMark(ctx, sx, iy, r);
-      if (label) {
+      if (label && text) {
         const ty = sy + r * 0.98;
         roundRect(ctx, sx - tw / 2, ty - 7, tw, 14, 7);
         ctx.fillStyle = "rgba(8,12,18,.92)";
@@ -218,9 +282,19 @@ export function createMapLayer(app, { focusRect = () => null } = {}) {
         ctx.lineWidth = 1;
         ctx.strokeStyle = "rgba(232,199,122,.7)";
         ctx.stroke();
-        ctx.fillStyle = "#f3e6c4";
-        ctx.textAlign = "center";
-        ctx.fillText(txt, sx, ty + 0.5);
+        if (text.chip) {
+          const baseW = ctx.measureText(text.base).width;
+          const x0 = sx - (tw - 10) / 2;
+          ctx.textAlign = "left";
+          ctx.fillStyle = "#f3e6c4";
+          ctx.fillText(text.base, x0, ty + 0.5);
+          ctx.fillStyle = delta >= 0 ? "#8ee8cc" : "#f6a48e";
+          ctx.fillText(text.chip, x0 + baseW, ty + 0.5);
+        } else {
+          ctx.fillStyle = "#f3e6c4";
+          ctx.textAlign = "center";
+          ctx.fillText(text.base, sx, ty + 0.5);
+        }
       }
     };
     if (Rpx >= 9) {
@@ -242,10 +316,10 @@ export function createMapLayer(app, { focusRect = () => null } = {}) {
       }
     }
 
-    const plaqueRects = plaques.map(([d, sx, sy, r, label]) => {
-      if (!label) return { x: sx - r, y: sy - r, w: 2 * r, h: 2 * r };
+    const plaqueRects = plaques.map(([_d, sx, sy, r, label, text]) => {
+      if (!label || !text) return { x: sx - r, y: sy - r, w: 2 * r, h: 2 * r };
       ctx.font = `600 ${Math.round(Math.min(11, Math.max(9, r * 0.32)))}px ${SANS}`;
-      const tw = ctx.measureText(`${clip(d.short || "", 18)}${d.lq != null ? ` ×${d.lq.toFixed(1)}` : ""}`).width + 10;
+      const tw = ctx.measureText(text.full).width + 10;
       return { x: Math.min(sx - r, sx - tw / 2), y: sy - r, w: Math.max(2 * r, tw), h: r * 0.98 + 7 + r };
     });
 

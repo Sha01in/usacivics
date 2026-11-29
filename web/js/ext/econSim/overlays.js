@@ -1,6 +1,8 @@
 // Screen-space shortage pip overlay for USACiv EconSim.
 // Registered at z = 95 (< 100) with snapshot: true so pips render below banners
-// and appear inside off-screen 1600x900 Share Cards (main.js:731).
+// and appear inside off-screen 1600x900 Share Cards (main.js).
+// Split-View-aware: reads shortage from compare.simView when a city's screen X
+// anchor sits at or right of compare.x, preventing A/B pips from bleeding across.
 // Never mutates app.state.cityBadges (owned by City View) or baseline cities.
 
 export const SHORTAGE_OVERLAY_ID = "sim-shortage-pips";
@@ -107,7 +109,11 @@ export function registerShortageOverlay(app) {
     const activeApp = appArg || app;
     const state = activeApp?.state;
     const simView = state?.simView;
-    if (!simView || typeof simView.city !== "function") return;
+    const compare = state?.compare || null;
+    const compareX = compare && Number.isFinite(compare.x) ? compare.x : null;
+    const simViewA = simView && typeof simView.city === "function" ? simView : null;
+    const simViewB = compare?.simView && typeof compare.simView.city === "function" ? compare.simView : null;
+    if (!simViewA && !simViewB) return;
 
     const cities = state.cities || activeApp.data?.cities;
     if (!Array.isArray(cities) || cities.length === 0) return;
@@ -137,18 +143,20 @@ export function registerShortageOverlay(app) {
         if ((city.population ?? 0) < minPop || placed.length >= maxPips) break;
       }
 
-      const proj = simView.city(city);
-      const shortage = proj?.shortage;
-      if (typeof shortage !== "number" || !Number.isFinite(shortage) || shortage < SHORTAGE_MIN_THRESHOLD) {
-        continue;
-      }
-
       const wx = grid && typeof grid.cx === "function" && city.cell != null ? grid.cx(city.cell) : city.x;
       const wy = grid && typeof grid.cy === "function" && city.cell != null ? grid.cy(city.cell) : city.y;
       if (typeof wx !== "number" || typeof wy !== "number") continue;
 
       const [sx, sy] = typeof cam?.toScreen === "function" ? cam.toScreen(wx, wy) : [wx, wy];
       if (sx < -24 || sy < -24 || sx > camW + 24 || sy > camH + 24) continue;
+
+      const isB = compareX != null && sx >= compareX;
+      const activeView = isB ? simViewB : simViewA;
+      const proj = activeView ? activeView.city(city) : null;
+      const shortage = proj?.shortage;
+      if (typeof shortage !== "number" || !Number.isFinite(shortage) || shortage < SHORTAGE_MIN_THRESHOLD) {
+        continue;
+      }
 
       // Offset slightly below-right of the city tile so pips stay clear of banner plates above.
       const px = sx + pipOffset;
