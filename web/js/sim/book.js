@@ -76,7 +76,7 @@ const SECTION_META = Object.freeze([
       "R_C/PY = B_C0 * tau_C * ((1 + tau_C0)/(1 + tau_C))^eti_cons;   R_tariff/PY = B_M0 * tau_m * P_M^(-sigma_M)",
       "r_real_10y = r_0* + debt_yield_slope*b_crowd + debt_nonlinear_slope*max(0, b_t - debt_nonlinear_thresh)^2",
       "u_K = [r_real_10y + depr_k + pi_exprop + infl_usercost_risk*max(0, pi_mkt - infl_drag_thresh)] / (1 - corp_tax_deduct*tau_corp)",
-      "b(t+dt) = max(0, (b_t + dt*(deficitGdp - m_mon)) / (1 + dt*(g_real + pi_mkt)))",
+      "b(t+dt) = clamp((b_t + dt*(deficitGdp - m_mon)) / (1 + dt*(g_real + pi_off)), 0, debt_gdp_cap)",
     ],
   },
   {

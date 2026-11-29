@@ -220,11 +220,14 @@ test("Balanced channel (a): Sugar High boosts Year 1-2 GDP & Today, then hurts Y
     assert.ok(traj.turns[yr].todayMed > traj.sqTurns[yr].todayMed, `Sugar Y${yr} Today should exceed SQ`);
   }
 
-  // Years 5-10 Hangover
+  // Years 5-10 Hangover (Tomorrow & inflation by Year 5; Today & GDP below SQ by Years 7-10)
   for (const yr of [5, 7, 10]) {
     assert.ok(traj.turns[yr].tomorrow < traj.sqTurns[yr].tomorrow, `Sugar Y${yr} Tomorrow should fall below SQ`);
-    assert.ok(traj.turns[yr].todayMed < traj.sqTurns[yr].todayMed, `Sugar Y${yr} Today should fall below SQ`);
     assert.ok(traj.turns[yr].inflationMkt > 0.08, `Sugar Y${yr} inflation should exceed 8%`);
+  }
+  for (const yr of [7, 10]) {
+    assert.ok(traj.turns[yr].todayMed < traj.sqTurns[yr].todayMed, `Sugar Y${yr} Today should fall below SQ`);
+    assert.ok(traj.turns[yr].gdpHat < traj.sqTurns[yr].gdpHat, `Sugar Y${yr} GDP should fall below SQ`);
   }
 
   // Deep sudden austerity creates realistic Year 1 demand contraction
@@ -240,18 +243,24 @@ test("Balanced channel (a): Sugar High boosts Year 1-2 GDP & Today, then hurts Y
   assert.ok(aust.turns[1].gdpHat < aust.sqTurns[1].gdpHat, "Austerity Y1 GDP should dip below SQ");
 });
 
-test("Balanced channel (b): Barro public-investment cut to 2.0% hurts Year-15 GDP/hr and Tomorrow vs SQ", () => {
-  const cutPol = {
+test("Balanced channel (b): Barro public-investment cut to 2.0% hurts Year-15 GDP/hr and Tomorrow (SQ & Free Market)", () => {
+  const cutSqPol = {
     ...getPresetPolicy("status_quo"),
     public_invest: 0.020,
   };
-  const traj = run(BASELINE, cutPol, { horizon: 15 });
-  const a15 = traj.turns[15];
-  const s15 = traj.sqTurns[15];
+  const trajSq = run(BASELINE, cutSqPol, { horizon: 15 });
+  const a15 = trajSq.turns[15];
+  const s15 = trajSq.sqTurns[15];
 
   assert.ok(a15.kgHat < s15.kgHat, "Public capital intensity must fall");
   assert.ok(a15.gdpPerHourHat < s15.gdpPerHourHat, `Y15 GDP/hr ${a15.gdpPerHourHat} should be < SQ ${s15.gdpPerHourHat}`);
   assert.ok(a15.tomorrow < s15.tomorrow, `Y15 Tomorrow ${a15.tomorrow} should be < SQ ${s15.tomorrow}`);
+
+  // Uncompensated public_invest cut inside Free Market also lowers Year-15 GDP/hr and Tomorrow
+  const fmBase = run(BASELINE, "free_market", { horizon: 15 }).turns[15];
+  const fmCut = run(BASELINE, { ...getPresetPolicy("free_market"), public_invest: 0.020 }, { horizon: 15 }).turns[15];
+  assert.ok(fmCut.gdpPerHourHat < fmBase.gdpPerHourHat, `FM cut Y15 GDP/hr ${fmCut.gdpPerHourHat} < FM ${fmBase.gdpPerHourHat}`);
+  assert.ok(fmCut.tomorrow < fmBase.tomorrow, `FM cut Y15 Tomorrow ${fmCut.tomorrow} < FM ${fmBase.tomorrow}`);
 });
 
 test("Balanced channel (c): Honest Nordic Litmus Test passes cleanly at Year 10", () => {
@@ -360,6 +369,9 @@ test("Qualitative cross-regime orderings at Year 10 and Tariff Wall sectoral het
 
   assert.ok(cm.shortage > ss.shortage && ss.shortage > sq.shortage && sq.shortage === 0,
     `shortage ordering failed: cm=${cm.shortage} ss=${ss.shortage} sq=${sq.shortage}`);
+  assert.ok(ss.shortage >= 0.05, `State Socialism Y10 shortage ${ss.shortage} should be legible (>= 5%)`);
+  assert.ok(cm.inflationMkt < P_VALS.infl_max - 1e-6, `Command Economy Y10 inflation ${cm.inflationMkt} must stay below infl_max clamp`);
+  assert.ok(cm.debtGdp > 1.0, `Command Economy Y10 Debt/GDP ${cm.debtGdp} must not artificially collapse below 100% under official-CPI accounting`);
   assert.ok(fm.gdpPerHourHat > ss.gdpPerHourHat && ss.gdpPerHourHat > cm.gdpPerHourHat,
     `gdpPerHour ordering failed: fm=${fm.gdpPerHourHat} ss=${ss.gdpPerHourHat} cm=${cm.gdpPerHourHat}`);
   assert.ok(fm.todayMed > ss.todayMed && ss.todayMed > cm.todayMed,

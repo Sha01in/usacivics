@@ -616,6 +616,53 @@ All parallel workers in Waves 1 and 2 build strictly against `web/js/sim/types.j
 | **Wave 2** | Parallel (3 workers) | **W2-Regional:** `web/js/sim/regional.js`, `web/js/ext/econSim/{projection,lenses}.js`, `tests/js/regional.test.js`.<br>**W2-Integration:** `web/js/ext/econSim/{session,overlays}.js`, `web/js/ext/index.js`, wire real `engine.js` + `regional.js` + `#sim=` cold-load replay + autoplay pacing into `hud.js`/`civics.js`.<br>**W2-Share:** `web/js/ext/econSim/shareCard.js` ONLY (pure `registerShareDecorator` + `info.decorate(ctx, geom)` painter; zero edits to `session.js`). | All `tests/js/*.test.js` green (incl. `regional.test.js` exact conservation & trade-tilt ordering); live browser smoke of all 6 presets, 3 lenses, City View/Advisors coexistence, `#sim=` cold-reload replay, and fail-closed 1600×900 PNG download. |
 | **Wave 3** | Verification & Polish | Calibration sanity pass; Model Book copy polish; **primary literature citation verification** (any unverified `"cited"` entry automatically downgraded to `"calibrated"`); **2 independent adversarial reviews** (Left-leaning macro skeptic checking Nordic/Demand/Public-Cap fairness + Trade economist checking FAF5/Tariff pass-through); `app.stats()` render timing benchmark; final branding pass in `brand.js` & `web/index.html`. | Zero blockers from red-team reviewers; all citations verified or downgraded; static render & autoplay timing verified; Explore before/after PNG regression check; clean `git diff v0.0-karpathy-baseline` audit. |
 
+### 6.3 Wave 3 Calibration Diff Log (`PARAMS_V1`, Zero `cited` Edits)
+
+Per the logged-diff calibration guardrail, all 14 refinements signed off after Wave 1 remain strictly inside existing `calibrated` parameter `range` bounds (zero `cited` parameters modified), accompanied by explicit registration of `debt_gdp_cap` and passing `pi_off` (official CPI) into `updateDebtRatio` (`engine.js:386`, `book.js:79`) so repressed black-market prices under administrative ceilings do not artificially erase official Treasury debt:
+
+| Parameter (`PARAMS_V1`) | Basis | Before → After | Allowed Range | Rationale |
+|---|---|---:|---|---|
+| `soe_halflife_yr` | `calibrated` | `1.0 → 2.2` | `[0.5, 2.5]` | Realistic multi-year institutional transition (tames Command Y1 cliff `-27.4% → -21.7%`). |
+| `soe_linear` | `calibrated` | `0.15 → 0.10` | `[0.05, 0.30]` | Prevents Y10 Command overshoot while preserving convex SOE misallocation. |
+| `soe_quad` | `calibrated` | `0.28 → 0.18` | `[0.12, 0.45]` | Keeps Command Y10 contraction realistic (`-63.9%` vs. `-74.4%`). |
+| `innov_soe_elas` | `calibrated` | `0.70 → 0.45` | `[0.35, 1.00]` | Prevents compounding TFP collapse from dominating Y10 Command output. |
+| `mon_infl_coeff` | `calibrated` | `1.80 → 1.15` | `[1.00, 3.00]` | Eliminates 150% safety-cap peg under Command Economy (`73.6% < 150%`). |
+| `fed_mon_treas` | `calibrated` | `0.75 → 0.55` | `[0.50, 0.95]` | Keeps monetization inflation smooth while preserving Sugar High → Hangover. |
+| `exp_adapt_speed` | `calibrated` | `0.75 → 0.45` | `[0.40, 1.10]` | Smooths adaptive expectation unanchoring (`4.5% Y1 → 13.3% Y5 → 73.6% Y10`). |
+| `exp_high_pi_accel` | `calibrated` | `0.30 → 0.15` | `[0.15, 0.60]` | Avoids explosive cap-peg above 6% inflation while keeping high-inflation instability. |
+| `pc_chi_targeted` | `calibrated` | `0.35 → 0.48` | `[0.20, 0.55]` | Lifts State Socialism Y10 shortage from invisible `2.6%` to legible `8.1%`. |
+| `pc_beta_targeted` | `calibrated` | `0.35 → 0.40` | `[0.20, 0.50]` | Matches rent + retail fuel + staple food/drugs (~40% CPI basket). |
+| `pc_drift_kappa` | `calibrated` | `0.10 → 0.15` | `[0.04, 0.20]` | Captures persistent administrative ceiling misalignment under targeted caps. |
+| `pc_decay_active` | `calibrated` | `0.20 → 0.14` | `[0.10, 0.35]` | Reflects stickier repressed price gaps while ceilings remain enforced. |
+| `pc_shortage_elas` | `calibrated` | `0.90 → 1.05` | `[0.55, 1.30]` | Scales Command Economy shortages cleanly to `48.2%` (below `50%` lens cap). |
+| `rd_spillover` | `calibrated` | `0.0045 → 0.0060` | `[0.001, 0.008]` | Ensures uncompensated `public_invest = 2.0%` cut lowers Y15 `Tomorrow` even in Free Market (`-0.7%`). |
+| `debt_gdp_cap` *(new)* | `calibrated` | `5.0` (new) | `[3.0, 10.0]` | Replaces inline `2 + 2 * infl_max` bound in `mechanisms.js` (zero magic literals). |
+
+**Fixed Asymmetric `sim-prosperity` Lens Domain & Ramp:** `domain: [-0.45, +0.15]` with 9 uniform stops (`#4a0e17` → `#efe6d2` at stop `6/8` = `t = 0.75` = exact `0.0%` neutral parchment and Legend Tick #4 → `#0f5e57` at `+15%`).
+
+**Verified 6-Preset Diagnostic Table (Active Policy vs. Same-Year Status Quo):**
+
+| Preset | Yr | GDP vs SQ | GDP/hr vs SQ | Hours vs SQ | Today Med vs SQ | Today Q1 vs SQ | Tomorrow vs SQ | Inflation | Debt/GDP | Shortage |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `status_quo` | Y1 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 2.1% | 101.1% | 0.0% |
+| `status_quo` | Y5 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 2.0% | 108.0% | 0.0% |
+| `status_quo` | Y10 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 2.0% | 119.5% | 0.0% |
+| `free_market` | Y1 | +1.9% | -0.3% | +2.2% | +0.3% | -15.3% | +2.2% | 2.0% | 100.2% | 0.0% |
+| `free_market` | Y5 | +3.0% | +0.8% | +2.2% | +1.4% | -14.3% | +2.6% | 2.0% | 109.4% | 0.0% |
+| `free_market` | Y10 | +4.0% | +1.7% | +2.2% | +2.4% | -13.5% | +2.6% | 2.0% | 124.2% | 0.0% |
+| `nordic_model` | Y1 | -5.5% | +5.0% | -10.0% | -13.1% | +16.5% | -8.0% | 2.5% | 104.6% | 0.0% |
+| `nordic_model` | Y5 | -6.2% | +4.8% | -10.5% | -13.8% | +15.6% | -5.5% | 2.1% | 103.7% | 0.0% |
+| `nordic_model` | Y10 | -5.7% | +5.6% | -10.7% | -13.3% | +16.3% | -1.4% | 2.0% | 104.7% | 0.0% |
+| `tariff_wall` | Y1 | -2.9% | -2.7% | -0.3% | -4.2% | -3.6% | -2.6% | 3.0% | 101.2% | 0.0% |
+| `tariff_wall` | Y5 | -2.2% | -2.2% | -0.1% | -3.5% | -2.9% | -1.2% | 2.0% | 104.3% | 0.0% |
+| `tariff_wall` | Y10 | -1.8% | -1.7% | -0.1% | -3.1% | -2.4% | +0.4% | 2.0% | 112.1% | 0.0% |
+| `state_socialism` | Y1 | -9.9% | +0.3% | -10.2% | -12.1% | +24.2% | -16.1% | 3.1% | 109.6% | 1.4% |
+| `state_socialism` | Y5 | -18.8% | -8.7% | -11.1% | -22.7% | +9.2% | -31.8% | 3.2% | 122.7% | 5.3% |
+| `state_socialism` | Y10 | -25.5% | -15.6% | -11.8% | -30.5% | -1.8% | -41.5% | 4.2% | 137.7% | 8.1% |
+| `command_economy` | Y1 | -21.7% | -5.6% | -17.0% | -33.4% | +2.7% | -36.5% | 4.5% | 124.0% | 10.6% |
+| `command_economy` | Y5 | -52.1% | -38.3% | -22.3% | -69.3% | -52.6% | -80.6% | 13.3% | 193.8% | 45.5% |
+| `command_economy` | Y10 | -63.9% | -53.5% | -22.5% | -81.2% | -71.1% | -87.4% | 73.6% | 178.7% | 48.2% |
+
 ---
 
 ## 7. Open Decisions & Pre-Launch Checklist

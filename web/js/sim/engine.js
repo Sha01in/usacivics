@@ -382,8 +382,8 @@ export function stepQuarter(internal, policy, ctx) {
   const gdpPerHourHat = out.yHat / Math.max(EPS, lab.totalHoursHat);
   const importsHat = out.yHat * trade.importRatio;
 
-  // 10. Realized Debt/GDP ratio update
-  const debtGdp = updateDebtRatio(internal.debtGdp, fisc.deficitGdp, fisc.mMon, out.yHat, internal.yHat, mon.piMkt, DT, p);
+  // 10. Realized Debt/GDP ratio update (uses official CPI piOff so repressed black-market prices do not erase official debt)
+  const debtGdp = updateDebtRatio(internal.debtGdp, fisc.deficitGdp, fisc.mMon, out.yHat, internal.yHat, mon.piOff, DT, p);
 
   const nextInternal = {
     elapsedYr: internal.elapsedYr + DT,

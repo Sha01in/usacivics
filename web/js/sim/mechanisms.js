@@ -219,12 +219,11 @@ export function stepFiscalAccounts(debtGdp, coupon, realRate10y, piExp, primaryO
   return { coupon: nextCoupon, interestGdp, outlaysGdp, deficitGdp, mMon };
 }
 
-/** Update end-of-quarter Debt/GDP ratio accounting for seigniorage, nominal GDP growth & sovereign solvency cap. */
-export function updateDebtRatio(debtGdp, deficitGdp, mMon, yHat, yHatPrev, piMkt, dt, p) {
+/** Update end-of-quarter Debt/GDP ratio accounting for seigniorage, official nominal GDP growth & sovereign solvency cap. */
+export function updateDebtRatio(debtGdp, deficitGdp, mMon, yHat, yHatPrev, piOff, dt, p) {
   const gRealQ = (yHat / Math.max(EPS, yHatPrev) - 1) / dt;
-  const denom = Math.max(EPS, 1 + dt * (gRealQ + piMkt));
-  const debtCap = 2 + 2 * p.infl_max;
-  return clamp((debtGdp + dt * (deficitGdp - mMon)) / denom, 0, debtCap);
+  const denom = Math.max(EPS, 1 + dt * (gRealQ + piOff));
+  return clamp((debtGdp + dt * (deficitGdp - mMon)) / denom, 0, p.debt_gdp_cap);
 }
 
 /** Fiscal demand stance f_t from spending & tax revenue shares. */
