@@ -18,6 +18,11 @@ export function formatLensValue(lens, v) {
     case "category": return lens.categories?.[Math.round(v)]?.name ?? "no data";
     case "usd": return "$" + compact(v);
     case "pct": return (v * 100).toFixed(v < 0.1 ? 1 : 0) + "%";
+    case "signed_pct": {
+      const p = v * 100;
+      if (Math.abs(p) < 0.05) return "0.0%";
+      return `${p > 0 ? "+" : "−"}${Math.abs(p).toFixed(1)}%`;
+    }
     case "int": return intish(v) + (lens.unit?.startsWith("people") ? " /km²" : lens.unit ? " " + lens.unit : "");
     case "minutes": return v.toFixed(0) + " min";
     case "years": return v.toFixed(1) + " yrs";
@@ -181,7 +186,8 @@ export function initLensDock(opts) {
 
   // ---- legend ---------------------------------------------------------------------------------------------------
   function histogram(lens) {
-    if (histCache.has(lens.id)) return histCache.get(lens.id);
+    const key = `${lens.id}@${lens.rev ?? 0}`;
+    if (histCache.has(key)) return histCache.get(key);
     const counts = new Array(BINS).fill(0);
     const t = lensScale(lens);
     const owner = w.raw.owner;
@@ -195,11 +201,13 @@ export function initLensDock(opts) {
       n++;
     }
     const h = { counts, n, max: Math.max(1, ...counts) };
-    histCache.set(lens.id, h);
+    if (histCache.size >= 64) histCache.clear();
+    histCache.set(key, h);
     return h;
   }
 
   function sourceLine(lens) {
+    if (typeof lens.sourceLine === "string") return esc(lens.sourceLine);
     const src = sources.find((s) => s.id === lens.source);
     const name = src ? src.publisher && src.title.length > 44 ? src.publisher : src.title : lens.source;
     const vintage = src?.vintage || lensFile?.vintage || "";
@@ -217,7 +225,7 @@ export function initLensDock(opts) {
     return [k === 0 ? -Infinity : k / (n - 1) - h, k === n - 1 ? Infinity : k / (n - 1) + h];
   };
   const catCounts = (l) => {
-    const key = `cat:${l.id}`;
+    const key = `cat:${l.id}@${l.rev ?? 0}`;
     if (histCache.has(key)) return histCache.get(key);
     const counts = new Array(l.categories.length).fill(0);
     const owner = w.raw.owner;
@@ -227,6 +235,7 @@ export function initLensDock(opts) {
       const k = Math.round(v);
       if (k >= 0 && k < counts.length) counts[k]++;
     }
+    if (histCache.size >= 64) histCache.clear();
     histCache.set(key, counts);
     return counts;
   };

@@ -117,7 +117,7 @@ async function main() {
     return `${l.id}:${vis}:${sig}`;
   }).join(";");
   const cacheKey = () =>
-    `${state.lens?.id ?? "terrain"}|${state.band ? state.band.join(",") : ""}|${state.showResources ? 1 : 0}|${dpr}|${cam.w}x${cam.h}` +
+    `${state.lens ? `${state.lens.id}@${state.lens.rev ?? 0}` : "terrain"}|${state.band ? state.band.join(",") : ""}|${state.showResources ? 1 : 0}|${dpr}|${cam.w}x${cam.h}` +
     `|${state.selectedCity?.id ?? ""}|${resourceFilterSig(state.resourceFilter)}|${layersSig()}`;
 
   // lead: [-1|0|1, -1|0|1], the direction a pan ran off the cache; the new cache reaches further that way (and less
@@ -615,7 +615,7 @@ async function main() {
           state: stateHashRef && stateHashRef.idx === state.selectedState ? stateHashRef.raw : w.raw.states[state.selectedState]?.fips,
         } : {};
       return {
-        lens: state.lens?.id || null,
+        lens: state.lens && state.lens.rev == null ? state.lens.id : null,
         ...sel,
         // at = [x km, y km, log2(scale / home-fit scale)]; during a flight, where it will land.
         at: userMoved ? (cam.flight ? [cam.flight.x1, cam.flight.y1, Math.log2(cam.flight.s1 / fitScale())]
@@ -624,7 +624,7 @@ async function main() {
     },
     apply(p, { initial }) {
       const lens = p.lens ? lensById.get(p.lens) || null : null;
-      if (lens !== state.lens || state.band) setLens(lens);
+      if (!(lens == null && state.lens?.rev != null) && (lens !== state.lens || state.band)) setLens(lens);
       if (lens) dock.remember(lens.id);
       const city = p.city ? cities.find((c) => c.id === p.city) : null;
       const sIdx = p.state ? stateFromHash(p.state) : -1;
@@ -772,20 +772,47 @@ async function main() {
     c.fillRect(0, 0, W, H);
   }
 
-  const shareInfo = () => ({
-    renderMap: renderShareMap,
-    lens: state.lens,
-    formatValue: (lens, t) => formatLensValue(lens, lensValueAt(lens, t)),
-    selection: state.selectedCity ? { kind: "city", name: state.selectedCity.name }
-      : state.selectedState != null ? { kind: "state", name: stateName(state.selectedState) } : null,
-  });
+  const shareDecorators = [];
+  function registerShareDecorator(fn) {
+    if (typeof fn !== "function") throw new Error("registerShareDecorator(fn)");
+    shareDecorators.push(fn);
+    return () => {
+      const k = shareDecorators.indexOf(fn);
+      if (k >= 0) shareDecorators.splice(k, 1);
+    };
+  }
+  const shareInfo = () => {
+    const isSim = !!state.simView;
+    const base = {
+      renderMap: renderShareMap,
+      lens: state.lens,
+      formatValue: (lens, t) => formatLensValue(lens, lensValueAt(lens, t)),
+      selection: state.selectedCity ? { kind: "city", name: state.selectedCity.name }
+        : state.selectedState != null ? { kind: "state", name: stateName(state.selectedState) } : null,
+      isSim,
+      simClaimed: false,
+    };
+    let out = base;
+    for (const fn of [...shareDecorators]) {
+      try {
+        const next = fn(out, app);
+        if (next && typeof next === "object") out = next;
+      } catch (err) {
+        console.error("share decorator failed", err);
+        if (isSim) return { ...base, isSim: true, simClaimed: false };
+      }
+    }
+    return out;
+  };
   const slug = (s) => String(s).toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const share = initShare({
     button: document.getElementById("btn-share"),
     getInfo: shareInfo,
     beforeCopy: () => url.flush(),
     fileName: () => {
-      const sel = shareInfo().selection;
+      const info = shareInfo();
+      if (info.fileName) return info.fileName;
+      const sel = info.selection;
       return `united-states-${state.lens?.id || "terrain"}${sel ? "-" + slug(sel.name) : ""}.png`;
     },
     onToast: toast,
@@ -1174,7 +1201,8 @@ async function main() {
     w, cam, state, cityById, lensById,
     // drawing
     requestDraw,
-    invalidate() { cache.key = null; invalidateHighlight(); requestDraw(); },
+    invalidate() { cache.key = null; invalidateHighlight(); rebuildMinimap(); requestDraw(); },
+    registerShareDecorator,
     registerOverlay(o) {
       if (!o || typeof o.draw !== "function") throw new Error("registerOverlay({id, z, space, draw})");
       const k = overlays.findIndex((x) => x.id === o.id && o.id != null);

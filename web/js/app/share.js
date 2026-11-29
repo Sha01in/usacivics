@@ -59,6 +59,9 @@ function spaced(ctx, px) {
  *        selection: {kind, name, sub} | null}
  */
 export function composeImage(info, { height = IMG_H } = {}) {
+  if (info?.isSim && !info.simClaimed) {
+    throw new Error("share: refusing to render simulated view without a sim share decorator");
+  }
   const imgH = Math.max(CAPTION_H + 100, Math.round(height)); // a shorter frame serves 1.91:1 social cards
   const cv = document.createElement("canvas");
   cv.width = IMG_W;
@@ -111,46 +114,66 @@ export function composeImage(info, { height = IMG_H } = {}) {
   ctx.fill();
   star(ctx, ex, cy + 1, 14, 6, "#f8f0d8");
 
+  if (info.badge) {
+    ctx.save();
+    ctx.font = `700 13px ${SANS}`;
+    const label = String(info.badge);
+    const bw = ctx.measureText(label).width + 24, bh = 28;
+    const bx = IMG_W - bw - 22, by = 18;
+    ctx.fillStyle = "rgba(17,26,37,.88)";
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = "#c9a45c";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    ctx.fillStyle = "#ecd08e";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5);
+    ctx.restore();
+  }
+
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = "#ecd08e";
   ctx.font = `bold 36px ${SERIF}`;
   spaced(ctx, 5);
-  ctx.fillText("UNITED STATES", 112, cy + 2);
+  ctx.fillText(info.title != null ? fit(ctx, info.title, 480) : "UNITED STATES", 112, cy + 2);
   spaced(ctx, 0);
   ctx.fillStyle = "#b9ab88";
   ctx.font = `italic 17px ${SERIF}`;
-  ctx.fillText("A strategy-map atlas of the real economy", 114, cy + 28);
+  ctx.fillText(info.subtitle != null ? fit(ctx, info.subtitle, 500) : "A strategy-map atlas of the real economy", 114, cy + 28);
 
-  // Lens + legend ramp
-  const mx = 640;
-  const lens = info.lens;
-  const iconOk = (id) => id && hasIcon(id);
-  const lensIcon = lens ? (iconOk(lens.icon) ? lens.icon : null) : "terrain";
-  if (lensIcon) drawIcon(ctx, lensIcon, mx + 20, cy - 16, 40, { shadow: true });
-  ctx.fillStyle = "#ecd08e";
-  ctx.font = `24px ${SERIF}`;
-  spaced(ctx, 1.5);
-  ctx.fillText((lens ? lens.name : "Terrain").toUpperCase() + (lens ? " LENS" : ""), mx + 50, cy - 8);
-  spaced(ctx, 0);
-  if (lens?.ramp?.length) {
-    const rx = mx + 50, ry = cy + 4, rw = 330, rh = 12;
-    const rg = ctx.createLinearGradient(rx, 0, rx + rw, 0);
-    lens.ramp.forEach((c, i) => rg.addColorStop(i / (lens.ramp.length - 1), c));
-    ctx.fillStyle = "rgba(0,0,0,.6)";
-    ctx.fillRect(rx - 1, ry - 1, rw + 2, rh + 2);
-    ctx.fillStyle = rg;
-    ctx.fillRect(rx, ry, rw, rh);
-    ctx.font = `14px ${SANS}`;
-    ctx.fillStyle = "#d8cba8";
-    ctx.textAlign = "left";
-    ctx.fillText("≤ " + info.formatValue(lens, 0), rx, ry + rh + 18);
-    ctx.textAlign = "right";
-    ctx.fillText("≥ " + info.formatValue(lens, 1), rx + rw, ry + rh + 18);
-    ctx.textAlign = "left";
-  } else {
-    ctx.font = `15px ${SANS}`;
-    ctx.fillStyle = "#b9ab88";
-    ctx.fillText("Land cover, relief, rivers and resources", mx + 50, cy + 16);
+  // Lens + legend ramp (optional: a share decorator may paint its own center strip via info.decorate)
+  if (!info.hideDefaultLens) {
+    const mx = 640;
+    const lens = info.lens;
+    const iconOk = (id) => id && hasIcon(id);
+    const lensIcon = lens ? (iconOk(lens.icon) ? lens.icon : null) : "terrain";
+    if (lensIcon) drawIcon(ctx, lensIcon, mx + 20, cy - 16, 40, { shadow: true });
+    ctx.fillStyle = "#ecd08e";
+    ctx.font = `24px ${SERIF}`;
+    spaced(ctx, 1.5);
+    ctx.fillText((lens ? lens.name : "Terrain").toUpperCase() + (lens ? " LENS" : ""), mx + 50, cy - 8);
+    spaced(ctx, 0);
+    if (lens?.ramp?.length) {
+      const rx = mx + 50, ry = cy + 4, rw = 330, rh = 12;
+      const rg = ctx.createLinearGradient(rx, 0, rx + rw, 0);
+      lens.ramp.forEach((c, i) => rg.addColorStop(i / (lens.ramp.length - 1), c));
+      ctx.fillStyle = "rgba(0,0,0,.6)";
+      ctx.fillRect(rx - 1, ry - 1, rw + 2, rh + 2);
+      ctx.fillStyle = rg;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.font = `14px ${SANS}`;
+      ctx.fillStyle = "#d8cba8";
+      ctx.textAlign = "left";
+      ctx.fillText("≤ " + info.formatValue(lens, 0), rx, ry + rh + 18);
+      ctx.textAlign = "right";
+      ctx.fillText("≥ " + info.formatValue(lens, 1), rx + rw, ry + rh + 18);
+      ctx.textAlign = "left";
+    } else {
+      ctx.font = `15px ${SANS}`;
+      ctx.fillStyle = "#b9ab88";
+      ctx.fillText("Land cover, relief, rivers and resources", mx + 50, cy + 16);
+    }
   }
 
   // Selection, credits, site
@@ -169,13 +192,19 @@ export function composeImage(info, { height = IMG_H } = {}) {
   }
   ctx.font = `14px ${SANS}`;
   ctx.fillStyle = "#b9ab88";
-  ctx.fillText(CREDIT, rx, cy + 20);
+  ctx.fillText(info.credit ?? CREDIT, rx, cy + 20);
   ctx.font = `bold 17px ${SERIF}`;
   ctx.fillStyle = "#c9a45c";
   spaced(ctx, 1);
-  ctx.fillText(siteLabel(), rx, cy + 42);
+  ctx.fillText(info.site ?? siteLabel(), rx, cy + 42);
   spaced(ctx, 0);
   ctx.textAlign = "left";
+
+  if (typeof info.decorate === "function") {
+    ctx.save();
+    info.decorate(ctx, { width: IMG_W, height: imgH, mapH, captionY: y0, captionH: CAPTION_H, cy, fit });
+    ctx.restore();
+  }
 
   // Thin gold frame around the whole picture
   ctx.strokeStyle = "rgba(201,164,92,.85)";

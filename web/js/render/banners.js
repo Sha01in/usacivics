@@ -127,10 +127,14 @@ function smallCapRuns(name) {
 
 const metrics = new Map(); // `${city.id}|${layout}` -> measured layout (fonts are fixed, so measure once)
 
-function measure(ctx, city, yields, nation, L) {
+function measure(ctx, city, yields, nation, L, simView = null) {
+  const rev = simView?.rev ?? 0;
   const key = `${city.id}|${L.name}`;
   let m = metrics.get(key);
-  if (m && m.nation === nation && m.yields === yields && m.cityRef === city.name + city.population) return m;
+  if (m && m.nation === nation && m.yields === yields && m.rev === rev && m.cityRef === city.name + city.population) return m;
+  const proj = simView?.city?.(city) || null;
+  const popVal = proj?.population ?? city.population;
+  const cityYields = proj?.yields ?? city.yields;
   ctx.save();
   const runs = smallCapRuns(city.name);
   let nameW = 0;
@@ -142,14 +146,14 @@ function measure(ctx, city, yields, nation, L) {
   const capital = isCapital(city);
   if (capital) nameW += L.star + 3;
   ctx.font = L.pop;
-  const pop = popShort(city.population);
+  const pop = popShort(popVal);
   const popW = ctx.measureText(pop).width;
-  const growth = growthOf(city);
+  const growth = proj && proj.growth !== undefined ? proj.growth : growthOf(city);
   const chevW = growth == null ? 0 : L.chev + 3;
   const capW = Math.ceil(Math.max(L.capMin, popW + chevW + 14));
   ctx.font = L.yieldFont;
   const parts = (yields || []).map((yd) => {
-    const t = compact(city.yields?.[yd.key]);
+    const t = compact(cityYields?.[yd.key]);
     return { yd, t, w: ctx.measureText(t).width };
   });
   const yieldsW = parts.reduce((a, p) => a + L.yieldIcon + 2 + p.w + L.yieldGap, 0) - L.yieldGap;
@@ -162,7 +166,7 @@ function measure(ctx, city, yields, nation, L) {
   const tierW = parts.length ? Math.ceil(yieldsW + 18) : 0;
   m = {
     runs, nameW, capital, pop, popW, chevW, capW, parts, yieldsW, tierW, spec, specW, plateW,
-    growth, growthTxt, growthW, nation, yields, cityRef: city.name + city.population,
+    growth, growthTxt, growthW, nation, yields, rev, cityRef: city.name + city.population,
   };
   metrics.set(key, m);
   return m;
@@ -610,7 +614,7 @@ export function drawBanners(ctx, cam, w, state, yields, nation = state.nation) {
     if (sx < -200 || sy < -80 || sx > cam.w + 200 || sy > cam.h + 100) continue;
 
     const focused = focus == null || inFocus(focus, city, sel);
-    const m = measure(ctx, city, yields, nation, L);
+    const m = measure(ctx, city, yields, nation, L, state.simView || null);
     // the yield tier: the selected and hovered cities, then the biggest few in view (or the focus cities)
     const tierOk = pinned || city === hov || (focus != null ? focused : tiers < tierMax);
     let tiered = showYields && m.parts.length > 0 && tierOk;

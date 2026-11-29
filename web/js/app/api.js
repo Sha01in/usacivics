@@ -66,12 +66,21 @@ const DEBOUNCE_MS = 350;
  *   hash has it.
  */
 export function createHashState(opts) {
-  const extras = new Map(); // key -> {get, set}
+  const extras = new Map(); // key -> {get, set, history}
+  const unclaimed = new Map(); // non-core keys from location.hash not yet claimed by register()
   let timer = 0;
   let lastWritten = location.hash;
   let applying = false;
 
   const params = (hash) => new URLSearchParams(String(hash || "").replace(/^#/, ""));
+  const captureUnclaimed = (hash) => {
+    unclaimed.clear();
+    for (const [k, v] of params(hash)) {
+      if (!CORE_KEYS.has(k) && !extras.has(k) && v !== "") unclaimed.set(k, v);
+    }
+  };
+  captureUnclaimed(location.hash);
+
   const readExtras = () => {
     const out = [];
     for (const [key, h] of extras) {
@@ -81,7 +90,10 @@ export function createHashState(opts) {
       } catch (err) {
         console.error(`hash key "${key}" get() failed`, err);
       }
-      if (v != null && v !== "") out.push([key, String(v)]);
+      if (v != null && v !== "") out.push([key, String(v), h.history !== false]);
+    }
+    for (const [key, v] of unclaimed) {
+      if (!extras.has(key) && v != null && v !== "") out.push([key, String(v), false]);
     }
     return out;
   };
@@ -91,10 +103,10 @@ export function createHashState(opts) {
     if (!tail) return base;
     return base ? `${base}&${tail}` : `#${tail}`;
   };
-  const sig = (core, ex) => `${core.lens || ""}|${core.city || ""}|${core.state || ""}|${ex.map((e) => e.join("=")).join("&")}`;
+  const sig = (core, ex) => `${core.lens || ""}|${core.city || ""}|${core.state || ""}|${ex.filter((e) => e[2] !== false).map((e) => `${e[0]}=${e[1]}`).join("&")}`;
   const hashSig = (hash) => {
     const p = params(hash);
-    const ex = [...extras.keys()].filter((k) => p.get(k)).map((k) => [k, p.get(k)]);
+    const ex = [...extras.entries()].filter(([k, h]) => h.history !== false && p.get(k)).map(([k]) => [k, p.get(k), true]);
     return sig(parseHash(hash), ex);
   };
   let entrySig = hashSig(location.hash);
@@ -137,6 +149,7 @@ export function createHashState(opts) {
 
   function applyCurrent(initial = false) {
     const p = params(location.hash);
+    captureUnclaimed(location.hash);
     applying = true;
     try {
       opts.apply(parseHash(location.hash), { initial });
@@ -159,14 +172,17 @@ export function createHashState(opts) {
   function register(key, h) {
     if (CORE_KEYS.has(key)) throw new Error(`hash key "${key}" is reserved`);
     if (!h || typeof h.get !== "function" || typeof h.set !== "function") throw new Error("hash.register needs {get, set}");
-    extras.set(key, h);
-    const v = params(location.hash).get(key);
+    const entry = { get: h.get, set: h.set, history: h.history !== false };
+    extras.set(key, entry);
+    const pendingVal = unclaimed.get(key);
+    unclaimed.delete(key);
+    const v = params(location.hash).get(key) ?? pendingVal ?? null;
     if (v != null) {
       queueMicrotask(() => {
-        if (extras.get(key) !== h) return;
+        if (extras.get(key) !== entry) return;
         applying = true;
         try {
-          setExtra(key, h, v);
+          setExtra(key, entry, v);
         } finally {
           applying = false;
         }
@@ -174,7 +190,7 @@ export function createHashState(opts) {
       });
     }
     return () => {
-      if (extras.get(key) === h) extras.delete(key);
+      if (extras.get(key) === entry) extras.delete(key);
     };
   }
 
