@@ -1,0 +1,555 @@
+// Fixed Simulation HUD Strip (#econsim-strip) + collapsible Waterfall/Winners drawer.
+// Coexists seamlessly with Advisors & City View (never a mode, never a dock).
+
+import { PRESETS } from "../../sim/params.js";
+import { BASELINE_YEAR } from "../../sim/types.js";
+import { esc, money } from "../../format.js";
+import { SIM_BRAND } from "./brand.js";
+import { createWaterfallDrawer, renderSparklineSvg, formatSignedPct } from "./waterfall.js";
+
+const MINUS = "\u2212";
+const SHORTAGE_SPLIT_THRESHOLD = 0.005;
+
+const LENS_BUTTONS = Object.freeze([
+  { id: "prosperity", label: "Prosperity vs SQ" },
+  { id: "shortage", label: "Shortage Heat" },
+  { id: "trade_exposure", label: "Trade Exposure" },
+]);
+
+function readShortage(st) {
+  const v = st?.shortage ?? st?.shortageIndex ?? 0;
+  return Number.isFinite(v) ? v : 0;
+}
+
+function readInflationMkt(st) {
+  const v = st?.inflationMkt ?? st?.inflation ?? 0;
+  return Number.isFinite(v) ? v : 0;
+}
+
+function readInflationOff(st) {
+  const v = st?.inflationOff;
+  return Number.isFinite(v) ? v : readInflationMkt(st);
+}
+
+function readPaperMed(st) {
+  const v = st?.paperMed ?? st?.todayMedPaper ?? st?.todayMed ?? 1;
+  return Number.isFinite(v) ? v : 1;
+}
+
+function readTurnReport(st) {
+  const list = Array.isArray(st?.turnReport)
+    ? st.turnReport
+    : Array.isArray(st?.drivers)
+      ? st.drivers
+      : [];
+  return list.filter((x) => typeof x === "string" && x.trim()).slice(0, 3);
+}
+
+function relDelta(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(b) < 1e-12) return 0;
+  return a / b - 1;
+}
+
+function fmtPp(diff, digits = 1) {
+  if (!Number.isFinite(diff)) return "\u2013";
+  const pp = diff * 100;
+  const zeroThresh = 0.5 * Math.pow(10, -digits);
+  if (Math.abs(pp) < zeroThresh) return "0." + "0".repeat(digits) + " pp";
+  const sign = pp > 0 ? "+" : MINUS;
+  return `${sign}${Math.abs(pp).toFixed(digits)} pp`;
+}
+
+function deltaClass(val, deadzone = 0.001, invert = false) {
+  if (!Number.isFinite(val) || Math.abs(val) < deadzone) return "";
+  const good = invert ? val < 0 : val > 0;
+  return good ? "pos" : "neg";
+}
+
+function sparkColorFor(cls) {
+  if (cls === "pos") return "#7dc2b0";
+  if (cls === "neg") return "#e89578";
+  if (cls === "warn") return "#f0b65a";
+  if (cls === "danger") return "#ef7464";
+  return "#ecd08e";
+}
+
+function formatPipelineLabel(item) {
+  if (!item) return "";
+  const label = String(item.label || item.id || "Effect");
+  const t = Number(item.turnsLeft);
+  if (Number.isFinite(t) && t > 0 && !/\bturns?\b/i.test(label)) {
+    return `${label}: ${t} ${t === 1 ? "turn" : "turns"}`;
+  }
+  return label;
+}
+
+function regimeDisplayName(presetId) {
+  if (presetId && PRESETS[presetId]) return PRESETS[presetId].label;
+  if (presetId === "custom") return "Custom Policy";
+  return PRESETS.status_quo.label;
+}
+
+/**
+ * Create the fixed Simulation HUD Strip and collapsible Waterfall/Metros drawer.
+ * @param {{
+ *   onStep?: () => void,
+ *   onPlayToggle?: () => void,
+ *   onReset?: () => void,
+ *   onOpenCivics?: () => void,
+ *   onOpenBook?: () => void,
+ *   onLensChange?: (lensId: "prosperity"|"shortage"|"trade_exposure") => void,
+ *   onShare?: () => void,
+ *   onClose?: () => void,
+ *   onSelectCity?: (cityOrItem: object) => void,
+ * }} [opts]
+ */
+export function createSimHud({
+  onStep,
+  onPlayToggle,
+  onReset,
+  onOpenCivics,
+  onOpenBook,
+  onLensChange,
+  onShare,
+  onClose,
+  onSelectCity,
+} = {}) {
+  const root = document.createElement("aside");
+  root.id = "econsim-strip";
+  root.setAttribute("role", "region");
+  root.setAttribute("aria-label", `${SIM_BRAND.name} controls and macro telemetry`);
+
+  const shell = document.createElement("div");
+  shell.className = "es-shell";
+  root.appendChild(shell);
+
+  const drawer = createWaterfallDrawer({ onSelectCity });
+  root.appendChild(drawer.el);
+
+  let activeLens = "prosperity";
+  let playing = false;
+  let drawerOpen = false;
+  let lastState = null;
+
+  shell.innerHTML = `
+    <div class="es-cmd-row">
+      <div class="es-regime-wrap">
+        <button type="button" class="es-regime-btn" data-act="civics" title="Change National Civics &amp; Policies">
+          <span class="es-regime-dot" aria-hidden="true"></span>
+          <span data-regime-name>${esc(PRESETS.status_quo.label)}</span>
+        </button>
+        <span class="es-year-badge" data-year-badge>
+          <b>${BASELINE_YEAR}</b>
+          <span class="es-year-turn">Turn 0</span>
+        </span>
+        <span class="es-disclaimer-pill" title="${esc(SIM_BRAND.creditLine)}">${esc(SIM_BRAND.disclaimer)}</span>
+      </div>
+      <div class="es-transport">
+        <button type="button" class="es-btn es-btn-primary" data-act="step">Step +1 Yr</button>
+        <button type="button" class="es-btn" data-act="play" aria-pressed="false">Play 10 Yrs</button>
+        <button type="button" class="es-btn es-btn-ghost" data-act="reset" title="Reset simulation to ${BASELINE_YEAR}">Reset</button>
+        <button type="button" class="es-btn" data-act="civics">Civics</button>
+        <button type="button" class="es-btn" data-act="book">Model Book</button>
+      </div>
+      <div class="es-cmd-spacer"></div>
+      <div class="es-lenses" role="group" aria-label="Simulation map lenses">
+        ${LENS_BUTTONS.map((l) => `<button type="button" class="es-lens-pill${l.id === activeLens ? " active" : ""}" data-lens="${esc(l.id)}" aria-pressed="${l.id === activeLens}">${esc(l.label)}</button>`).join("")}
+      </div>
+      <div class="es-actions-right">
+        <button type="button" class="es-btn" data-act="share" title="Share replay link or 1600x900 card">Share</button>
+        <button type="button" class="es-btn es-btn-ghost" data-act="close" title="Exit simulation and return to Explore mode">Exit</button>
+      </div>
+    </div>
+    <div class="es-metrics-grid" data-metrics-grid></div>
+    <div class="es-meta-row">
+      <div class="es-pipeline" data-pipeline></div>
+      <div class="es-report" data-report aria-label="Turn report"></div>
+      <button type="button" class="es-btn es-drawer-toggle" data-act="drawer" aria-expanded="false" aria-controls="econsim-drawer">
+        <span>Waterfall &amp; Metros</span><span class="es-chev" aria-hidden="true">\u25be</span>
+      </button>
+    </div>
+  `;
+
+  const regimeNameEl = shell.querySelector("[data-regime-name]");
+  const yearBadgeEl = shell.querySelector("[data-year-badge]");
+  const playBtnEl = shell.querySelector('[data-act="play"]');
+  const stepBtnEl = shell.querySelector('[data-act="step"]');
+  const drawerBtnEl = shell.querySelector('[data-act="drawer"]');
+  const metricsGridEl = shell.querySelector("[data-metrics-grid]");
+  const pipelineEl = shell.querySelector("[data-pipeline]");
+  const reportEl = shell.querySelector("[data-report]");
+
+  function syncBodyMetrics() {
+    if (typeof document === "undefined" || !document.body) return;
+    const visible = !root.hidden && document.body.contains?.(root);
+    document.body.classList?.toggle?.("econsim-open", Boolean(visible));
+    if (visible && typeof root.getBoundingClientRect === "function") {
+      const h = Math.round(root.getBoundingClientRect().height || 0);
+      if (h > 0) document.documentElement?.style?.setProperty?.("--econsim-h", `${h}px`);
+    }
+  }
+
+  function setLens(lensId) {
+    if (!LENS_BUTTONS.some((l) => l.id === lensId)) return;
+    activeLens = lensId;
+    shell.querySelectorAll(".es-lens-pill").forEach((btn) => {
+      const on = btn.dataset.lens === activeLens;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    });
+  }
+
+  function setPlaying(isPlaying) {
+    playing = Boolean(isPlaying);
+    if (playBtnEl) {
+      playBtnEl.textContent = playing ? "Pause" : "Play 10 Yrs";
+      playBtnEl.setAttribute("aria-pressed", String(playing));
+    }
+  }
+
+  function setDrawerOpen(open) {
+    drawerOpen = Boolean(open);
+    drawer.el.hidden = !drawerOpen;
+    if (drawerBtnEl) drawerBtnEl.setAttribute("aria-expanded", String(drawerOpen));
+    syncBodyMetrics();
+  }
+
+  function toggleDrawer() {
+    setDrawerOpen(!drawerOpen);
+  }
+
+  function renderMetrics(turns, sqTurns, turnIdx) {
+    const st = turns[turnIdx] || null;
+    const sq = sqTurns[turnIdx] || st || null;
+
+    if (!st) {
+      metricsGridEl.innerHTML = [
+        ["GDP", "vs SQ"],
+        ["Today", "Median & Q1"],
+        ["Tomorrow", "3 Factors"],
+        ["Inflation", "Annual CPI"],
+        ["Debt / GDP", "Endogenous"],
+        ["Shortages", "Rationing"],
+      ]
+        .map(([lbl, tag]) =>
+          `<div class="es-card">` +
+            `<div class="es-card-head"><span class="es-card-lbl">${esc(lbl)}</span><span class="es-card-tag">${esc(tag)}</span></div>` +
+            `<div class="es-card-main"><span class="es-card-val">\u2013</span><span class="es-spark-wrap">${renderSparklineSvg([], [])}</span></div>` +
+            `<div class="es-card-sub">Ready at ${BASELINE_YEAR} baseline</div>` +
+          `</div>`,
+        )
+        .join("");
+      return;
+    }
+
+    const slicePol = turns.slice(0, turnIdx + 1);
+    const sliceSq = sqTurns.length ? sqTurns.slice(0, turnIdx + 1) : slicePol;
+
+    // 1. GDP vs SQ + GDP/hr & Hours split
+    const gdpVsSq = relDelta(st.gdpHat ?? 1, sq?.gdpHat ?? 1);
+    const gdpCls = deltaClass(gdpVsSq, 0.001);
+    const prodVsSq = relDelta(st.gdpPerHourHat ?? 1, sq?.gdpPerHourHat ?? 1);
+    const hrsVsSq = relDelta(st.totalHoursHat ?? 1, sq?.totalHoursHat ?? 1);
+    const gdpSpark = renderSparklineSvg(
+      slicePol.map((t) => t.gdpHat ?? 1),
+      sliceSq.map((t) => t.gdpHat ?? 1),
+      { color: sparkColorFor(gdpCls), ariaLabel: "GDP trajectory vs Status Quo" },
+    );
+    const gdpTag = Number.isFinite(st.gdp) ? money(st.gdp) : "vs SQ";
+
+    // 2. Today (Median & Q1; Paper vs Shortage-Adjusted side-by-side when shortage > 0.005)
+    const shortage = readShortage(st);
+    const todayMedVsSq = relDelta(st.todayMed ?? 1, sq?.todayMed ?? 1);
+    const paperMedVsSq = relDelta(readPaperMed(st), sq?.todayMed ?? 1);
+    const todayQ1VsSq = relDelta(st.todayQ1 ?? 1, sq?.todayQ1 ?? 1);
+    const todayCls = deltaClass(todayMedVsSq, 0.001);
+    const q1Cls = deltaClass(todayQ1VsSq, 0.001);
+    const showPaperSplit = shortage > SHORTAGE_SPLIT_THRESHOLD;
+    const todaySpark = renderSparklineSvg(
+      slicePol.map((t) => t.todayMed ?? 1),
+      sliceSq.map((t) => t.todayMed ?? 1),
+      { color: sparkColorFor(showPaperSplit && todayMedVsSq < -0.005 ? "danger" : todayCls), ariaLabel: "Today median purchasing power vs Status Quo" },
+    );
+
+    const todayValHtml = showPaperSplit
+      ? `<div class="es-paper-split" data-paper-split>` +
+          `<span class="es-paper-col paper"><small>Paper</small><strong>${esc(formatSignedPct(paperMedVsSq, 1))}</strong></span>` +
+          `<span class="es-paper-sep" aria-hidden="true">\u2192</span>` +
+          `<span class="es-paper-col real"><small>Real</small><strong>${esc(formatSignedPct(todayMedVsSq, 1))}</strong></span>` +
+        `</div>`
+      : `<span class="es-card-val ${todayCls}">${esc(formatSignedPct(todayMedVsSq, 1))}</span>`;
+
+    // 3. Tomorrow (side-by-side with Today) + 3-factor breakdown
+    const tmrwVsSq = relDelta(st.tomorrow ?? 1, sq?.tomorrow ?? 1);
+    const tmrwCls = deltaClass(tmrwVsSq, 0.001);
+    const tp = st.tomorrowParts || { potentialOutput: 1, debtFactor: 1, stabilityFactor: 1 };
+    const sqTp = sq?.tomorrowParts || { potentialOutput: 1, debtFactor: 1, stabilityFactor: 1 };
+    const potVsSq = relDelta(tp.potentialOutput ?? 1, sqTp.potentialOutput ?? 1);
+    const potCls = deltaClass(potVsSq, 0.002);
+    const debtF = Number.isFinite(tp.debtFactor) ? tp.debtFactor : 1;
+    const stabF = Number.isFinite(tp.stabilityFactor) ? tp.stabilityFactor : 1;
+    const debtFCls = debtF < 0.92 ? "neg" : debtF > 0.99 ? "pos" : "";
+    const stabFCls = stabF < 0.94 ? "neg" : stabF > 0.99 ? "pos" : "";
+    const tmrwTitle =
+      `Tomorrow = Potential Output (${(tp.potentialOutput ?? 1).toFixed(3)}, ${formatSignedPct(potVsSq, 1)} vs SQ) ` +
+      `x Debt Factor (${debtF.toFixed(2)}x) x Stability Factor (${stabF.toFixed(2)}x)`;
+    const tmrwSpark = renderSparklineSvg(
+      slicePol.map((t) => t.tomorrow ?? 1),
+      sliceSq.map((t) => t.tomorrow ?? 1),
+      { color: sparkColorFor(tmrwCls), ariaLabel: "Tomorrow sustainability index vs Status Quo" },
+    );
+
+    // 4. Inflation (Market vs Official when price controls bite)
+    const inflMkt = readInflationMkt(st);
+    const inflOff = readInflationOff(st);
+    const sqInfl = readInflationMkt(sq);
+    const inflCls = inflMkt >= 0.08 ? "danger" : inflMkt >= 0.045 ? "warn" : "";
+    const hasPriceGap = Math.abs(inflMkt - inflOff) > 0.002;
+    const inflSub = hasPriceGap
+      ? `Official <b>${esc((inflOff * 100).toFixed(1))}%</b> (capped) · SQ ${esc((sqInfl * 100).toFixed(1))}%`
+      : `vs SQ <b class="${deltaClass(inflMkt - sqInfl, 0.002, true)}">${esc(fmtPp(inflMkt - sqInfl, 1))}</b>` +
+        (Number.isFinite(st.policyRate) ? ` · Rate ${(st.policyRate * 100).toFixed(1)}%` : "");
+    const inflSpark = renderSparklineSvg(
+      slicePol.map((t) => readInflationMkt(t)),
+      sliceSq.map((t) => readInflationMkt(t)),
+      { color: sparkColorFor(inflCls || "pos"), ariaLabel: "Inflation trajectory vs Status Quo" },
+    );
+
+    // 5. Debt / GDP + Deficit readout
+    const debtGdp = Number.isFinite(st.debtGdp) ? st.debtGdp : 0.998;
+    const sqDebt = Number.isFinite(sq?.debtGdp) ? sq.debtGdp : debtGdp;
+    const debtDiff = debtGdp - sqDebt;
+    const debtCls = debtGdp >= 1.45 ? "danger" : debtDiff > 0.08 ? "neg" : debtDiff < -0.05 ? "pos" : "";
+    const defGdp = Number.isFinite(st.deficitGdp) ? st.deficitGdp : 0.062;
+    const defLabel = defGdp >= 0
+      ? `Deficit <b class="${defGdp > 0.09 ? "neg" : ""}">${esc((defGdp * 100).toFixed(1))}%</b> GDP`
+      : `Surplus <b class="pos">${esc((-defGdp * 100).toFixed(1))}%</b> GDP`;
+    const debtSpark = renderSparklineSvg(
+      slicePol.map((t) => t.debtGdp ?? 1),
+      sliceSq.map((t) => t.debtGdp ?? 1),
+      { color: sparkColorFor(debtCls), ariaLabel: "Debt to GDP ratio vs Status Quo" },
+    );
+
+    // 6. Shortages (amber / brick alert when active)
+    const shortDanger = shortage >= 0.10;
+    const shortWarn = !shortDanger && shortage > SHORTAGE_SPLIT_THRESHOLD;
+    const shortCardCls = shortDanger ? " es-card-danger" : shortWarn ? " es-card-warn" : "";
+    const shortValCls = shortDanger ? "danger" : shortWarn ? "warn" : "";
+    const shortStatus = shortDanger
+      ? "Severe rationing & queues"
+      : shortWarn
+        ? "Queues & rationing forming"
+        : "None · markets clearing";
+    const shortSpark = renderSparklineSvg(
+      slicePol.map((t) => readShortage(t)),
+      sliceSq.map((t) => readShortage(t)),
+      { color: sparkColorFor(shortValCls || "pos"), minRange: 0.05, ariaLabel: "Shortage index vs Status Quo" },
+    );
+
+    metricsGridEl.innerHTML =
+      `<div class="es-card" data-card="gdp" title="Real GDP vs Same-Year Status Quo (${esc(gdpTag)}). Exact identity: GDP = (GDP/hr) x (Total Hours).">` +
+        `<div class="es-card-head"><span class="es-card-lbl">GDP vs SQ</span><span class="es-card-tag">${esc(gdpTag)}</span></div>` +
+        `<div class="es-card-main"><span class="es-card-val ${gdpCls}">${esc(formatSignedPct(gdpVsSq, 1))}</span><span class="es-spark-wrap">${gdpSpark}</span></div>` +
+        `<div class="es-card-sub">GDP/hr <b class="${deltaClass(prodVsSq, 0.001)}">${esc(formatSignedPct(prodVsSq, 1))}</b> · Hours <b class="${deltaClass(hrsVsSq, 0.001)}">${esc(formatSignedPct(hrsVsSq, 1))}</b></div>` +
+      `</div>` +
+
+      `<div class="es-card${showPaperSplit ? " es-card-warn" : ""}" data-card="today" title="Real Median & Bottom 20% purchasing power vs Same-Year Status Quo${showPaperSplit ? " (Paper vs Shortage-Adjusted)" : ""}">` +
+        `<div class="es-card-head"><span class="es-card-lbl">Today</span><span class="es-card-tag">${showPaperSplit ? "Paper vs Real" : "Median vs SQ"}</span></div>` +
+        `<div class="es-card-main">${todayValHtml}<span class="es-spark-wrap">${todaySpark}</span></div>` +
+        `<div class="es-card-sub">Bottom 20% Q1 <b class="${q1Cls}">${esc(formatSignedPct(todayQ1VsSq, 1))}</b></div>` +
+      `</div>` +
+
+      `<div class="es-card" data-card="tomorrow" title="${esc(tmrwTitle)}">` +
+        `<div class="es-card-head"><span class="es-card-lbl">Tomorrow</span><span class="es-card-tag">Sustainability</span></div>` +
+        `<div class="es-card-main"><span class="es-card-val ${tmrwCls}">${esc(formatSignedPct(tmrwVsSq, 1))}</span><span class="es-spark-wrap">${tmrwSpark}</span></div>` +
+        `<div class="es-tmrw-parts">` +
+          `<span class="es-factor-chip" data-tmrw-pot title="Potential Output per capita vs SQ">Pot <b class="${potCls}">${esc(formatSignedPct(potVsSq, 0))}</b></span>` +
+          `<span class="es-factor-chip" data-tmrw-debt title="Debt overhang discount factor">Debt <b class="${debtFCls}">${debtF.toFixed(2)}\u00d7</b></span>` +
+          `<span class="es-factor-chip" data-tmrw-stab title="Inflation & repressed-gap stability factor">Stab <b class="${stabFCls}">${stabF.toFixed(2)}\u00d7</b></span>` +
+        `</div>` +
+      `</div>` +
+
+      `<div class="es-card${inflCls === "danger" ? " es-card-danger" : inflCls === "warn" ? " es-card-warn" : ""}" data-card="inflation" title="Market-clearing annual inflation vs Status Quo">` +
+        `<div class="es-card-head"><span class="es-card-lbl">Inflation</span><span class="es-card-tag">${hasPriceGap ? "Market CPI" : "Annual"}</span></div>` +
+        `<div class="es-card-main"><span class="es-card-val ${inflCls}">${esc((inflMkt * 100).toFixed(1))}%</span><span class="es-spark-wrap">${inflSpark}</span></div>` +
+        `<div class="es-card-sub">${inflSub}</div>` +
+      `</div>` +
+
+      `<div class="es-card" data-card="debt" title="Public Debt to GDP and endogenous annual fiscal deficit">` +
+        `<div class="es-card-head"><span class="es-card-lbl">Debt / GDP</span><span class="es-card-tag">SQ ${esc(fmtPp(debtDiff, 0))}</span></div>` +
+        `<div class="es-card-main"><span class="es-card-val ${debtCls}">${Math.round(debtGdp * 100)}%</span><span class="es-spark-wrap">${debtSpark}</span></div>` +
+        `<div class="es-card-sub">${defLabel}</div>` +
+      `</div>` +
+
+      `<div class="es-card${shortCardCls}" data-card="shortage" title="Rationing & queue severity from administrative price ceilings">` +
+        `<div class="es-card-head"><span class="es-card-lbl">Shortages</span><span class="es-card-tag">${shortDanger ? "ALERT" : shortWarn ? "ACTIVE" : "Clear"}</span></div>` +
+        `<div class="es-card-main"><span class="es-card-val ${shortValCls}">${esc((shortage * 100).toFixed(1))}%</span><span class="es-spark-wrap">${shortSpark}</span></div>` +
+        `<div class="es-card-sub">${esc(shortStatus)}</div>` +
+      `</div>`;
+  }
+
+  function renderPipeline(st) {
+    const items = Array.isArray(st?.pipeline) ? st.pipeline : [];
+    if (!items.length) {
+      pipelineEl.innerHTML = `<span class="es-pipe-k">Pipeline</span><span class="es-pipe-empty">No delayed effects in transit</span>`;
+      return;
+    }
+    pipelineEl.innerHTML =
+      `<span class="es-pipe-k">Pipeline</span>` +
+      items
+        .map((it) => {
+          const tone = it.tone === "positive" || it.tone === "negative" || it.tone === "mixed" ? it.tone : "mixed";
+          return `<span class="es-pipe-chip ${tone}" data-pipe-id="${esc(it.id || "")}">${esc(formatPipelineLabel(it))}</span>`;
+        })
+        .join("");
+  }
+
+  function renderTurnReport(st, turnIdx, presetLabel) {
+    const lines = readTurnReport(st);
+    const displayLines = lines.length
+      ? lines
+      : turnIdx === 0
+        ? [
+            `${BASELINE_YEAR} baseline active (${presetLabel}). Open Civics to choose a regime or adjust fiscal/trade rates.`,
+            `Press Step +1 Yr or Play 10 Yrs to compare Active Policy against Same-Year Status Quo.`,
+          ]
+        : [`Year ${st?.year ?? BASELINE_YEAR + turnIdx}: Tracking close to Same-Year Status Quo across all eight channels.`];
+
+    reportEl.innerHTML = `<ul class="es-report-list">${displayLines
+      .slice(0, 3)
+      .map((line) => `<li title="${esc(line)}">${esc(line)}</li>`)
+      .join("")}</ul>`;
+  }
+
+  /**
+   * Update the HUD and Waterfall drawer from a Trajectory + turn + RegionalSnapshot.
+   * Gracefully handles Turn 0, null/empty states, or partial snapshots.
+   */
+  function update(state = null) {
+    lastState = state;
+    const traj = state?.trajectory || null;
+    const turns = Array.isArray(traj?.turns) ? traj.turns : [];
+    const sqTurns = Array.isArray(traj?.sqTurns) ? traj.sqTurns : [];
+    const maxTurn = Math.max(0, turns.length - 1);
+    const requestedTurn = Number.isFinite(state?.turn) ? state.turn : maxTurn;
+    const turnIdx = turns.length ? Math.max(0, Math.min(maxTurn, requestedTurn)) : 0;
+    const st = turns[turnIdx] || state?.turnState || null;
+    const sq = sqTurns[turnIdx] || state?.sqTurnState || st || null;
+
+    const presetId = state?.presetId ?? traj?.presetId ?? "status_quo";
+    const presetLabel = regimeDisplayName(presetId);
+    const year0 = turns[0]?.year ?? BASELINE_YEAR;
+    const yearNow = st?.year ?? year0 + turnIdx;
+    const horizon = Number.isFinite(traj?.horizon) ? traj.horizon : Math.max(10, maxTurn);
+
+    if (regimeNameEl) regimeNameEl.textContent = presetLabel;
+    if (yearBadgeEl) {
+      const yearStr = turnIdx > 0 ? `${year0} \u2192 ${yearNow}` : `${yearNow}`;
+      yearBadgeEl.innerHTML = `<b>${esc(yearStr)}</b><span class="es-year-turn">Turn ${turnIdx}/${horizon}</span>`;
+    }
+    if (stepBtnEl) {
+      stepBtnEl.disabled = Boolean(turns.length && turnIdx >= horizon && horizon >= 20);
+    }
+    if (typeof state?.playing === "boolean") setPlaying(state.playing);
+    if (state?.activeLens) setLens(state.activeLens);
+
+    renderMetrics(turns.length ? turns : (st ? [st] : []), sqTurns.length ? sqTurns : (sq ? [sq] : []), turns.length ? turnIdx : 0);
+    renderPipeline(st);
+    renderTurnReport(st, turnIdx, presetLabel);
+
+    drawer.update({
+      turnState: st,
+      sqTurnState: sq,
+      regional: state?.regional ?? null,
+      year: yearNow,
+      presetLabel,
+    });
+
+    syncBodyMetrics();
+  }
+
+  const handleClick = (e) => {
+    const lensBtn = e.target?.closest?.("[data-lens]");
+    if (lensBtn) {
+      const id = lensBtn.dataset.lens;
+      setLens(id);
+      onLensChange?.(id);
+      return;
+    }
+    const actBtn = e.target?.closest?.("[data-act]");
+    if (!actBtn) return;
+    switch (actBtn.dataset.act) {
+      case "step":
+        onStep?.();
+        break;
+      case "play":
+        onPlayToggle?.();
+        break;
+      case "reset":
+        onReset?.();
+        break;
+      case "civics":
+        onOpenCivics?.();
+        break;
+      case "book":
+        onOpenBook?.();
+        break;
+      case "share":
+        onShare?.();
+        break;
+      case "close":
+        onClose?.();
+        break;
+      case "drawer":
+        toggleDrawer();
+        break;
+    }
+  };
+  shell.addEventListener("click", handleClick);
+
+  function mount(parent = typeof document !== "undefined" ? document.body : null) {
+    if (parent && !parent.contains?.(root)) parent.appendChild(root);
+    root.hidden = false;
+    syncBodyMetrics();
+  }
+
+  function show() {
+    root.hidden = false;
+    syncBodyMetrics();
+  }
+
+  function hide() {
+    root.hidden = true;
+    syncBodyMetrics();
+  }
+
+  function destroy() {
+    shell.removeEventListener("click", handleClick);
+    drawer.destroy();
+    root.remove?.();
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList?.remove?.("econsim-open");
+    }
+  }
+
+  // Render initial clean empty/Turn-0 layout immediately.
+  update(null);
+
+  return {
+    el: root,
+    drawer,
+    mount,
+    show,
+    hide,
+    update,
+    setLens,
+    setPlaying,
+    setDrawerOpen,
+    toggleDrawer,
+    get isVisible() { return !root.hidden; },
+    get isDrawerOpen() { return drawerOpen; },
+    get activeLens() { return activeLens; },
+    get lastState() { return lastState; },
+    destroy,
+  };
+}
