@@ -17,7 +17,9 @@ import {
   CREATOR_BIO_LINE,
   buildFeedbackIssueUrl,
   buildXReplyUrl,
+  buildPostOnXUrl,
 } from "../../web/js/ext/econSim/site.js";
+import { encodeSimTransportToken } from "../../web/js/ext/econSim/cardToken.js";
 import { SIM_BRAND } from "../../web/js/ext/econSim/brand.js";
 import { buildDefaultOgPlaque } from "../../web/js/ext/econSim/ogCard.js";
 import { createRobustnessPanel } from "../../web/js/ext/econSim/robustness.js";
@@ -152,6 +154,66 @@ test("v1.1 Feedback Helpers: buildFeedbackIssueUrl and buildXReplyUrl encode liv
   const extractedHash = longXText.slice(longXText.indexOf("#sim=") + 5);
   assert.equal(extractedHash, longHash);
   assert.ok(decodeSimHash(extractedHash), "extracted long hash from X intent must decode cleanly");
+
+  // buildPostOnXUrl: empty/non-string URL returns ""
+  for (const badUrl of [undefined, "", "   ", null, 42, {}]) {
+    assert.equal(buildPostOnXUrl({ url: badUrl, title: "Tariff Wall", year: 2035 }), "");
+  }
+  assert.equal(buildPostOnXUrl(), "");
+
+  // buildPostOnXUrl: curated single-regime & split-view scenarios carry honest "not a forecast" copy
+  const curatedSingleUrl = `${SITE_ORIGIN}/s/tariff-wall/`;
+  const postSingle = new URL(
+    buildPostOnXUrl({
+      url: curatedSingleUrl,
+      title: "Universal Tariff Wall & Retaliation",
+      year: 2035,
+      isCompare: false,
+    }),
+  );
+  assert.equal(postSingle.origin + postSingle.pathname, "https://x.com/intent/tweet");
+  const singleText = postSingle.searchParams.get("text") || "";
+  assert.ok(singleText.includes("Testing Universal Tariff Wall & Retaliation (Year 2035)"));
+  assert.match(singleText, /stylized sim, not a forecast/i);
+  assert.ok(singleText.endsWith(curatedSingleUrl));
+
+  const curatedCmpUrl = `${SITE_ORIGIN}/s/free-market-vs-nordic/`;
+  const postCmp = new URL(
+    buildPostOnXUrl({
+      url: curatedCmpUrl,
+      title: "Free Market vs. Nordic Social Democracy",
+      year: 2035,
+      isCompare: true,
+    }),
+  );
+  const cmpText = postCmp.searchParams.get("text") || "";
+  assert.ok(cmpText.includes("Comparing Free Market vs. Nordic Social Democracy (Year 2035)"));
+  assert.match(cmpText, /not a forecast/i);
+  assert.ok(cmpText.endsWith(curatedCmpUrl));
+
+  // buildPostOnXUrl: fallback when title/year omitted
+  const postFallback = new URL(buildPostOnXUrl({ url: `${SITE_ORIGIN}/` }));
+  const fallbackText = postFallback.searchParams.get("text") || "";
+  assert.ok(fallbackText.startsWith("Exploring U.S. economic policy scenarios in USACivics (stylized sim, not a forecast): "));
+  assert.ok(fallbackText.endsWith(`${SITE_ORIGIN}/`));
+
+  // buildPostOnXUrl: custom long /c/<token> URL is NEVER truncated; prose capped <= 236 chars
+  const longCardTok = encodeSimTransportToken(longHash);
+  assert.ok(longCardTok && longCardTok.length >= 220);
+  const longCardUrl = `${SITE_ORIGIN}/c/${longCardTok}`;
+  const postLong = new URL(
+    buildPostOnXUrl({
+      url: longCardUrl,
+      title: "Long Custom Multi-Reform Federalism Scenario Title ".repeat(8),
+      year: 2045,
+      isCompare: true,
+    }),
+  );
+  const postLongText = postLong.searchParams.get("text") || "";
+  assert.ok(postLongText.endsWith(longCardUrl), "buildPostOnXUrl must NEVER truncate or slice the card URL");
+  const postLongProse = postLongText.slice(0, postLongText.length - longCardUrl.length).trim();
+  assert.ok(postLongProse.length <= 236, `buildPostOnXUrl prose must stay <= 236 chars (got ${postLongProse.length})`);
+  assert.match(postLongProse, /not a forecast/i, "buildPostOnXUrl must preserve 'not a forecast' disclaimer even on long titles");
 });
 
 // ---------------------------------------------------------------------------
@@ -203,6 +265,20 @@ test("v1.1 Generated Pages: web/index.html, web/about.html, and all /s/<slug>/ c
   assert.ok(aboutHtml.includes("<code>/c/</code>"), "B2: disclose stateless /c/ URL-path rendering");
   assert.ok(aboutHtml.includes("Sec-GPC") && aboutHtml.includes("navigator.globalPrivacyControl"));
   assert.equal(aboutHtml.includes("USACiv Economic Simulator"), false, "web/about.html must not contain old brand name");
+  // v1.1 post-launch polish: human-readable v1.1 in hero kicker & footer, Parameter Set v3 heading, PARAMS_V3 kept in technical provenance
+  const heroKickerMatch = aboutHtml.match(/<div class="hero-kicker">([^<]+)<\/div>/);
+  assert.ok(heroKickerMatch, "web/about.html must render hero-kicker");
+  assert.equal(heroKickerMatch[1], "Model Overview &amp; Provenance &middot; v1.1");
+  assert.equal(heroKickerMatch[1].includes("PARAMS_V3"), false, "hero kicker must not expose raw PARAMS_V3");
+  assert.ok(aboutHtml.includes("<h2>Live Parameter Provenance (Parameter Set v3)</h2>"));
+  assert.ok(
+    aboutHtml.includes("stamped directly from the frozen <code>PARAMS_V3</code> registry (<code>web/js/sim/params.js</code>)"),
+    "technical provenance paragraph must retain PARAMS_V3",
+  );
+  const footerMatch = aboutHtml.match(/<footer>[\s\S]*?<span>([^<]+)<\/span>/);
+  assert.ok(footerMatch, "web/about.html must render footer span");
+  assert.equal(footerMatch[1], "SIMULATION \u2014 not a forecast &middot; USACivics v1.1");
+  assert.equal(footerMatch[1].includes("PARAMS_V3"), false, "footer must not expose raw PARAMS_V3");
 
   // Empty origin fixture omits canonical & og:url cleanly
   const localAbout = renderAboutPage({ origin: "", captureId: "abcdef1234" });

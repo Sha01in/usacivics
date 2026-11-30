@@ -164,7 +164,8 @@ function makeDomNode(tag, attrs = {}) {
       const evt = {
         type: "click",
         target: el,
-        preventDefault() {},
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
         stopPropagation() {},
       };
       for (const fn of [...(listeners.get("click") || [])]) {
@@ -175,6 +176,7 @@ function makeDomNode(tag, attrs = {}) {
           await fn(evt);
         }
       }
+      return evt;
     },
     focus() {},
     select() {},
@@ -343,11 +345,27 @@ test("v1.1 shareLinks.js: handles curated /s/<slug>/ and custom /c/<token>, emit
       },
     });
 
-    // 1. Curated state
+    // 1. Curated state: both x-card and x-post injected right after Copy link
     const xBtn = pop.querySelector('[data-econsim-share="x-card"]');
+    const xPost = pop.querySelector('[data-econsim-share="x-post"]');
     assert.ok(xBtn);
+    assert.ok(xPost);
+    assert.equal(Array.from(pop.children)[1], copyBtn);
+    assert.equal(Array.from(pop.children)[2], xBtn);
+    assert.equal(Array.from(pop.children)[3], xPost);
+    assert.equal(Array.from(pop.children)[4], imgBtn);
     assert.equal(xBtn.getAttribute("data-card-kind"), "curated");
     assert.equal(xBtn.getAttribute("data-slug"), curated.slug);
+    assert.equal(xPost.tagName, "A");
+    assert.equal(xPost.getAttribute("target"), "_blank");
+    assert.equal(xPost.getAttribute("rel"), "noopener noreferrer");
+    assert.equal(xPost.getAttribute("data-card-kind"), "curated");
+    assert.equal(xPost.getAttribute("data-slug"), curated.slug);
+    const curatedPostHref = new URL(xPost.getAttribute("href"));
+    assert.equal(curatedPostHref.origin + curatedPostHref.pathname, "https://x.com/intent/tweet");
+    assert.ok((curatedPostHref.searchParams.get("text") || "").endsWith(`${SITE_ORIGIN}/s/${curated.slug}/`));
+    assert.ok((curatedPostHref.searchParams.get("text") || "").includes(curated.title));
+
     await xBtn.dispatchClick();
     assert.equal(copied[0], `${SITE_ORIGIN}/s/${curated.slug}/`);
     assert.deepEqual(
@@ -355,7 +373,18 @@ test("v1.1 shareLinks.js: handles curated /s/<slug>/ and custom /c/<token>, emit
       [{ kind: "curated", slug: curated.slug }],
     );
 
-    // 2. Switch to non-curated custom hash -> updates button to /c/<token>
+    // Clicking Post on X emits econsim:share-copied with channel:"x_intent" WITHOUT blocking default navigation
+    const curatedPostEvt = await xPost.dispatchClick();
+    assert.equal(curatedPostEvt.defaultPrevented, false);
+    assert.deepEqual(
+      app._emitted.filter((e) => e.ev === "econsim:share-copied").map((e) => e.payload),
+      [
+        { kind: "curated", slug: curated.slug },
+        { kind: "curated", slug: curated.slug, channel: "x_intent" },
+      ],
+    );
+
+    // 2. Switch to non-curated custom hash -> updates button to /c/<token> and syncs Post on X href
     const customHash = "3.cm.8.sh!dy4*fm";
     const expectedTok = encodeSimTransportToken(customHash);
     app.state.simHash = customHash;
@@ -366,18 +395,31 @@ test("v1.1 shareLinks.js: handles curated /s/<slug>/ and custom /c/<token>, emit
     assert.equal(xBtn.getAttribute("data-slug"), null);
     assert.equal(xBtn.getAttribute("data-token"), expectedTok);
     assert.ok(xBtn.innerHTML.includes("/c/\u2026"));
+    assert.equal(xPost.getAttribute("data-card-kind"), "custom");
+    assert.equal(xPost.getAttribute("data-slug"), null);
+    assert.equal(xPost.getAttribute("data-token"), expectedTok);
+    const customPostHref = new URL(xPost.getAttribute("href"));
+    const customPostTxt = customPostHref.searchParams.get("text") || "";
+    assert.ok(customPostTxt.includes("Command Economy vs. Free Market"));
+    assert.ok(customPostTxt.includes("Year 2033"));
+    assert.match(customPostTxt, /not a forecast/i);
+    assert.ok(customPostTxt.endsWith(`${SITE_ORIGIN}/c/${expectedTok}`));
     assert.equal(Array.from(pop.children)[1], copyBtn);
     assert.equal(Array.from(pop.children)[2], xBtn);
-    assert.equal(Array.from(pop.children)[3], imgBtn);
+    assert.equal(Array.from(pop.children)[3], xPost);
+    assert.equal(Array.from(pop.children)[4], imgBtn);
 
     await xBtn.dispatchClick();
     assert.equal(copied[1], `${SITE_ORIGIN}/c/${expectedTok}`);
     assert.equal(statusEl.textContent, "Opens custom scenario with X preview card");
+    await xPost.dispatchClick();
     assert.deepEqual(
       app._emitted.filter((e) => e.ev === "econsim:share-copied").map((e) => e.payload),
       [
         { kind: "curated", slug: curated.slug },
+        { kind: "curated", slug: curated.slug, channel: "x_intent" },
         { kind: "custom", slug: "custom" },
+        { kind: "custom", slug: "custom", channel: "x_intent" },
       ],
     );
 
@@ -389,11 +431,12 @@ test("v1.1 shareLinks.js: handles curated /s/<slug>/ and custom /c/<token>, emit
     assert.equal(urlBox.value, `${SITE_ORIGIN}/c/${expectedTok}`);
     assert.equal(app._emitted.filter((e) => e.ev === "econsim:share-copied").length, countBefore);
 
-    // 4. Explore mode cleans up all injected nodes
+    // 4. Explore mode cleans up all injected nodes (both x-card and x-post)
     app.state.simView = null;
     app.state.simHash = null;
     app.emit("sim:update", null);
     assert.equal(pop.querySelector('[data-econsim-share="x-card"]'), null);
+    assert.equal(pop.querySelector('[data-econsim-share="x-post"]'), null);
     assert.equal(Array.from(pop.children).length, 5);
 
     // 5. Astra #4: unedited legacy v2/v1 replays preserve original legacy hash in /c/<token>
@@ -413,9 +456,12 @@ test("v1.1 shareLinks.js: handles curated /s/<slug>/ and custom /c/<token>, emit
       globalThis.location = { hash: "#sim=3.sq.8" };
       ctrl.sync();
       const legacyBtn = pop.querySelector('[data-econsim-share="x-card"]');
+      const legacyPost = pop.querySelector('[data-econsim-share="x-post"]');
       assert.ok(legacyBtn);
+      assert.ok(legacyPost);
       assert.equal(legacyBtn.getAttribute("data-card-kind"), "custom");
       assert.equal(legacyBtn.getAttribute("data-token"), legacyV2Tok);
+      assert.ok((new URL(legacyPost.getAttribute("href")).searchParams.get("text") || "").endsWith(`${SITE_ORIGIN}/c/${legacyV2Tok}`));
       copyShouldSucceed = true;
       await legacyBtn.dispatchClick();
       assert.equal(copied[copied.length - 1], `${SITE_ORIGIN}/c/${legacyV2Tok}`);
@@ -431,6 +477,7 @@ test("v1.1 shareLinks.js: handles curated /s/<slug>/ and custom /c/<token>, emit
       globalThis.location = { hash: "#sim=3.fm.10" };
       ctrl.sync();
       assert.equal(legacyBtn.getAttribute("data-token"), legacyV1Tok);
+      assert.ok((new URL(legacyPost.getAttribute("href")).searchParams.get("text") || "").endsWith(`${SITE_ORIGIN}/c/${legacyV1Tok}`));
 
       // Once user edits out of legacy mode (isV1Legacy=false, isV2Legacy=false), switch cleanly to v3
       const editedV3 = "3.fm.10!dy4";
@@ -438,11 +485,15 @@ test("v1.1 shareLinks.js: handles curated /s/<slug>/ and custom /c/<token>, emit
       app.state.simHash = editedV3;
       app.emit("sim:update", { simView: app.state.simView, simHash: editedV3, scenario: null });
       assert.equal(legacyBtn.getAttribute("data-token"), encodeSimTransportToken(editedV3));
+      assert.ok((new URL(legacyPost.getAttribute("href")).searchParams.get("text") || "").endsWith(`${SITE_ORIGIN}/c/${encodeSimTransportToken(editedV3)}`));
     } finally {
       globalThis.location = prevLoc;
     }
 
     ctrl.destroy();
+    assert.equal(pop.querySelector('[data-econsim-share="x-card"]'), null);
+    assert.equal(pop.querySelector('[data-econsim-share="x-post"]'), null);
+    assert.equal(Array.from(pop.children).length, 5);
     assert.equal(ctrl.getState().destroyed, true);
   } finally {
     globalThis.document = prevDoc;

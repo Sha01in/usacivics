@@ -492,11 +492,25 @@ test("v1.0 Launch: shareLinks.js injects curated /s/<slug>/ and custom /c/<token
     const childrenCurated = Array.from(pop.children);
     assert.equal(childrenCurated[1], copyBtn);
     const xBtn = childrenCurated[2];
+    const xPost = childrenCurated[3];
     assert.equal(xBtn.getAttribute("data-econsim-share"), "x-card");
     assert.equal(xBtn.getAttribute("data-slug"), curatedScenario.slug);
     assert.ok(xBtn.innerHTML.includes("Copy X card link"));
     assert.ok(xBtn.innerHTML.includes(`/s/${curatedScenario.slug}/`));
-    assert.equal(childrenCurated[3], imgBtn, "Download image must follow immediately after injected X-card link");
+    assert.equal(xPost.tagName, "A");
+    assert.equal(xPost.getAttribute("data-econsim-share"), "x-post");
+    assert.equal(xPost.getAttribute("target"), "_blank");
+    assert.equal(xPost.getAttribute("rel"), "noopener noreferrer");
+    assert.ok(xPost.innerHTML.includes("Post on X"));
+    assert.ok(xPost.innerHTML.includes("with preview card"));
+    const curatedIntent = new URL(xPost.getAttribute("href"));
+    assert.equal(curatedIntent.origin + curatedIntent.pathname, "https://x.com/intent/tweet");
+    const curatedPostText = curatedIntent.searchParams.get("text") || "";
+    assert.ok(curatedPostText.includes(curatedScenario.title));
+    assert.ok(curatedPostText.includes("Year 2035"));
+    assert.match(curatedPostText, /not a forecast/i);
+    assert.ok(curatedPostText.endsWith(`https://civics.playxtechnologies.com/s/${curatedScenario.slug}/`));
+    assert.equal(childrenCurated[4], imgBtn, "Download image must follow immediately after injected X actions");
 
     // Clicking Copy X card link copies full canonical /s/<slug>/ URL and sets exact status text
     await xBtn.dispatchClick();
@@ -504,16 +518,24 @@ test("v1.0 Launch: shareLinks.js injects curated /s/<slug>/ and custom /c/<token
     assert.equal(statusEl.textContent, "Opens national view with X preview card");
     assert.ok(toasts.includes("X card link copied"));
 
-    // Custom non-curated sim hash -> upgrades to active /c/<token> X-card link button
+    // Custom non-curated sim hash -> upgrades to active /c/<token> X-card link & synced Post on X href
     app.state.simHash = "3.fm.7";
     app.state.simScenario = null;
     app.emit("sim:update", { simView: app.state.simView, simHash: "3.fm.7", scenario: null });
     const customBtn = pop.querySelector('[data-econsim-share="x-card"]');
+    const customPost = pop.querySelector('[data-econsim-share="x-post"]');
     assert.ok(customBtn, "custom sim state must render active /c/<token> X-card button");
+    assert.ok(customPost, "custom sim state must render active Post on X link");
     assert.equal(customBtn.getAttribute("data-card-kind"), "custom");
     assert.equal(customBtn.getAttribute("data-token"), encodeSimTransportToken("3.fm.7"));
     assert.ok(customBtn.innerHTML.includes("Copy X card link"));
     assert.ok(customBtn.innerHTML.includes("/c/\u2026"));
+    const customIntent = new URL(customPost.getAttribute("href"));
+    const customPostText = customIntent.searchParams.get("text") || "";
+    assert.ok(customPostText.includes("Free Market"));
+    assert.ok(customPostText.includes("Year 2032"));
+    assert.match(customPostText, /not a forecast/i);
+    assert.ok(customPostText.endsWith(`https://civics.playxtechnologies.com/c/${encodeSimTransportToken("3.fm.7")}`));
     assert.equal(pop.querySelector('[data-econsim-share="custom-note"]'), null);
     await customBtn.dispatchClick();
     assert.equal(copied[copied.length - 1], `https://civics.playxtechnologies.com/c/${encodeSimTransportToken("3.fm.7")}`);
@@ -523,6 +545,7 @@ test("v1.0 Launch: shareLinks.js injects curated /s/<slug>/ and custom /c/<token
     app.state.simHash = null;
     app.emit("sim:update", null);
     assert.equal(pop.querySelector('[data-econsim-share="x-card"]'), null);
+    assert.equal(pop.querySelector('[data-econsim-share="x-post"]'), null);
     assert.equal(pop.querySelector('[data-econsim-share="custom-note"]'), null);
     assert.equal(Array.from(pop.children).length, 5, "only core 5 share-pop elements remain in Explore");
 
@@ -531,8 +554,10 @@ test("v1.0 Launch: shareLinks.js injects curated /s/<slug>/ and custom /c/<token
     app.state.simHash = curatedScenario.hash;
     await shareBtn.dispatchClick();
     assert.ok(pop.querySelector('[data-econsim-share="x-card"]'));
+    assert.ok(pop.querySelector('[data-econsim-share="x-post"]'));
     ctrl.destroy();
     assert.equal(pop.querySelector('[data-econsim-share="x-card"]'), null);
+    assert.equal(pop.querySelector('[data-econsim-share="x-post"]'), null);
     assert.equal(pop.querySelector('[data-econsim-share="custom-note"]'), null);
     assert.equal(Array.from(pop.children).length, 5);
 
@@ -686,6 +711,22 @@ test("v1.0 Launch: ogCard.js geometry (1600x840 -> 1680x882 matte -> 1200x630) a
   assert.ok(aboutHtml.includes(`${prov.calibrated} calibrated`), "about.html must show live calibrated count");
   assert.ok(aboutHtml.includes(`${prov.assumption} assumption`), "about.html must show live assumption count");
   assert.ok(aboutHtml.includes(`>${prov.total}<`), "about.html must show live total scalar count");
+  assert.ok(
+    aboutHtml.includes('<div class="hero-kicker">Model Overview &amp; Provenance &middot; v1.1</div>'),
+    "about.html hero kicker must use human-readable v1.1 label",
+  );
+  assert.ok(
+    aboutHtml.includes("<h2>Live Parameter Provenance (Parameter Set v3)</h2>"),
+    "about.html provenance heading must use human-readable Parameter Set v3",
+  );
+  assert.ok(
+    aboutHtml.includes("frozen <code>PARAMS_V3</code> registry"),
+    "about.html technical provenance sentence must retain PARAMS_V3",
+  );
+  assert.ok(
+    aboutHtml.includes("<span>SIMULATION \u2014 not a forecast &middot; USACivics v1.1</span>"),
+    "about.html footer must use human-readable USACivics v1.1 label",
+  );
   assert.match(aboutHtml, /Andrej Karpathy/i);
   assert.match(aboutHtml, /href="\.\/"/);
   for (const sc of FLAGSHIP_SCENARIOS) {

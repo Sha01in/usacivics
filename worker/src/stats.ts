@@ -2,7 +2,7 @@
 // - Honors `Sec-GPC: 1` (returns 204, writes to NEITHER AE nor PostHog).
 // - Enforces strict Origin, Content-Type, 1024-byte streaming body cap, and enum/UUIDv4 schema.
 // - Writes coarse aggregates to Workers Analytics Engine (zero page_id, IP, or raw hash).
-// - Optionally forwards anonymized funnel milestones to PostHog via `ctx.waitUntil` (1.5s timeout).
+// - Optionally forwards anonymized funnel milestones to PostHog via `ctx.waitUntil` (4s timeout).
 
 import { SITE_ORIGIN } from "../../web/js/ext/econSim/site.js";
 import { TELEMETRY_EVENTS, TELEMETRY_LENSES } from "../../web/js/ext/econSim/telemetry.js";
@@ -12,7 +12,7 @@ import { SECURITY_NO_STORE_HEADERS, type WorkerEnv } from "./env.ts";
 
 const MAX_BODY_BYTES = 1024;
 const DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com";
-const POSTHOG_TIMEOUT_MS = 1500;
+export const POSTHOG_TIMEOUT_MS = 4000;
 
 const ALLOWED_EVENTS = new Set<string>(TELEMETRY_EVENTS);
 const ALLOWED_LENSES = new Set<string>(TELEMETRY_LENSES);
@@ -197,6 +197,7 @@ async function forwardToPostHog(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "User-Agent": "usacivics-worker/1.1",
       },
       body: JSON.stringify({
         api_key: apiKey,
@@ -216,12 +217,20 @@ async function forwardToPostHog(
       redirect: "error",
       signal: controller.signal,
     });
-    // Consume or cancel response body so workerd never warns about stalled responses.
-    if (res.body) {
-      await res.body.cancel().catch(() => {});
+    // Drain tiny response body so workerd never warns about stalled/unread responses.
+    await res.text().catch(() => "");
+    if (!res.ok) {
+      console.warn("[stats] posthog_http_error", res.status);
+    } else {
+      console.log("[stats] posthog_ok", {
+        status: res.status,
+        keyPrefixPhc: apiKey.startsWith("phc_"),
+        keyLen: apiKey.length,
+      });
     }
-  } catch {
+  } catch (err) {
     // Isolate PostHog outages/timeouts completely from user-facing responses.
+    console.warn("[stats] posthog_fetch_error", err instanceof Error ? err.name : "unknown");
   } finally {
     clearTimeout(timer);
   }
@@ -341,13 +350,18 @@ export async function handleStatsRequest(
 
   // Optional secondary sink: server-side anonymized PostHog capture in background.
   const posthogKey = env.POSTHOG_API_KEY?.trim();
-  const posthogEndpoint = posthogKey ? resolvePostHogEndpoint(env.POSTHOG_HOST) : null;
+  const posthogEndpoint = resolvePostHogEndpoint(env.POSTHOG_HOST);
   if (posthogKey && posthogEndpoint) {
     const fetchFn = opts.fetchFn ?? fetch;
     const timeoutMs = opts.posthogTimeoutMs ?? POSTHOG_TIMEOUT_MS;
     ctx.waitUntil(
       forwardToPostHog(payload, posthogKey, posthogEndpoint, fetchFn, timeoutMs),
     );
+  } else {
+    console.warn("[stats] posthog_skipped", {
+      hasKey: Boolean(posthogKey),
+      endpointOk: Boolean(posthogEndpoint),
+    });
   }
 
   return new Response(null, {

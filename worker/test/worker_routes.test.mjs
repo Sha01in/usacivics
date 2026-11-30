@@ -17,7 +17,7 @@ import { handleCardRequest } from "../src/cardRoute.ts";
 import { CARD_BUILD_ID, evaluateCustomCard } from "../src/cardSim.ts";
 import { renderCardSvg } from "../src/cardSvg.ts";
 import workerEntry from "../src/index.ts";
-import { handleStatsRequest, resolvePostHogEndpoint } from "../src/stats.ts";
+import { handleStatsRequest, POSTHOG_TIMEOUT_MS, resolvePostHogEndpoint } from "../src/stats.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKER_ROOT = path.resolve(__dirname, "..");
@@ -671,29 +671,40 @@ test("POST /api/stats enforces method, GPC, Origin, Content-Type, 1 KiB cap, sch
     assert.equal(badPhCalled, 0, `Invalid POSTHOG_HOST (${badHost}) must never trigger fetch`);
   }
 
-  // 8. Valid payload -> AE point (no page_id!) + mocked PostHog forwarding with zero forwarded PII headers
+  // 8. Valid payload -> AE point (no page_id!) + mocked PostHog forwarding with fixed non-PII UA & zero forwarded PII headers
   const phCalls = [];
+  const phResBodies = [];
+  const okLogs = [];
+  const origLog = console.log;
+  console.log = (...args) => okLogs.push(args);
   const { env: eOk, aeWrites: aeOk } = makeBaseEnv({
     POSTHOG_API_KEY: "phc_test_project_token",
     POSTHOG_HOST: "https://us.i.posthog.com/",
   });
   const ctxOk = makeCtx();
-  const rOk = await handleStatsRequest(
-    makeReq(validBody, {
-      "cf-connecting-ip": "203.0.113.42",
-      "user-agent": "TestBrowser/1.0",
-      referer: "https://civics.playxtechnologies.com/#sim=3.sq.10",
-    }),
-    eOk,
-    ctxOk,
-    {
-      fetchFn: async (url, init) => {
-        phCalls.push({ url, init });
-        return new Response(JSON.stringify({ status: 1 }), { status: 200 });
+  let rOk;
+  try {
+    rOk = await handleStatsRequest(
+      makeReq(validBody, {
+        "cf-connecting-ip": "203.0.113.42",
+        "user-agent": "TestBrowser/1.0",
+        referer: "https://civics.playxtechnologies.com/#sim=3.sq.10",
+      }),
+      eOk,
+      ctxOk,
+      {
+        fetchFn: async (url, init) => {
+          phCalls.push({ url, init });
+          const resp = new Response(JSON.stringify({ status: 1 }), { status: 200 });
+          phResBodies.push(resp);
+          return resp;
+        },
       },
-    },
-  );
-  await ctxOk.flush();
+    );
+    await ctxOk.flush();
+  } finally {
+    console.log = origLog;
+  }
 
   assert.equal(rOk.status, 204);
   assert.equal(aeOk.length, 1);
@@ -707,8 +718,19 @@ test("POST /api/stats enforces method, GPC, Origin, Content-Type, 1 KiB cap, sch
   assert.equal(phCalls.length, 1);
   assert.equal(phCalls[0].url, "https://us.i.posthog.com/i/v0/e/");
   assert.equal(phCalls[0].init.redirect, "error");
+  assert.equal(phResBodies[0].bodyUsed, true, "PostHog response body must be drained via res.text()");
   const phHeaders = phCalls[0].init.headers;
-  assert.deepEqual(Object.keys(phHeaders), ["Content-Type"]);
+  assert.deepEqual(phHeaders, {
+    "Content-Type": "application/json",
+    "User-Agent": "usacivics-worker/1.1",
+  });
+  assert.equal(JSON.stringify(phHeaders).includes("TestBrowser"), false, "Must never forward browser User-Agent");
+  assert.deepEqual(okLogs, [[
+    "[stats] posthog_ok",
+    { status: 200, keyPrefixPhc: true, keyLen: "phc_test_project_token".length },
+  ]]);
+  assert.equal(JSON.stringify(okLogs).includes("phc_test_project_token"), false, "posthog_ok log must never leak apiKey");
+  assert.equal(JSON.stringify(okLogs).includes(VALID_UUID), false, "posthog_ok log must never leak page_id");
   const phBody = JSON.parse(phCalls[0].init.body);
   assert.deepEqual(phBody, {
     api_key: "phc_test_project_token",
@@ -726,25 +748,128 @@ test("POST /api/stats enforces method, GPC, Origin, Content-Type, 1 KiB cap, sch
     },
   });
 
-  // 9. PostHog timeout/abort isolation: returns 204 immediately and never rejects waitUntil.
-  const { env: eTimeout, aeWrites: aeTimeout } = makeBaseEnv({
-    POSTHOG_API_KEY: "phc_test_timeout",
-  });
-  const ctxTimeout = makeCtx();
-  const rTimeout = await handleStatsRequest(
-    makeReq(validBody),
-    eTimeout,
-    ctxTimeout,
-    {
-      posthogTimeoutMs: 25,
-      fetchFn: (_url, init) => new Promise((_resolve, reject) => {
-        init.signal.addEventListener("abort", () => reject(new Error("aborted")));
-      }),
-    },
-  );
-  assert.equal(rTimeout.status, 204);
-  assert.equal(aeTimeout.length, 1);
-  await ctxTimeout.flush(); // must settle cleanly without throwing!
+  // 9. PostHog 4s timeout constant + skipped/non-2xx/network/timeout isolation with safe redacted warnings.
+  assert.equal(POSTHOG_TIMEOUT_MS, 4000);
+
+  const origWarn = console.warn;
+  const warnCalls = [];
+  console.warn = (...args) => {
+    warnCalls.push(args);
+  };
+  try {
+    // 9a. Missing key or invalid host -> logs safe posthog_skipped metadata without leaking secrets.
+    const { env: eNoKey } = makeBaseEnv({ POSTHOG_API_KEY: undefined });
+    const rNoKey = await handleStatsRequest(makeReq(validBody), eNoKey, makeCtx());
+    assert.equal(rNoKey.status, 204);
+    assert.deepEqual(warnCalls[0], ["[stats] posthog_skipped", { hasKey: false, endpointOk: true }]);
+
+    const { env: eBadHost } = makeBaseEnv({
+      POSTHOG_API_KEY: "phc_secret_bad_host",
+      POSTHOG_HOST: "https://evil.example",
+    });
+    const rBadHost = await handleStatsRequest(makeReq(validBody), eBadHost, makeCtx());
+    assert.equal(rBadHost.status, 204);
+    assert.deepEqual(warnCalls[1], ["[stats] posthog_skipped", { hasKey: true, endpointOk: false }]);
+
+    // 9b. Non-2xx PostHog response -> 204 returned, waitUntil settles, redacted status-only warning logged.
+    const secret503Key = "phc_secret_non2xx_key_987654";
+    const { env: eHttpErr, aeWrites: aeHttpErr } = makeBaseEnv({
+      POSTHOG_API_KEY: secret503Key,
+    });
+    const ctxHttpErr = makeCtx();
+    const rHttpErr = await handleStatsRequest(
+      makeReq(validBody),
+      eHttpErr,
+      ctxHttpErr,
+      {
+        fetchFn: async () => new Response("upstream error", { status: 503 }),
+      },
+    );
+    assert.equal(rHttpErr.status, 204);
+    assert.equal(aeHttpErr.length, 1);
+    await ctxHttpErr.flush();
+    assert.deepEqual(warnCalls[2], ["[stats] posthog_http_error", 503]);
+
+    // 9c. Network error with sensitive message -> 204 returned, only Error.name logged (no key/URL/UUID).
+    const secretNetKey = "phc_secret_net_key_123456";
+    const { env: eNetErr, aeWrites: aeNetErr } = makeBaseEnv({
+      POSTHOG_API_KEY: secretNetKey,
+    });
+    const ctxNetErr = makeCtx();
+    const rNetErr = await handleStatsRequest(
+      makeReq(validBody),
+      eNetErr,
+      ctxNetErr,
+      {
+        fetchFn: async () => {
+          throw new TypeError(`fetch failed https://us.i.posthog.com/?key=${secretNetKey}&id=${VALID_UUID}`);
+        },
+      },
+    );
+    assert.equal(rNetErr.status, 204);
+    assert.equal(aeNetErr.length, 1);
+    await ctxNetErr.flush();
+    assert.deepEqual(warnCalls[3], ["[stats] posthog_fetch_error", "TypeError"]);
+
+    // 9d. PostHog timeout/abort isolation -> returns 204 immediately, waitUntil settles, safe warning logged.
+    const secretAbortKey = "phc_test_timeout_secret";
+    const { env: eTimeout, aeWrites: aeTimeout } = makeBaseEnv({
+      POSTHOG_API_KEY: secretAbortKey,
+    });
+    const ctxTimeout = makeCtx();
+    const rTimeout = await handleStatsRequest(
+      makeReq(validBody),
+      eTimeout,
+      ctxTimeout,
+      {
+        posthogTimeoutMs: 25,
+        fetchFn: (_url, init) => new Promise((_resolve, reject) => {
+          init.signal.addEventListener("abort", () => {
+            const abortErr = new Error("aborted");
+            abortErr.name = "AbortError";
+            reject(abortErr);
+          });
+        }),
+      },
+    );
+    assert.equal(rTimeout.status, 204);
+    assert.equal(aeTimeout.length, 1);
+    await ctxTimeout.flush(); // must settle cleanly without throwing!
+    assert.deepEqual(warnCalls[4], ["[stats] posthog_fetch_error", "AbortError"]);
+
+    // 9e. Non-Error throw -> logged as "unknown" without leaking thrown string.
+    const { env: eStrErr } = makeBaseEnv({ POSTHOG_API_KEY: "phc_secret_str_throw" });
+    const ctxStrErr = makeCtx();
+    const rStrErr = await handleStatsRequest(
+      makeReq(validBody),
+      eStrErr,
+      ctxStrErr,
+      {
+        fetchFn: async () => {
+          throw "phc_secret_str_throw raw failure";
+        },
+      },
+    );
+    assert.equal(rStrErr.status, 204);
+    await ctxStrErr.flush();
+    assert.deepEqual(warnCalls[5], ["[stats] posthog_fetch_error", "unknown"]);
+
+    const serializedWarns = JSON.stringify(warnCalls);
+    for (const secret of [
+      "phc_secret_bad_host",
+      secret503Key,
+      secretNetKey,
+      secretAbortKey,
+      "phc_secret_str_throw",
+      VALID_UUID,
+      "posthog.com",
+      "evil.example",
+    ]) {
+      assert.equal(serializedWarns.includes(secret), false, `console.warn must never leak ${secret}`);
+    }
+  } finally {
+    console.warn = origWarn;
+  }
 });
 
 test("pure Federalism migration card computes exact migVsSq pp delta and polishes SVG subtitles", () => {

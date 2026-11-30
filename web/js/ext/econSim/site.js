@@ -140,3 +140,50 @@ export function buildXReplyUrl({ simHash = "", label = "" } = {}) {
   const text = `${prose} ${scenarioUrl}`;
   return `https://x.com/intent/tweet?${new URLSearchParams({ text }).toString()}`;
 }
+
+/**
+ * Build a 1-click X (Twitter) intent URL to share a scenario preview-card link
+ * (`/s/<slug>/` or `/c/<token>`) with a concise, honest summary ("stylized sim, not a forecast").
+ * Truncates ONLY the prose prefix to `MAX_X_PROSE_LEN` (236 chars) and NEVER slices `url`.
+ * Returns `""` when `url` is empty or non-string.
+ *
+ * @param {{ url?: string, title?: string, year?: number|string|null, isCompare?: boolean }} [opts]
+ * @returns {string}
+ */
+export function buildPostOnXUrl({
+  url = "",
+  title = "",
+  year = null,
+  isCompare = false,
+} = {}) {
+  const cleanUrl = typeof url === "string" ? url.trim() : "";
+  if (!cleanUrl) return "";
+
+  const cleanTitle = cleanSingleLine(title, MAX_X_LABEL_LEN);
+  const yearNum = typeof year === "number"
+    ? year
+    : (typeof year === "string" && /^\d{4}$/.test(year.trim()) ? Number(year.trim()) : NaN);
+  const cleanYear = Number.isInteger(yearNum) && yearNum >= 1900 && yearNum <= 2200 ? yearNum : null;
+
+  let prose;
+  if (cleanTitle) {
+    const hasVs = /\bvs\.?\b/i.test(cleanTitle);
+    const verb = isCompare && hasVs ? "Comparing" : "Testing";
+    const metaParts = [];
+    if (isCompare && !hasVs) metaParts.push("split view");
+    if (cleanYear !== null) metaParts.push(`Year ${cleanYear}`);
+    const meta = metaParts.length > 0 ? ` (${metaParts.join(", ")})` : "";
+    prose = `${verb} ${cleanTitle}${meta} in USACivics \u2014 interactive U.S. economic policy simulator (stylized sim, not a forecast):`;
+  } else if (cleanYear !== null) {
+    prose = `Exploring U.S. economic policy scenarios (Year ${cleanYear}) in USACivics (stylized sim, not a forecast):`;
+  } else {
+    prose = "Exploring U.S. economic policy scenarios in USACivics (stylized sim, not a forecast):";
+  }
+
+  if (prose.length > MAX_X_PROSE_LEN) {
+    prose = prose.slice(0, MAX_X_PROSE_LEN).trimEnd();
+  }
+
+  const text = `${prose} ${cleanUrl}`;
+  return `https://x.com/intent/tweet?${new URLSearchParams({ text }).toString()}`;
+}

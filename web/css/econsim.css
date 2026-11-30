@@ -2574,6 +2574,15 @@ button.es-rules-badge:hover {
   background: rgba(201, 164, 92, 0.16);
 }
 
+/* Injected Share Popover X actions (#share-pop) */
+a.sp-item.es-sp-xpost,
+a.sp-item.es-sp-xpost:visited,
+a.sp-item.es-sp-xpost:hover,
+a.sp-item.es-sp-xpost:focus-visible {
+  text-decoration: none;
+  color: var(--ink);
+}
+
 /* ==========================================================================
    Responsive & Container-Query Adjustments (Dock Coexistence UI-3)
    ========================================================================== */

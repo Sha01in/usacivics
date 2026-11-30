@@ -3,14 +3,20 @@
 // `.sp-item` focus target (`share.js:270`) and click switch (`share.js:284-300`) stay untouched.
 
 import { decodeSimHash } from "../../sim/codec.js";
+import { PRESETS } from "../../sim/params.js";
 import { findScenarioByHash } from "../../sim/scenarios.js";
-import { SITE_ORIGIN } from "./site.js";
+import { BASELINE_YEAR } from "../../sim/types.js";
+import { SITE_ORIGIN, buildPostOnXUrl } from "./site.js";
 import { encodeSimTransportToken } from "./cardToken.js";
 
 const X_CARD_ATTR = "x-card";
+const X_POST_ATTR = "x-post";
 const CUSTOM_NOTE_ATTR = "custom-note";
 const CURATED_CARD_STATUS = "Opens national view with X preview card";
 const CUSTOM_CARD_STATUS = "Opens custom scenario with X preview card";
+const X_POST_TITLE = "Post scenario on X with preview card";
+const X_ICON_HTML =
+  '<span aria-hidden="true" style="display:inline-grid;place-items:center;width:16px;font-weight:700;color:var(--gold-bright,#ecd08e)">&#120143;</span>';
 
 function resolveOriginBase(originOverride) {
   let base = "";
@@ -124,6 +130,59 @@ async function copyText(text) {
   }
 }
 
+function presetLabelFor(presetId) {
+  if (presetId === "uniform") return "Uniform";
+  if (presetId && Object.hasOwn(PRESETS, presetId)) return PRESETS[presetId].label;
+  if (presetId === "custom") return "Custom Policy";
+  return "";
+}
+
+function resolvePostContext(app, target) {
+  const sv = app?.state?.simView ?? null;
+  const decoded = target?.hash ? decodeSimHash(target.hash) : null;
+  const comparePreset = decoded?.comparePreset ?? app?.state?.compare?.presetIdB ?? null;
+  const isCompare = Boolean(target?.scenario?.compare || comparePreset || app?.state?.compare);
+
+  const baseYear = Number.isInteger(sv?.baseline?.year0) ? sv.baseline.year0 : BASELINE_YEAR;
+  let year = null;
+  if (Number.isInteger(decoded?.turn)) {
+    year = baseYear + decoded.turn;
+  } else if (Number.isInteger(sv?.year)) {
+    year = sv.year;
+  } else if (Number.isInteger(sv?.turn)) {
+    year = baseYear + sv.turn;
+  } else if (Number.isInteger(target?.scenario?.turn)) {
+    year = baseYear + target.scenario.turn;
+  }
+
+  let title = "";
+  if (target?.kind === "curated" && typeof target.scenario?.title === "string" && target.scenario.title.trim()) {
+    title = target.scenario.title.trim();
+  } else {
+    const svMatchesDecoded = !decoded || !sv?.presetId || sv.presetId === decoded.presetId;
+    let labelA = (svMatchesDecoded && typeof sv?.customLabel === "string" && sv.customLabel.trim())
+      || (svMatchesDecoded && typeof sv?.presetLabel === "string" && sv.presetLabel.trim())
+      || presetLabelFor(decoded?.presetId || sv?.presetId)
+      || "";
+    const fedCount = decoded?.stateOverrides
+      ? Object.keys(decoded.stateOverrides).length
+      : (Number.isInteger(sv?.stateOverrideCount) ? sv.stateOverrideCount : 0);
+    if (fedCount > 0 && (!labelA || labelA === PRESETS.status_quo.label)) {
+      labelA = `State Federalism (${fedCount} ${fedCount === 1 ? "state" : "states"})`;
+    }
+    if (isCompare) {
+      const labelB = (typeof app?.state?.compare?.labelB === "string" && app.state.compare.labelB.trim())
+        || presetLabelFor(comparePreset)
+        || "";
+      title = labelA && labelB ? `${labelA} vs. ${labelB}` : labelA;
+    } else {
+      title = labelA;
+    }
+  }
+
+  return { title, year, isCompare };
+}
+
 function resolveShareTarget(app, originOverride, rememberedLegacyHash = null) {
   if (!app?.state?.simView) return null;
 
@@ -141,7 +200,7 @@ function resolveShareTarget(app, originOverride, rememberedLegacyHash = null) {
     const curated = findScenarioByHash(rawHash);
     if (curated) {
       const url = buildScenarioCardUrl(curated.slug, originOverride);
-      if (url) return { kind: "curated", slug: curated.slug, hash: rawHash, url };
+      if (url) return { kind: "curated", slug: curated.slug, hash: rawHash, url, scenario: curated };
     }
     const token = encodeSimTransportToken(rawHash);
     if (token) {
@@ -154,7 +213,7 @@ function resolveShareTarget(app, originOverride, rememberedLegacyHash = null) {
     const curated = findScenarioByHash(fallback.hash);
     if (curated) {
       const url = buildScenarioCardUrl(curated.slug, originOverride);
-      if (url) return { kind: "curated", slug: curated.slug, hash: curated.hash, url };
+      if (url) return { kind: "curated", slug: curated.slug, hash: curated.hash, url, scenario: curated };
     }
   }
   return null;
@@ -182,8 +241,22 @@ function insertAfterCopy(pop, node) {
   }
 }
 
+function insertAfterNode(pop, node, anchor) {
+  const children = Array.from(pop.children || []);
+  const anchorIdx = anchor ? children.indexOf(anchor) : -1;
+  if (anchorIdx >= 0) {
+    const next = children[anchorIdx + 1] || null;
+    if (next === node) return;
+    if (next && typeof pop.insertBefore === "function") {
+      pop.insertBefore(node, next);
+      return;
+    }
+  }
+  pop.appendChild(node);
+}
+
 /**
- * Mount the `#share-pop` curated `/s/<slug>/` & custom `/c/<token>` X-card link controller.
+ * Mount the `#share-pop` curated `/s/<slug>/` & custom `/c/<token>` X-card link & 1-click Post on X controller.
  * Cleans up all injected nodes in Explore mode (`!app.state.simView`) and on `destroy()`.
  *
  * @param {object} app
@@ -192,7 +265,9 @@ function insertAfterCopy(pop, node) {
 export function mountShareLinks(app, opts = {}) {
   let destroyed = false;
   let btnEl = null;
+  let postEl = null;
   let currentTarget = null;
+  let currentPostUrl = null;
   let currentMode = "explore";
   let rememberedLegacyHash = null;
 
@@ -214,13 +289,20 @@ export function mountShareLinks(app, opts = {}) {
 
   function removeInjectedFromPop(pop) {
     if (btnEl) {
+      btnEl.removeEventListener?.("click", onCopyCardClick);
       btnEl.remove?.();
       btnEl = null;
     }
+    if (postEl) {
+      postEl.removeEventListener?.("click", onPostOnXClick);
+      postEl.remove?.();
+      postEl = null;
+    }
+    currentPostUrl = null;
     if (pop) {
       for (const child of Array.from(pop.children || [])) {
         const tag = child?.getAttribute?.("data-econsim-share") ?? child?.dataset?.econsimShare;
-        if (tag === X_CARD_ATTR || tag === CUSTOM_NOTE_ATTR) {
+        if (tag === X_CARD_ATTR || tag === X_POST_ATTR || tag === CUSTOM_NOTE_ATTR) {
           child.remove?.();
         }
       }
@@ -258,6 +340,16 @@ export function mountShareLinks(app, opts = {}) {
     }
   }
 
+  function onPostOnXClick() {
+    if (destroyed || !currentTarget) return;
+    const target = currentTarget;
+    app?.emit?.("econsim:share-copied", {
+      kind: target.kind,
+      slug: target.kind === "curated" ? target.slug : "custom",
+      channel: "x_intent",
+    });
+  }
+
   function ensureCardButton(pop, target) {
     if (!btnEl) {
       btnEl = document.createElement("button");
@@ -288,8 +380,49 @@ export function mountShareLinks(app, opts = {}) {
 
     const pathLabel = isCurated ? `/s/${target.slug}/` : "/c/\u2026";
     btnEl.innerHTML =
-      `<span aria-hidden="true" style="display:inline-grid;place-items:center;width:16px;font-weight:700;color:var(--gold-bright,#ecd08e)">&#120143;</span>` +
-      `<span>Copy X card link <span class="muted">${pathLabel}</span></span>`;
+      `${X_ICON_HTML}<span>Copy X card link <span class="muted">${pathLabel}</span></span>`;
+
+    const postCtx = resolvePostContext(app, target);
+    const postUrl = buildPostOnXUrl({
+      url: target.url,
+      title: postCtx.title,
+      year: postCtx.year,
+      isCompare: postCtx.isCompare,
+    });
+
+    if (postUrl) {
+      if (!postEl) {
+        postEl = document.createElement("a");
+        postEl.className = "sp-item es-sp-xpost";
+        postEl.setAttribute?.("data-econsim-share", X_POST_ATTR);
+        postEl.setAttribute?.("target", "_blank");
+        postEl.setAttribute?.("rel", "noopener noreferrer");
+        if (postEl.style) postEl.style.cssText = "text-decoration:none;color:inherit;";
+        postEl.innerHTML = `${X_ICON_HTML}<span>Post on X <span class="muted">with preview card</span></span>`;
+        postEl.addEventListener?.("click", onPostOnXClick);
+        insertAfterNode(pop, postEl, btnEl);
+      } else {
+        insertAfterNode(pop, postEl, btnEl);
+      }
+      currentPostUrl = postUrl;
+      postEl.setAttribute?.("href", postUrl);
+      postEl.setAttribute?.("title", X_POST_TITLE);
+      postEl.setAttribute?.("data-card-kind", target.kind);
+      if (isCurated) {
+        postEl.setAttribute?.("data-slug", target.slug);
+        postEl.removeAttribute?.("data-token");
+        if (postEl.dataset) delete postEl.dataset.token;
+      } else {
+        postEl.removeAttribute?.("data-slug");
+        if (postEl.dataset) delete postEl.dataset.slug;
+        postEl.setAttribute?.("data-token", target.token);
+      }
+    } else if (postEl) {
+      postEl.removeEventListener?.("click", onPostOnXClick);
+      postEl.remove?.();
+      postEl = null;
+      currentPostUrl = null;
+    }
   }
 
   function sync() {
@@ -343,12 +476,10 @@ export function mountShareLinks(app, opts = {}) {
     shareBtn?.removeEventListener?.("click", onShareBtnClick);
     observer?.disconnect?.();
     observer = null;
-    if (btnEl) {
-      btnEl.removeEventListener?.("click", onCopyCardClick);
-    }
     removeInjectedFromPop(getPop());
     currentMode = "explore";
     currentTarget = null;
+    currentPostUrl = null;
     rememberedLegacyHash = null;
   }
 
@@ -361,6 +492,7 @@ export function mountShareLinks(app, opts = {}) {
       slug: currentTarget?.kind === "curated" ? currentTarget.slug : null,
       token: currentTarget?.kind === "custom" ? currentTarget.token : null,
       url: currentTarget?.url ?? null,
+      postUrl: currentPostUrl,
       destroyed,
     }),
   };
