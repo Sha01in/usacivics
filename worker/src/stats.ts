@@ -186,14 +186,14 @@ async function forwardToPostHog(
   payload: ValidatedStatsPayload,
   apiKey: string,
   endpoint: string,
-  fetchFn: typeof fetch,
+  fetchFn: typeof fetch | undefined,
   timeoutMs: number,
 ): Promise<void> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetchFn(endpoint, {
+    const reqInit: RequestInit = {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -214,9 +214,12 @@ async function forwardToPostHog(
           features: payload.features,
         },
       }),
-      redirect: "error",
+      // Use "manual" (never follows 3xx redirects; works on all workerd versions/dates without
+      // `fetch_redirect_error`, where "error" rejects with TypeError pre-2026-12-22).
+      redirect: "manual",
       signal: controller.signal,
-    });
+    };
+    const res = fetchFn ? await fetchFn(endpoint, reqInit) : await fetch(endpoint, reqInit);
     // Drain tiny response body so workerd never warns about stalled/unread responses.
     await res.text().catch(() => "");
     if (!res.ok) {
@@ -352,10 +355,9 @@ export async function handleStatsRequest(
   const posthogKey = env.POSTHOG_API_KEY?.trim();
   const posthogEndpoint = resolvePostHogEndpoint(env.POSTHOG_HOST);
   if (posthogKey && posthogEndpoint) {
-    const fetchFn = opts.fetchFn ?? fetch;
     const timeoutMs = opts.posthogTimeoutMs ?? POSTHOG_TIMEOUT_MS;
     ctx.waitUntil(
-      forwardToPostHog(payload, posthogKey, posthogEndpoint, fetchFn, timeoutMs),
+      forwardToPostHog(payload, posthogKey, posthogEndpoint, opts.fetchFn, timeoutMs),
     );
   } else {
     console.warn("[stats] posthog_skipped", {

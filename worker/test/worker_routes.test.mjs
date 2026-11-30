@@ -717,7 +717,7 @@ test("POST /api/stats enforces method, GPC, Origin, Content-Type, 1 KiB cap, sch
 
   assert.equal(phCalls.length, 1);
   assert.equal(phCalls[0].url, "https://us.i.posthog.com/i/v0/e/");
-  assert.equal(phCalls[0].init.redirect, "error");
+  assert.equal(phCalls[0].init.redirect, "manual");
   assert.equal(phResBodies[0].bodyUsed, true, "PostHog response body must be drained via res.text()");
   const phHeaders = phCalls[0].init.headers;
   assert.deepEqual(phHeaders, {
