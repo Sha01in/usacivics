@@ -2,7 +2,7 @@
 // Pure DOM-free ES module: never mutates, clones, or re-sorts app.data.cities or app.data.states.
 
 import { MODEL_VERSION, SECTOR_KEYS } from "../../sim/types.js";
-import { PARAMS_V2 } from "../../sim/params.js";
+import { PARAMS_V3 } from "../../sim/params.js";
 import { projectCells } from "../../sim/regional.js";
 
 const N_SECTORS = SECTOR_KEYS.length;
@@ -17,6 +17,8 @@ const METRIC_ALIASES = Object.freeze({
   "sim-trade_exposure": "trade_exposure",
   growth: "growth",
   "sim-growth": "growth",
+  migration: "migration",
+  "sim-migration": "migration",
 });
 
 function normalizeMetric(metric) {
@@ -45,11 +47,41 @@ function freezeShallow(obj) {
   return obj && typeof obj === "object" ? Object.freeze({ ...obj }) : null;
 }
 
+function freezeStateOverrides(raw) {
+  if (!raw || typeof raw !== "object") return Object.freeze({});
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    out[k] = v && typeof v === "object" ? Object.freeze({ ...v }) : v;
+  }
+  return Object.freeze(out);
+}
+
+function freezeShock(raw) {
+  if (!raw || typeof raw !== "object") {
+    return Object.freeze({ id: "none", onset: 0, onsetTurn: 0 });
+  }
+  const id = typeof raw.id === "string" && raw.id ? raw.id : "none";
+  const onsetRaw = raw.onset ?? raw.onsetTurn ?? 0;
+  const onset = id === "none" ? 0 : (Number.isFinite(onsetRaw) ? Math.trunc(onsetRaw) : 0);
+  return Object.freeze({ id, onset, onsetTurn: onset });
+}
+
+function freezeEvents(events) {
+  if (!Array.isArray(events)) return Object.freeze([]);
+  return Object.freeze(events.map((e) => (e && typeof e === "object" ? Object.freeze({ ...e }) : e)));
+}
+
+function freezeStringList(list) {
+  if (!Array.isArray(list)) return Object.freeze([]);
+  return Object.freeze(list.map((x) => String(x)));
+}
+
 /**
  * Create an immutable SimView snapshot for the active simulation turn.
  * Keeps `city()` and `state()` byte-identical to v0.1 for banners/pips/share card,
  * and adds lazy rev-memoized `cityMicro()`, `stateMicro()`, `nationMicro()`, plus
- * rules provenance (`rulesSig`, `rulesCount`, `isV1Legacy`, `modelVersion`, `params`).
+ * v0.5 Scenario Lab & Federalism provenance (`rulesSig`, `fedSig`, `shockSig`, `shock`,
+ * `stateOverrides`, `events`, `activeEvents`, `akHiSplit`, `isV1Legacy`, `isV2Legacy`, `modelVersion`, `params`).
  *
  * @param {object} opts
  * @returns {import("../../sim/types.js").SimView}
@@ -69,12 +101,27 @@ export function createSimView({
   baseline = null,
   rulesSig,
   rulesCount,
+  fedSig,
+  shockSig,
+  shock = null,
+  stateOverrides = null,
+  stateOverrideCount,
+  federalismScenarioId,
+  events = null,
+  activeEvents = null,
   isV1Legacy = false,
+  isV2Legacy = false,
   modelVersion = MODEL_VERSION,
-  params = PARAMS_V2,
+  params = PARAMS_V3,
 } = {}) {
   if (rulesSig !== undefined && typeof rulesSig !== "string") {
     throw new TypeError("SimView requires string rulesSig");
+  }
+  if (fedSig !== undefined && typeof fedSig !== "string") {
+    throw new TypeError("SimView requires string fedSig");
+  }
+  if (shockSig !== undefined && typeof shockSig !== "string") {
+    throw new TypeError("SimView requires string shockSig");
   }
   const nat = national ?? nation ?? null;
   const sqNat = sqNational ?? sqNation ?? nat;
@@ -82,13 +129,28 @@ export function createSimView({
   const resolvedYear = Number.isInteger(year) ? year : (nat?.year ?? regional?.year ?? baseline?.year0 ?? 2025);
   const resolvedPolicy = policy ?? nat?.policy ?? null;
   const resolvedLabel = presetLabel ?? presetId;
-  // Never coerce omitted or non-string rulesSig to "" so shareCard's fail-closed provenance guard stays live.
+  // Never coerce omitted or non-string provenance signatures to "" so shareCard's fail-closed guard stays live.
   const resolvedRulesSig = rulesSig;
   const resolvedRulesCount = Number.isInteger(rulesCount)
     ? rulesCount
     : (typeof resolvedRulesSig === "string" && resolvedRulesSig.length > 0
       ? resolvedRulesSig.split(".").length
       : 0);
+  const resolvedFedSig = fedSig;
+  const resolvedShockSig = shockSig;
+  const resolvedShock = freezeShock(shock);
+  const resolvedStateOverrides = freezeStateOverrides(stateOverrides);
+  const resolvedStateOverrideCount = Number.isInteger(stateOverrideCount) && stateOverrideCount >= 0
+    ? stateOverrideCount
+    : Object.keys(resolvedStateOverrides).length;
+  const resolvedFederalismScenarioId = typeof federalismScenarioId === "string" && federalismScenarioId
+    ? federalismScenarioId
+    : (resolvedStateOverrideCount > 0 ? "custom" : "none");
+  const resolvedEvents = freezeEvents(events);
+  const resolvedActiveEvents = freezeStringList(activeEvents);
+  const resolvedAkHiSplit = regional?.akHiSplit ?? null;
+  const resolvedStateCumMigRate = regional?.stateCumMigRate ?? null;
+  const resolvedCityCumMigRate = regional?.cityCumMigRate ?? null;
 
   const cityCache = new Map();
   const stateCache = new Map();
@@ -196,6 +258,8 @@ export function createSimView({
       id: p.id,
       name: p.name,
       states: p.states,
+      stateShares: p.stateShares ?? baseline?.regional?.cityStateShares?.[p.idx] ?? Object.freeze([]),
+      stateOverrides: resolvedStateOverrides,
       metro: p.metro,
       gdp: p.gdp,
       gdpHat: p.gdpHat,
@@ -203,6 +267,7 @@ export function createSimView({
       population: p.population,
       net_migration: p.net_migration ?? 0,
       net_migration_rate: p.net_migration_rate ?? 0,
+      cum_migration_rate: p.cum_migration_rate ?? regional?.cityCumMigRate?.[p.idx] ?? 0,
       employed: p.employed ?? null,
       unemployment: p.unemployment,
       median_income: p.median_income,
@@ -241,6 +306,7 @@ export function createSimView({
       population: s.population,
       net_migration: s.net_migration ?? 0,
       net_migration_rate: s.net_migration_rate ?? 0,
+      cum_migration_rate: s.cum_migration_rate ?? regional?.stateCumMigRate?.[idx] ?? 0,
       employed: s.employed,
       unemployment: s.unemployment,
       median_income: s.median_income,
@@ -248,6 +314,9 @@ export function createSimView({
       home_value: s.home_value,
       rent_burden: s.rent_burden,
       shortage: s.shortage,
+      muniSpread: s.muniSpread ?? regional?.stateMuniSpread?.[idx] ?? 0,
+      hasOverride: Boolean(s.hasOverride),
+      stateOverride: Object.hasOwn(resolvedStateOverrides, s.abbr) ? resolvedStateOverrides[s.abbr] : null,
       vsSq: freezeShallow(s.vsSq),
       gdp_by_industry: freezeShallow(s.gdp_by_industry),
       jobs: s.jobs ? freezeShallow(s.jobs) : null,
@@ -352,7 +421,20 @@ export function createSimView({
     baseline,
     rulesSig: resolvedRulesSig,
     rulesCount: resolvedRulesCount,
+    fedSig: resolvedFedSig,
+    shockSig: resolvedShockSig,
+    shock: resolvedShock,
+    stateOverrides: resolvedStateOverrides,
+    stateOverrideCount: resolvedStateOverrideCount,
+    federalismScenarioId: resolvedFederalismScenarioId,
+    events: resolvedEvents,
+    activeEvents: resolvedActiveEvents,
+    akHiSplit: resolvedAkHiSplit,
+    akHi: resolvedAkHiSplit,
+    stateCumMigRate: resolvedStateCumMigRate,
+    cityCumMigRate: resolvedCityCumMigRate,
     isV1Legacy: Boolean(isV1Legacy),
+    isV2Legacy: Boolean(isV2Legacy),
     modelVersion,
     params,
     city,

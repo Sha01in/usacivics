@@ -83,5 +83,67 @@
     "accommodation":  [0.25, 0.028, 0.01, 0.05, 0.60, 0.45, 0.90, 1.35],
     "other":          [0.24, 0.025, 0.01, 0.01, 0.10, 0.40, 0.50, 0.95],
     "government":     [0.20, 0.020, 0.00, 0.00, 0.00, 1.00, 0.00, 0.30]
+  },
+  "ak_hi_split": {
+    "source": "U.S. Census Bureau ACS 2024/2025 1-year state profiles, BLS LAUS 2024 annual averages, and BEA SAGDP2 2024 current-dollar GDP by state and industry. Note: nation.json minus sum49(states.json) population (2,170,090) equals AK + HI; the government GDP residual ($196.2B) also includes ~$159.3B of BEA Overseas federal military/diplomatic activity.",
+    "pop_share": {
+      "AK": 0.341061,
+      "HI": 0.658939
+    },
+    "gdp_share": {
+      "AK": 0.3800,
+      "HI": 0.6200
+    },
+    "emp_share": {
+      "AK": 0.3480,
+      "HI": 0.6520
+    },
+    "overseas_gov_gdp_usd": 159300000000.0,
+    "ak_sector_shares": {
+      "agriculture": 0.464,
+      "mining": 0.991,
+      "construction": 0.304,
+      "manufacturing": 0.425,
+      "wholesale": 0.309,
+      "retail": 0.311,
+      "transportation": 0.635,
+      "utilities": 0.324,
+      "information": 0.385,
+      "finance": 0.290,
+      "real_estate": 0.284,
+      "professional": 0.353,
+      "management": 0.306,
+      "admin": 0.287,
+      "education": 0.209,
+      "health": 0.409,
+      "arts": 0.265,
+      "accommodation": 0.160,
+      "other": 0.304,
+      "government": 0.368
+    },
+    "AK": {
+      "fips": "02",
+      "abbr": "AK",
+      "name": "Alaska",
+      "population": 740133,
+      "gdp_usd": 72051000000.0,
+      "median_income": 95200.0,
+      "median_rent": 1495.0,
+      "home_value": 382000.0,
+      "unemployment": 0.047,
+      "rent_burden": 0.1884
+    },
+    "HI": {
+      "fips": "15",
+      "abbr": "HI",
+      "name": "Hawaii",
+      "population": 1429957,
+      "gdp_usd": 117563000000.0,
+      "median_income": 100745.0,
+      "median_rent": 1978.0,
+      "home_value": 875900.0,
+      "unemployment": 0.030,
+      "rent_burden": 0.2356
+    }
   }
 }

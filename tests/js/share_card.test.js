@@ -15,7 +15,10 @@ import {
   registerSimShareDecorator,
   decorateSimShareInfo,
   paintSimShareCaption,
+  formatOverriddenStatesPlaque,
 } from "../../web/js/ext/econSim/shareCard.js";
+import { FEDERALISM_SCENARIOS } from "../../web/js/sim/params.js";
+import { formatFedSig, formatShockSig } from "../../web/js/sim/codec.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -124,7 +127,13 @@ function makeSimView(presetId, {
   useTypesAlias = false,
   rulesSig = "",
   rulesCount = 0,
+  fedSig = "",
+  shockSig = "",
+  stateOverrides = null,
+  federalismScenarioId = null,
+  shock = null,
   isV1Legacy = false,
+  isV2Legacy = false,
   modelVersion = MODEL_VERSION,
 } = {}) {
   const sq = {
@@ -163,8 +172,14 @@ function makeSimView(presetId, {
     presetId,
     ...(presetLabel ? { presetLabel } : {}),
     ...(rulesSig !== undefined ? { rulesSig } : {}),
+    ...(fedSig !== undefined ? { fedSig } : {}),
+    ...(shockSig !== undefined ? { shockSig } : {}),
+    ...(stateOverrides ? { stateOverrides } : {}),
+    ...(federalismScenarioId ? { federalismScenarioId } : {}),
+    ...(shock ? { shock } : {}),
     rulesCount,
     isV1Legacy,
+    isV2Legacy,
     modelVersion,
     regional: reg,
     city(c) {
@@ -208,28 +223,47 @@ function assertInsideCaptionBounds(geom, texts, rects) {
   }
 }
 
-test("brand.js defaults to MODEL_VERSION (PARAMS_V2), formats Custom Rules overrides, and exports getCompareShareOverrides", () => {
+test("brand.js defaults to MODEL_VERSION (PARAMS_V3), supports Scenario Lab / v2 link / Custom Rules, and exports getCompareShareOverrides", () => {
   assert.equal(SIM_BRAND.modelVersion, MODEL_VERSION);
-  assert.equal(MODEL_VERSION, "PARAMS_V2");
+  assert.equal(MODEL_VERSION, "PARAMS_V3");
 
   const def = getShareBrandOverrides({ regimeLabel: "Nordic Model", year: 2035 });
-  assert.equal(def.modelVersion, "PARAMS_V2");
+  assert.equal(def.modelVersion, "PARAMS_V3");
   assert.equal(def.badge, "SIMULATION \u2014 not a forecast");
-  assert.ok(def.credit.includes("PARAMS_V2"));
+  assert.ok(def.credit.includes("PARAMS_V3"));
   assert.ok(!def.badge.includes("Custom Rules"));
+  assert.ok(!def.badge.includes("Scenario Lab"));
   assert.ok(def.credit.length <= 50);
 
   const custom = getShareBrandOverrides({ regimeLabel: "Nordic Model", year: 2035, rulesCount: 2 });
   assert.match(custom.badge, /SIMULATION \u2014 not a forecast .* Custom Rules \(2\)/);
   assert.match(custom.credit, /Custom Rules \(2\)/);
-  assert.ok(custom.credit.includes("PARAMS_V2"));
+  assert.ok(custom.credit.includes("PARAMS_V3"));
   assert.ok(custom.credit.length <= 50, `custom credit must stay compact: "${custom.credit}"`);
 
-  const cmp = getCompareShareOverrides({ regimeA: "Nordic Model", regimeB: "Free Market", year: 2031, rulesCount: 3 });
+  const labV2 = getShareBrandOverrides({
+    regimeLabel: "Three-State Contrast",
+    year: 2035,
+    rulesCount: 1,
+    isScenarioLab: true,
+    isV2Legacy: true,
+  });
+  assert.equal(labV2.badge, "SIMULATION \u2014 not a forecast \u00b7 Scenario Lab \u00b7 Custom Rules (1) \u00b7 v2 link");
+  assert.equal(labV2.isScenarioLab, true);
+  assert.equal(labV2.isV2Legacy, true);
+
+  const cmp = getCompareShareOverrides({
+    regimeA: "Nordic Model",
+    regimeB: "Free Market",
+    year: 2031,
+    rulesCount: 3,
+    isScenarioLab: true,
+    isV2Legacy: true,
+  });
   assert.equal(cmp.title, "Split View");
   assert.match(cmp.subtitle, /Nordic Model vs Free Market/);
   assert.match(cmp.subtitle, /2031/);
-  assert.match(cmp.badge, /Custom Rules \(3\)/);
+  assert.equal(cmp.badge, "SIMULATION \u2014 not a forecast \u00b7 Scenario Lab \u00b7 Custom Rules (3) \u00b7 v2 link");
   assert.match(cmp.credit, /Custom Rules \(3\)/);
   assert.ok(cmp.credit.length <= 50, `compare credit must stay compact: "${cmp.credit}"`);
   for (const f of ["title", "subtitle", "badge", "credit", "site"]) {
@@ -289,18 +323,88 @@ test("Fable #89 fail-closed rulesSig guard: decorateSimShareInfo throws when sim
     /rulesSig/,
   );
 
+  // Missing / null fedSig -> throws!
+  const svNoFed = makeSimView("free_market", { fedSig: undefined });
+  delete svNoFed.fedSig;
+  assert.throws(() => decorateSimShareInfo(baseInfo, makeMockApp(svNoFed)), /fedSig/);
+  assert.throws(() => decorateSimShareInfo(baseInfo, makeMockApp(makeSimView("free_market", { fedSig: null }))), /fedSig/);
+
+  // Missing / null shockSig -> throws!
+  const svNoShock = makeSimView("free_market", { shockSig: undefined });
+  delete svNoShock.shockSig;
+  assert.throws(() => decorateSimShareInfo(baseInfo, makeMockApp(svNoShock)), /shockSig/);
+  assert.throws(() => decorateSimShareInfo(baseInfo, makeMockApp(makeSimView("free_market", { shockSig: 42 }))), /shockSig/);
+
+  // Wave 3C Fable S1: stale/spoofed fedSig or shockSig mismatching stateOverrides / shock MUST throw fail-closed!
+  assert.throws(
+    () => decorateSimShareInfo(baseInfo, makeMockApp(makeSimView("free_market", { fedSig: "311FLTX", stateOverrides: null }))),
+    /fedSig.*does not match/,
+  );
+  assert.throws(
+    () => decorateSimShareInfo(baseInfo, makeMockApp(makeSimView("free_market", {
+      fedSig: "",
+      stateOverrides: { CA: { taxDelta: 0.03, housing: null, labour: null } },
+    }))),
+    /fedSig.*does not match/,
+  );
+  assert.throws(
+    () => decorateSimShareInfo(baseInfo, makeMockApp(makeSimView("free_market", {
+      fedSig: formatFedSig({ TX: { taxDelta: -0.03, housing: null, labour: null } }),
+      stateOverrides: { CA: { taxDelta: 0.03, housing: null, labour: null } },
+    }))),
+    /fedSig.*does not match/,
+  );
+  assert.throws(
+    () => decorateSimShareInfo(baseInfo, makeMockApp(makeSimView("free_market", { shockSig: "en2", shock: null }))),
+    /shockSig.*does not match/,
+  );
+  assert.throws(
+    () => decorateSimShareInfo(baseInfo, makeMockApp(makeSimView("free_market", {
+      shockSig: "",
+      shock: { id: "energy_shock", onsetTurn: 2 },
+    }))),
+    /shockSig.*does not match/,
+  );
+  assert.throws(
+    () => decorateSimShareInfo(baseInfo, makeMockApp(makeSimView("free_market", {
+      shockSig: "en2",
+      shock: { id: "energy_shock", onsetTurn: 5 },
+    }))),
+    /shockSig.*does not match/,
+  );
+
   // Compare active with missing compare.simView -> throws!
-  const svOk = makeSimView("nordic_model", { rulesSig: "" });
+  const svOk = makeSimView("nordic_model", { rulesSig: "", fedSig: "", shockSig: "" });
   assert.throws(
     () => decorateSimShareInfo({ ...baseInfo, isCompare: true }, makeMockApp(svOk, { compare: { x: 500, simView: null } })),
     /compare\.simView/,
   );
 
-  // Compare active with missing compare.simView.rulesSig -> throws!
+  // Compare active with missing or mismatched compare.simView.{rulesSig,fedSig,shockSig} -> throws!
   const svBNoSig = makeSimView("free_market", { rulesSig: null });
   assert.throws(
     () => decorateSimShareInfo({ ...baseInfo, isCompare: true }, makeMockApp(svOk, { compare: { x: 500, simView: svBNoSig } })),
     /compare\.simView\.rulesSig/,
+  );
+  const svBNoFed = makeSimView("free_market", { fedSig: null });
+  assert.throws(
+    () => decorateSimShareInfo({ ...baseInfo, isCompare: true }, makeMockApp(svOk, { compare: { x: 500, simView: svBNoFed } })),
+    /compare\.simView\.fedSig/,
+  );
+  const svBNoShock = makeSimView("free_market", { shockSig: null });
+  assert.throws(
+    () => decorateSimShareInfo({ ...baseInfo, isCompare: true }, makeMockApp(svOk, { compare: { x: 500, simView: svBNoShock } })),
+    /compare\.simView\.shockSig/,
+  );
+  const svBMismatchFed = makeSimView("free_market", { fedSig: "311FLTX", stateOverrides: null });
+  assert.throws(
+    () => decorateSimShareInfo({ ...baseInfo, isCompare: true }, makeMockApp(svOk, { compare: { x: 500, simView: svBMismatchFed } })),
+    /compare\.simView\.fedSig.*does not match/,
+  );
+  const svBMismatchShock = makeSimView("free_market", { shockSig: "en2", shock: { id: "none", onsetTurn: 0 } });
+  assert.throws(
+    () => decorateSimShareInfo({ ...baseInfo, isCompare: true }, makeMockApp(svOk, { compare: { x: 500, simView: svBMismatchShock } })),
+    /compare\.simView\.shockSig.*does not match/,
   );
 
   // End-to-end main.js fail-closed behavior: when decorator throws, composeImage refuses to render!
@@ -789,7 +893,285 @@ test("Wave 3 S8: non-sim Explore lens prints '<lens.name> · 2025 baseline' besi
   assert.equal(simTexts.some((t) => t.text.includes("2025 baseline")), false, "sim lens must not print Explore 2025 baseline tag");
 });
 
-test("v0.2 Wave 1E brand.js, shareCard.js, and share_card.test.js use pure LF line endings (0 CRLF)", () => {
+test("v0.5 Share Card: Federalism scenario/custom titles & state plaque, Shock caption header, single Scenario Lab badge, AK+HI chip, Uniform Split View, and zero karpathy.ai bleed", () => {
+  assert.equal(
+    formatOverriddenStatesPlaque(["CA", "TX", "FL"]),
+    "STATES WITH OWN POLICY: CA \u00b7 TX \u00b7 FL",
+  );
+  assert.equal(
+    formatOverriddenStatesPlaque(["AZ", "CA", "FL", "GA", "IL", "NY", "TX", "WA"]),
+    "STATES WITH OWN POLICY: AZ \u00b7 CA \u00b7 FL \u00b7 GA \u00b7 IL \u00b7 NY +2 more",
+  );
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, "canvas");
+      const mock = makeMockCtx();
+      return { width: 0, height: 0, getContext: () => mock.ctx, _mock: mock };
+    },
+  };
+
+  try {
+    const caTxFlOverrides = FEDERALISM_SCENARIOS.ca_tx_fl.overrides;
+    const caTxFlSig = formatFedSig(caTxFlOverrides);
+    const energyShock = { id: "energy_shock", onsetTurn: 2 };
+    const energyShockSig = formatShockSig(energyShock);
+
+    // 1. Wave 3C Fable B5: Non-SQ national regime (Command Economy) + Federalism (ca_tx_fl) + Shock (energy_shock Y2)
+    // MUST preserve BOTH national regime AND federalism scenario in title, subtitle, and filename!
+    const svFedShock = makeSimView("command_economy", {
+      turn: 10,
+      year: 2035,
+      rulesSig: "",
+      fedSig: caTxFlSig,
+      shockSig: energyShockSig,
+      stateOverrides: caTxFlOverrides,
+      shock: energyShock,
+      regional: {
+        topWinners: [{ id: "19100", name: "Dallas-Fort Worth", states: ["TX"], gdpVsSq: 0.11 }],
+        topLosers: [{ id: "31080", name: "Los Angeles", states: ["CA"], gdpVsSq: -0.18 }],
+        akHi: { gdpVsSq: 0.04, growth: 0.16, shortage: 0.02, cum_migration_rate: -0.003 },
+      },
+    });
+    const app1 = makeMockApp(svFedShock);
+    const dec1 = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: app1.state.lens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    }, app1);
+
+    assert.equal(dec1.title, "Command Economy + Three-State Contrast");
+    assert.equal(dec1.subtitle, "Command Economy + Three-State Contrast \u00b7 Year 2035");
+    assert.equal(dec1.fileName, "usaciv-sim-command_economy-ca_tx_fl-2035.png");
+    // At most ONE "Scenario Lab" token even when BOTH federalism AND shock are active!
+    assert.equal(dec1.badge, "SIMULATION \u2014 not a forecast \u00b7 Scenario Lab");
+    assert.equal(dec1.badge.match(/Scenario Lab/g).length, 1);
+    const cv1 = composeImage(dec1);
+    const joined1 = cv1._mock.texts.map((t) => t.text).join(" | ");
+    assert.match(joined1, /Command Economy \+ Three-State Contrast/);
+    assert.match(joined1, /STATES WITH OWN POLICY: CA \u00b7 TX \u00b7 FL/);
+    assert.match(joined1, /AK\+HI \(off-map\) \+4\.0%/);
+    for (const t of cv1._mock.texts) {
+      assert.ok(!/karpathy\.ai/i.test(t.text), `karpathy.ai leaked: ${t.text}`);
+      assert.ok(!/atlas of the real economy/i.test(t.text), `Explore tagline leaked: ${t.text}`);
+    }
+
+    // 1b. Status Quo + ca_tx_fl keeps clean "Three-State Contrast" title & ca_tx_fl filename
+    const svSqFed = makeSimView("status_quo", {
+      turn: 10,
+      year: 2035,
+      rulesSig: "",
+      fedSig: caTxFlSig,
+      shockSig: energyShockSig,
+      stateOverrides: caTxFlOverrides,
+      shock: energyShock,
+      regional: {
+        topWinners: [],
+        topLosers: [],
+        akHi: { gdpVsSq: 0.04, growth: 0.16, shortage: 0.02, cum_migration_rate: -0.003 },
+      },
+    });
+    const appSqFed = makeMockApp(svSqFed);
+    const decSqFed = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: appSqFed.state.lens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    }, appSqFed);
+    assert.equal(decSqFed.title, "Three-State Contrast");
+    assert.equal(decSqFed.fileName, "usaciv-sim-ca_tx_fl-2035.png");
+    const cvSqFed = composeImage(decSqFed);
+    const joinedSqFed = cvSqFed._mock.texts.map((t) => t.text).join(" | ");
+    assert.match(joinedSqFed, /THREE-STATE CONTRAST \u00b7 ENERGY SHOCK \(Y2\) \u00b7 YEAR 10 \(2035\)/);
+
+    // 2. Pure Shock on Command Economy (no federalism) -> exact header format
+    const svShockOnly = makeSimView("command_economy", {
+      turn: 10,
+      year: 2035,
+      rulesSig: "",
+      fedSig: "",
+      shockSig: energyShockSig,
+      shock: energyShock,
+      regional: {
+        topWinners: [],
+        topLosers: [],
+        akHi: { gdpVsSq: -0.024, growth: -0.10, shortage: 0.14, cum_migration_rate: -0.003 },
+      },
+    });
+    const appShock = makeMockApp(svShockOnly);
+    const decShock = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: { id: "sim-migration", metric: "migration", name: "Net Domestic Migration", isSim: true, ramp: ["#6b3d0c", "#efe6d2", "#24478a"] },
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    }, appShock);
+    assert.equal(decShock.title, "Command Economy");
+    assert.equal(decShock.badge, "SIMULATION \u2014 not a forecast \u00b7 Scenario Lab");
+    const cvShock = composeImage(decShock);
+    const joinedShock = cvShock._mock.texts.map((t) => t.text).join(" | ");
+    assert.match(joinedShock, /COMMAND ECONOMY \u00b7 ENERGY SHOCK \(Y2\) \u00b7 YEAR 10 \(2035\)/);
+    assert.match(joinedShock, /AK\+HI \(off-map\) \u22120\.3%/);
+
+    // 3. AK+HI chip hidden on sim-trade-exposure AND non-sim Explore lenses
+    const decTrade = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: { id: "sim-trade-exposure", metric: "trade_exposure", name: "Trade Exposure", isSim: true, ramp: ["#efe6d2", "#143766"] },
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    }, appShock);
+    const cvTrade = composeImage(decTrade);
+    assert.equal(cvTrade._mock.texts.some((t) => t.text.includes("AK+HI")), false, "AK+HI chip must be hidden on sim-trade-exposure");
+
+    const decExplore = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: { id: "income", name: "Median Income", isSim: false, ramp: ["#2c3e50", "#efe6d2"] },
+      formatValue: () => "$80K",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    }, appShock);
+    const cvExplore = composeImage(decExplore);
+    assert.equal(cvExplore._mock.texts.some((t) => t.text.includes("AK+HI")), false, "AK+HI chip must be hidden on non-sim lens");
+
+    // 4. Custom 8-state combo -> "State Policy Lab" title + "+2 more" truncated plaque
+    const custom8 = {};
+    for (const ab of ["AZ", "CA", "FL", "GA", "IL", "NY", "TX", "WA"]) {
+      custom8[ab] = { taxDelta: 0.02, housing: null, labour: null };
+    }
+    const svCustomFed = makeSimView("status_quo", {
+      turn: 10,
+      year: 2035,
+      fedSig: formatFedSig(custom8),
+      shockSig: "",
+      stateOverrides: custom8,
+    });
+    const appCustom = makeMockApp(svCustomFed);
+    const decCustom = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: appCustom.state.lens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    }, appCustom);
+    assert.equal(decCustom.title, "State Policy Lab");
+    const cvCustom = composeImage(decCustom);
+    const joinedCustom = cvCustom._mock.texts.map((t) => t.text).join(" | ");
+    assert.match(joinedCustom, /STATES WITH OWN POLICY: AZ \u00b7 CA \u00b7 FL \u00b7 GA \u00b7 IL \u00b7 NY \+2 more/);
+
+    // 5. Split View B-side "Uniform": THREE-STATE CONTRAST vs UNIFORM (on SQ national)
+    const svFedA = makeSimView("status_quo", {
+      turn: 10,
+      year: 2035,
+      rulesSig: "",
+      fedSig: caTxFlSig,
+      shockSig: "",
+      stateOverrides: caTxFlOverrides,
+      regional: {
+        topWinners: [],
+        topLosers: [],
+        akHi: { gdpVsSq: 0.005, growth: 0.14, shortage: 0, cum_migration_rate: 0.002 },
+      },
+    });
+    const svUniformB = makeSimView("status_quo", {
+      turn: 10,
+      year: 2035,
+      rulesSig: "",
+      fedSig: "",
+      shockSig: "",
+    });
+    const appSplitUniform = makeMockApp(svFedA, {
+      compare: {
+        x: 640,
+        presetId: "uniform",
+        label: "Uniform (No State Overrides)",
+        simView: svUniformB,
+        lens: { id: "sim-migration", metric: "migration", name: "Net Domestic Migration", isSim: true, ramp: ["#6b3d0c", "#efe6d2", "#24478a"] },
+      },
+    });
+    const decSplitU = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: appSplitUniform.state.compare.lens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+      isCompare: true,
+      compareClaimed: false,
+    }, appSplitUniform);
+    assert.equal(decSplitU.compareClaimed, true);
+    assert.equal(decSplitU.fileName, "usaciv-compare-ca_tx_fl-vs-uniform-2035.png");
+    assert.equal(decSplitU.subtitle, "Three-State Contrast vs Uniform \u00b7 Year 2035");
+    const cvSplitU = composeImage(decSplitU);
+    const joinedSplitU = cvSplitU._mock.texts.map((t) => t.text).join(" | ");
+    assert.match(joinedSplitU, /THREE-STATE CONTRAST vs UNIFORM \u00b7 YEAR 10 \(2035\)/);
+    assert.match(joinedSplitU, /A \u00b7 THREE-STATE CONTRAST/);
+    assert.match(joinedSplitU, /B \u00b7 UNIFORM/);
+    assert.match(joinedSplitU, /STATES WITH OWN POLICY: CA \u00b7 TX \u00b7 FL/);
+    assert.match(joinedSplitU, /AK\+HI \(off-map\) \+0\.2%/);
+    for (const t of cvSplitU._mock.texts) {
+      assert.ok(!/karpathy\.ai/i.test(t.text), `karpathy.ai leaked: ${t.text}`);
+      assert.ok(!t.text.includes("\u2026"), `unexpected truncation in Uniform Split View card: "${t.text}"`);
+    }
+
+    // 5b. Wave 3C Fable B5 Split View: Command Economy + Three-State Contrast vs Uniform
+    const svCmdFedA = makeSimView("command_economy", {
+      turn: 10,
+      year: 2035,
+      rulesSig: "",
+      fedSig: caTxFlSig,
+      shockSig: "",
+      stateOverrides: caTxFlOverrides,
+    });
+    const svCmdUniformB = makeSimView("command_economy", {
+      turn: 10,
+      year: 2035,
+      rulesSig: "",
+      fedSig: "",
+      shockSig: "",
+    });
+    const appSplitCmd = makeMockApp(svCmdFedA, {
+      compare: {
+        x: 640,
+        presetId: "uniform",
+        label: "Uniform",
+        simView: svCmdUniformB,
+        lens: { id: "sim-migration", metric: "migration", name: "Net Domestic Migration", isSim: true, ramp: ["#6b3d0c", "#efe6d2", "#24478a"] },
+      },
+    });
+    const decSplitCmd = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: appSplitCmd.state.compare.lens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+      isCompare: true,
+      compareClaimed: false,
+    }, appSplitCmd);
+    assert.equal(decSplitCmd.subtitle, "Command Economy + Three-State Contrast vs Uniform \u00b7 Year 2035");
+    assert.equal(decSplitCmd.fileName, "usaciv-compare-command_economy-ca_tx_fl-vs-uniform-2035.png");
+    const cvSplitCmd = composeImage(decSplitCmd);
+    const joinedSplitCmd = cvSplitCmd._mock.texts.map((t) => t.text).join(" | ");
+    assert.match(joinedSplitCmd, /COMMAND ECONOMY \+ THREE-STATE CONTRAST vs UNIFORM \u00b7 YEAR 10 \(2035\)/);
+    assert.match(joinedSplitCmd, /A \u00b7 COMMAND \+ THREE-STATE CONTRAST/);
+    assert.match(joinedSplitCmd, /B \u00b7 UNIFORM/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("v0.5 Wave 2E brand.js, shareCard.js, and share_card.test.js use pure LF line endings (0 CRLF)", () => {
   for (const rel of [
     "web/js/ext/econSim/brand.js",
     "web/js/ext/econSim/shareCard.js",

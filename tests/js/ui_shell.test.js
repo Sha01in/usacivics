@@ -983,7 +983,7 @@ test("dials.js renders 10 integer-step dials, violet modified state, draft/commi
   }
 });
 
-test("civics.js renders 4 civic columns (incl. Labour), 6 sliders, 6 presets, live fiscal preview, Model Book dials, Compare Split View, and capture-phase Escape + Tab focus trap", () => {
+test("civics.js renders 5 civic columns (incl. Labour & Housing), 6 sliders, 6 presets, live fiscal preview, Model Book dials, Compare Split View, and capture-phase Escape + Tab focus trap", () => {
   const dom = installMockDom();
   try {
     const applied = [];
@@ -1016,14 +1016,18 @@ test("civics.js renders 4 civic columns (incl. Labour), 6 sliders, 6 presets, li
     assert.match(modal.el.textContent, /National Policy Package/);
     assert.match(modal.el.textContent, /state ownership of enterprise/);
 
-    // 4 Civic columns (Ownership, Prices, Money, Labour) with all options & Labour effect lines
+    // 5 Civic columns (Ownership, Prices, Money, Labour, Housing) with all options & Labour/Housing effect lines
     const cols = modal.el.querySelectorAll(".es-civic-col");
-    assert.equal(cols.length, 4);
+    assert.equal(cols.length, 5);
     assert.equal(cols.length, Object.keys(CIVICS).length);
     const totalOptions = Object.values(CIVICS).reduce((n, c) => n + c.options.length, 0);
     assert.equal(modal.el.querySelectorAll(".es-civic-card").length, totalOptions);
     const labourCol = modal.el.querySelector('[data-civic-group="labour"]');
     assert.ok(labourCol, "renders 4th Labour civic column");
+    const housingCol = modal.el.querySelector('[data-civic-group="housing"]');
+    assert.ok(housingCol, "renders 5th Housing civic column");
+    const byRightFx = civicOptionEffectLine("housing", CIVICS.housing.options[0], PARAMS_V2);
+    assert.match(byRightFx, /TFP \+2\.2%/);
     const bargainFx = civicOptionEffectLine("labour", CIVICS.labour.options[1], PARAMS_V2);
     assert.match(bargainFx, /NAIRU \+0\.5 pp/);
     assert.match(bargainFx, /TFP \u22120\.8%/);
@@ -1522,7 +1526,178 @@ test("hud.js Wave 3 regressions: S13 skips hidden drawer/Shapley updates & flush
   }
 });
 
-test("econsim.css & econsim-drawer.css cover v0.2 4-col modal, dials, Council emblems, Split View, v1 badge, and pure LF", () => {
+test("v0.5 UI shell: 5-col Civics, States Federalism tab, Shock selector, 14 dials, Net Migration pill, 4-mode Events drawer & State Movers ledger", () => {
+  const dom = installMockDom();
+  try {
+    // 1. 14 Model Book dials incl. hz, ft, fp (fed_cap_pub_offset), and ai (shock_ai_soe_elas)
+    assert.equal(MODEL_BOOK_DIALS.length, 14);
+    assert.ok(MODEL_BOOK_DIALS.some((d) => d.code === "hz" && d.key === "housing_omega_byright"));
+    assert.ok(MODEL_BOOK_DIALS.some((d) => d.code === "ft" && d.key === "fed_cap_tax_elas"));
+    assert.ok(MODEL_BOOK_DIALS.some((d) => d.code === "fp" && d.key === "fed_cap_pub_offset"));
+    assert.ok(MODEL_BOOK_DIALS.some((d) => d.code === "ai" && d.key === "shock_ai_soe_elas"));
+
+    // 2. Civics modal: 5 columns, "Rent Freeze & Allocation", External Shock selector, and 3rd "States" Federalism tab
+    const shockChanges = [];
+    const scenarioApplies = [];
+    let clearedStates = 0;
+    const modal = createCivicsModal({
+      onChangeShock: (s) => shockChanges.push(s),
+      onApplyFederalismScenario: (id, ov) => scenarioApplies.push({ id, ov }),
+      onClearStateOverrides: () => clearedStates++,
+    });
+    dom.document.body.appendChild(modal.el);
+    modal.open({ tab: "civics", policy: PRESETS.status_quo.policy, turn: 0, year: 2025 });
+
+    const colIds = modal.el.querySelectorAll(".es-civic-col").map((c) => c.dataset.civicGroup);
+    assert.deepEqual(colIds, ["ownership", "prices", "money", "labour", "housing"]);
+    assert.ok(modal.el.textContent.includes("Rent Freeze & Allocation"), "renders full Rent Freeze & Allocation label");
+
+    // Shock selector updates draft shock & enables onset select
+    const shockSel = modal.el.querySelector("[data-shock-select]");
+    assert.ok(shockSel, "renders External Shock selector");
+    shockSel.value = "energy_shock";
+    shockSel.dispatchEvent(new MockEvent("change", { bubbles: true }));
+    assert.equal(shockChanges.length, 1);
+    assert.equal(shockChanges[0].id, "energy_shock");
+    assert.equal(modal.el.querySelector("[data-shock-onset]").disabled, false);
+
+    // States tab: 49 CONUS+DC options (AK/HI excluded), 4 paired symmetric scenarios in 2 .es-fed-pair groups, .es-state-tax-tick, Clear All
+    const statesTabBtn = modal.el.querySelector('.es-modal-tab[data-tab="states"]');
+    assert.ok(statesTabBtn, "renders 3rd States tab");
+    statesTabBtn.click();
+    assert.equal(modal.activeTab, "states");
+    const stateOpts = modal.el.querySelectorAll("[data-state-select] option").map((o) => o.value);
+    assert.equal(stateOpts.length, 49);
+    assert.equal(stateOpts.includes("AK"), false);
+    assert.equal(stateOpts.includes("HI"), false);
+    assert.equal(modal.el.querySelectorAll("[data-state-arch]").length, 6);
+    assert.equal(modal.el.querySelectorAll(".es-fed-pair").length, 2, "renders 2 paired scenario groups");
+    assert.equal(modal.el.querySelectorAll("[data-fed-scenario]").length, 4, "renders all 4 paired federalism scenarios");
+    assert.ok(modal.el.querySelector(".es-state-tax-tick"), "renders non-overlapping .es-state-tax-tick baseline marker");
+
+    modal.el.querySelector('[data-fed-scenario="ca_tx_fl"]').click();
+    assert.equal(scenarioApplies.length, 1);
+    assert.equal(scenarioApplies[0].id, "ca_tx_fl");
+    assert.deepEqual(Object.keys(modal.getStateOverrides()).sort(), ["CA", "FL", "TX"]);
+    modal.el.querySelector('[data-fed-scenario="ca_tx_fl_mirror"]').click();
+    assert.equal(scenarioApplies.length, 2);
+    assert.equal(scenarioApplies[1].id, "ca_tx_fl_mirror");
+    assert.equal(modal.getStateOverrides().CA.taxDelta, -0.03);
+    assert.equal(modal.getStateOverrides().TX.taxDelta, 0.03);
+    modal.el.querySelector("[data-fed-clear]").click();
+    assert.equal(clearedStates, 1);
+    assert.deepEqual(modal.getStateOverrides(), {});
+    modal.destroy();
+
+    // 3. HUD v0.5: 5th Net Migration pill, Shock & Fed chips, v2 link, active event card tags, onset ticker <= 3 lines
+    const hudCalls = [];
+    const hud = createSimHud({
+      onOpenStatesTab: () => hudCalls.push("states"),
+      onOpenBook: () => hudCalls.push("book"),
+      onLensChange: (l) => hudCalls.push(`lens:${l}`),
+      onSelectState: (st) => hudCalls.push(`state:${st.abbr}`),
+    });
+    hud.mount(dom.document.body);
+    assert.equal(hud.el.querySelectorAll(".es-lens-pill").length, 5);
+    const migPill = hud.el.querySelector('[data-lens="migration"]');
+    assert.ok(migPill && migPill.textContent.trim() === "Net Migration");
+    migPill.click();
+    assert.equal(hud.activeLens, "migration");
+    assert.equal(hud.el.querySelector('[data-act="split"]').disabled, false);
+
+    const traj = makeMockTrajectory("command");
+    const synthLog = {
+      all: [
+        {
+          id: "bond_stress",
+          label: "Sovereign Bond Stress",
+          advisorId: "economy",
+          status: "active",
+          onsetTurn: 2,
+          onsetYear: 2027,
+          resolvedTurn: null,
+          stateAbbr: null,
+          summary: "Debt/GDP crossed 145%",
+          metricLabel: "Debt/GDP",
+          metricValue: 1.49,
+        },
+      ],
+      byTurn: [[], [], []],
+      activeByTurn: [[], [], ["bond_stress", "acute_rationing"]],
+    };
+    synthLog.byTurn[2] = [synthLog.all[0]];
+
+    const stateLedger = [
+      { idx: 0, abbr: "TX", name: "Texas", gdpVsSq: 0.06, net_migration: 120000, net_migration_rate: 0.004, hasOverride: true },
+      { idx: 1, abbr: "FL", name: "Florida", gdpVsSq: 0.05, net_migration: 80000, net_migration_rate: 0.003, hasOverride: true },
+      { idx: 2, abbr: "CA", name: "California", gdpVsSq: -0.12, net_migration: -205000, net_migration_rate: -0.005, hasOverride: true },
+    ];
+    const mockRegWithStates = {
+      ...makeMockRegional(0.24),
+      states: stateLedger,
+      akHi: { id: "AK_HI", net_migration: 5000, net_migration_rate: 0.002 },
+      stateCumMigRate: new Float64Array([0.08, 0.06, -0.11, 0.005]),
+      stateMuniSpread: new Float64Array([0, 0, 0.032, 0]),
+    };
+
+    hud.update({
+      trajectory: traj,
+      turn: 2,
+      presetId: "command_economy",
+      regional: mockRegWithStates,
+      shock: { id: "energy_shock", onset: 2 },
+      sqNoShockTurn: makeTurnState(2, { gdpHat: 1.06 }),
+      stateOverrides: { CA: { taxDelta: 0.04, housing: "rent_freeze_alloc", labour: "rigid_mandates" }, TX: { taxDelta: -0.03, housing: "by_right_abundance", labour: "flexible_market" }, FL: { taxDelta: -0.03, housing: "by_right_abundance", labour: "flexible_market" } },
+      stateOverrideCount: 3,
+      isV2Legacy: true,
+      events: synthLog,
+      activeEvents: ["bond_stress", "acute_rationing"],
+      councilLines: [
+        { advisorId: "economy", role: "Treasurer", text: "2027: Sovereign Bond Stress — Debt/GDP crossed 145%", isEvent: true, eventId: "bond_stress" },
+        { advisorId: "prosperity", role: "Steward of the Hearth", text: "Shortages reached 24.0% nationally." },
+        { advisorId: "people", role: "Keeper of the Census", text: "Unemployment stands at 9.2%." },
+      ],
+    });
+
+    assert.equal(hud.el.querySelector("[data-shock-badge]").hidden, false);
+    assert.equal(hud.el.querySelector("[data-fed-badge]").hidden, false);
+    assert.equal(hud.el.querySelector("[data-v2-badge]").hidden, false);
+    assert.ok(hud.el.querySelector("[data-shock-baseline]"));
+    const gdpSub = hud.el.querySelector('[data-card="gdp"] .es-card-sub');
+    assert.ok(gdpSub && !gdpSub.textContent.includes("(same shock)"), "tooling-ops S1: GDP sub-line must not append truncated (same shock)");
+    assert.match(gdpSub.getAttribute("title") || "", /\(same shock\)/, "GDP sub-line tooltip carries (same shock)");
+    assert.ok(hud.el.querySelector('[data-card="debt"] [data-card-event="bond_stress"]'));
+    assert.ok(hud.el.querySelector('[data-card="shortage"] [data-card-event="acute_rationing"]'));
+    const tickerLines = hud.el.querySelectorAll(".es-report-list li");
+    assert.equal(tickerLines.length, 3);
+    assert.equal(tickerLines[0].classList.contains("es-event-onset"), true);
+
+    hud.el.querySelector("[data-fed-badge]").click();
+    assert.ok(hudCalls.includes("states"));
+
+    // 4. 4-mode Events drawer + Metros | States toggle + Σ 49 states + AK/HI = 0 live zero-sum footer
+    hud.setDrawerOpen(true);
+    hud.drawer.el.querySelector('[data-wf-mode="events"]').click();
+    assert.equal(hud.drawer.getMode(), "events");
+    assert.equal(hud.drawer.el.querySelectorAll("[data-event-row]").length, 1);
+    hud.drawer.el.querySelector("[data-wf-open-book]").click();
+    assert.ok(hudCalls.includes("book"));
+
+    hud.drawer.el.querySelector('[data-movers-tab="states"]').click();
+    assert.equal(hud.drawer.getMoversTab(), "states");
+    assert.equal(hud.drawer.el.querySelector("[data-state-ledger-sum]").textContent.trim(), "\u03a3 49 states + AK/HI = 0");
+    const caBtn = hud.drawer.el.querySelector('.es-state-row[data-state-abbr="CA"]');
+    assert.ok(caBtn && caBtn.querySelector(".es-muni-pill"));
+    caBtn.click();
+    assert.ok(hudCalls.includes("state:CA"));
+
+    hud.destroy();
+  } finally {
+    dom.restore();
+  }
+});
+
+test("econsim.css, econsim-drawer.css & econsim-lab.css cover v0.5 5-col modal, dials, Events drawer, Lab badges, Split View, and pure LF", () => {
   const css = fs.readFileSync(path.join(ROOT, "web/css/econsim.css"), "utf8");
   assert.ok(css.includes("#econsim-strip"), "defines #econsim-strip");
   assert.ok(css.includes("var(--dock-left, 0px)"), "respects --dock-left");
@@ -1531,11 +1706,13 @@ test("econsim.css & econsim-drawer.css cover v0.2 4-col modal, dials, Council em
   assert.ok(css.includes("@container (max-width: 1180px)"), "reflows narrowed docked strip to 3x2 cards (UI-3)");
   assert.ok(css.includes("body.dock-open .es-metrics-grid"), "reflows metrics grid beside open dock (UI-3)");
   assert.ok(css.includes("#econsim-modal"), "defines #econsim-modal");
-  assert.ok(css.includes("min(1200px, 95vw)"), "widens modal for 4 civic columns");
-  assert.ok(css.includes("repeat(4, minmax(0, 1fr))"), "4-column civics grid");
-  assert.ok(css.includes("@media (max-width: 1100px)"), "2x2 breakpoint at <= 1100px");
+  assert.ok(css.includes("min(1200px, 95vw)"), "widens modal for 5 civic columns");
+  assert.ok(css.includes("repeat(5, minmax(0, 1fr))"), "5-column civics grid");
+  assert.ok(css.includes("@media (max-width: 1100px)"), "6-track 3+2 breakpoint at <= 1100px");
   assert.ok(css.includes("repeat(3, minmax(0, 1fr))"), "3-column sliders grid");
   assert.ok(css.includes(".es-dial-modified"), "violet modified dial styling");
+  assert.ok(css.includes(".es-state-tax-tick"), "non-overlapping States tab baseline tick styling");
+  assert.ok(css.includes(".es-fed-pair"), "paired Federalism scenario group styling");
   assert.ok(css.includes(".es-rules-badge"), "Custom Rules HUD/modal badge");
   assert.ok(css.includes(".es-council-line"), "Council advisor emblems in [data-report]");
   assert.ok(css.includes(".es-split-divider"), "Split View divider styling");
@@ -1546,11 +1723,21 @@ test("econsim.css & econsim-drawer.css cover v0.2 4-col modal, dials, Council em
   assert.ok(drawerCss.includes(".es-drawer-seg"), "drawer segmented mode toggle");
   assert.ok(drawerCss.includes(".es-drawer-metrics"), "drawer pillar metric selector");
   assert.ok(drawerCss.includes(".es-drawer-unavailable"), "drawer fail-safe unavailable style");
+  assert.ok(drawerCss.includes(".es-events-list"), "drawer Events mode list styling");
+  assert.ok(drawerCss.includes(".es-ledger-foot"), "drawer zero-sum state ledger footer styling");
+  assert.ok(drawerCss.includes(".es-movers-seg"), "drawer Metros | States toggle styling");
+
+  const labCss = fs.readFileSync(path.join(ROOT, "web/css/econsim-lab.css"), "utf8");
+  assert.ok(labCss.includes(".es-lab-badge"), "Scenario Lab Row-1 chip styling");
+  assert.ok(labCss.includes("max-width: 150px"), "150px cap on Row-1 lab badges");
+  assert.ok(labCss.includes(".es-event-onset"), "threshold event onset ticker line styling");
+  assert.ok(labCss.includes(".es-evt-tag"), "metric card active event tag styling");
 
   const owned = [
     "web/js/ext/econSim/brand.js",
     "web/css/econsim.css",
     "web/css/econsim-drawer.css",
+    "web/css/econsim-lab.css",
     "web/js/ext/econSim/dials.js",
     "web/js/ext/econSim/civics.js",
     "web/js/ext/econSim/waterfall.js",

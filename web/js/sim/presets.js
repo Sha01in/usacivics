@@ -1,5 +1,6 @@
-// Generic preset policy helpers, schedule builders, policy validation, and baseline diffing.
-// Driven generically by CIVICS and SLIDERS (no hand-enumerated policy fields).
+// Generic preset policy helpers, schedule builders, policy validation, baseline diffing,
+// and state-by-state federalism override normalization/detection.
+// Driven generically by CIVICS, CIVIC_DEFAULTS, and SLIDERS (zero hardcoded civic names).
 // Pure DOM-free ES module; imports strictly within web/js/sim/.
 
 import {
@@ -7,11 +8,17 @@ import {
   SLIDERS,
   PRESETS,
   PRESETS_V1_FROZEN,
+  PRESETS_V2_FROZEN,
   PRESET_CODES,
   CODE_TO_PRESET,
+  STATE_ARCHETYPES,
+  FEDERALISM_SCENARIOS,
+  SHOCK_PROFILES,
+  STATE_TAX_DELTA_RANGE,
 } from "./params.js";
 import {
-  DEFAULT_LABOUR_CIVIC,
+  CIVIC_DEFAULTS,
+  STATE_ABBRS,
   validatePolicy as validatePolicyCore,
 } from "./types.js";
 
@@ -23,9 +30,12 @@ export const SLIDER_BY_KEY = Object.freeze(Object.fromEntries(SLIDERS.map((s) =>
 const CIVIC_OPTIONS_BY_KEY = Object.freeze(
   Object.fromEntries(CIVIC_KEYS.map((k) => [k, new Set(CIVICS[k].options.map((o) => o.id))])),
 );
+const STATE_ABBR_SET = new Set(STATE_ABBRS);
 
 function resolveCivicVal(policy, col) {
-  if (col === "labour" && policy[col] === undefined) return DEFAULT_LABOUR_CIVIC;
+  if (policy[col] === undefined && Object.hasOwn(CIVIC_DEFAULTS, col)) {
+    return CIVIC_DEFAULTS[col];
+  }
   return policy[col];
 }
 
@@ -227,4 +237,108 @@ export function detectPresetId(policyOrSchedule) {
   return "custom";
 }
 
-export { PRESETS, PRESETS_V1_FROZEN, PRESET_CODES, CODE_TO_PRESET };
+function snapStateTaxDelta(raw) {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return STATE_TAX_DELTA_RANGE.default;
+  }
+  const clamped = Math.min(STATE_TAX_DELTA_RANGE.max, Math.max(STATE_TAX_DELTA_RANGE.min, raw));
+  const rawStep = Math.round((clamped - STATE_TAX_DELTA_RANGE.min) / STATE_TAX_DELTA_RANGE.step);
+  const stepIdx = Math.max(0, Math.min(STATE_TAX_DELTA_RANGE.maxStep, rawStep));
+  const snapped = Math.round((STATE_TAX_DELTA_RANGE.min + stepIdx * STATE_TAX_DELTA_RANGE.step) * 1e6) / 1e6;
+  return snapped === 0 ? 0 : snapped;
+}
+
+function normalizeOneStateOverride(ov) {
+  if (!ov || typeof ov !== "object") return null;
+  const taxDelta = snapStateTaxDelta(ov.taxDelta);
+  const housing = typeof ov.housing === "string" && CIVIC_OPTIONS_BY_KEY.housing.has(ov.housing)
+    ? ov.housing
+    : null;
+  const labour = typeof ov.labour === "string" && CIVIC_OPTIONS_BY_KEY.labour.has(ov.labour)
+    ? ov.labour
+    : null;
+  if (taxDelta === 0 && housing === null && labour === null) return null;
+  return { taxDelta, housing, labour };
+}
+
+/**
+ * Normalize a state policy override record or Map into a canonically sorted plain object.
+ * Strictly validates keys against STATE_ABBRS (49 CONUS + DC; rejects AK/HI and unknown keys),
+ * clamps/snaps `taxDelta` onto STATE_TAX_DELTA_RANGE, validates housing/labour options (null =
+ * follow national), and omits neutral entries.
+ *
+ * @param {Record<string, import("./types.js").StatePolicyOverride>|Map<string, import("./types.js").StatePolicyOverride>|null|undefined} raw
+ * @returns {Record<string, { taxDelta: number, housing: import("./types.js").HousingCivic|null, labour: import("./types.js").LabourCivic|null }>}
+ */
+export function normalizeStateOverrides(raw) {
+  if (!raw || typeof raw !== "object") return {};
+  const entries = raw instanceof Map ? [...raw.entries()] : Object.entries(raw);
+  const valid = [];
+  for (const [abbr, ov] of entries) {
+    if (typeof abbr !== "string" || !STATE_ABBR_SET.has(abbr)) continue;
+    const norm = normalizeOneStateOverride(ov);
+    if (!norm) continue;
+    valid.push([abbr, norm]);
+  }
+  valid.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const out = {};
+  for (const [abbr, norm] of valid) {
+    out[abbr] = norm;
+  }
+  return out;
+}
+
+function normalizedStateOverridesEqual(na, nb) {
+  const keysA = Object.keys(na);
+  const keysB = Object.keys(nb);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (k !== keysB[i]) return false;
+    const oa = na[k];
+    const ob = nb[k];
+    if (Math.abs(oa.taxDelta - ob.taxDelta) > 1e-9) return false;
+    if (oa.housing !== ob.housing || oa.labour !== ob.labour) return false;
+  }
+  return true;
+}
+
+/** Canonical equality check between two state override maps/records. */
+export function stateOverridesEqual(a, b) {
+  return normalizedStateOverridesEqual(normalizeStateOverrides(a), normalizeStateOverrides(b));
+}
+
+const CANONICAL_FEDERALISM_SCENARIOS = Object.freeze(
+  Object.entries(FEDERALISM_SCENARIOS).map(([id, def]) => [
+    id,
+    normalizeStateOverrides(def.overrides),
+  ]),
+);
+
+/**
+ * Match expanded state overrides canonically against FEDERALISM_SCENARIOS.
+ * Returns the scenarioId if matched, "none" when empty, otherwise "custom".
+ *
+ * @param {Record<string, import("./types.js").StatePolicyOverride>|Map<string, import("./types.js").StatePolicyOverride>|null|undefined} stateOverrides
+ * @returns {string}
+ */
+export function detectFederalismScenario(stateOverrides) {
+  const norm = normalizeStateOverrides(stateOverrides);
+  if (Object.keys(norm).length === 0) return "none";
+  for (const [id, target] of CANONICAL_FEDERALISM_SCENARIOS) {
+    if (normalizedStateOverridesEqual(norm, target)) return id;
+  }
+  return "custom";
+}
+
+export {
+  PRESETS,
+  PRESETS_V1_FROZEN,
+  PRESETS_V2_FROZEN,
+  PRESET_CODES,
+  CODE_TO_PRESET,
+  STATE_ARCHETYPES,
+  FEDERALISM_SCENARIOS,
+  SHOCK_PROFILES,
+  STATE_TAX_DELTA_RANGE,
+};

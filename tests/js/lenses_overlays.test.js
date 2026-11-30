@@ -5,8 +5,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { SECTOR_KEYS, MODEL_VERSION } from "../../web/js/sim/types.js";
+import { FEDERALISM_SCENARIOS } from "../../web/js/sim/params.js";
 import { buildBaseline } from "../../web/js/sim/baseline.js";
-import { projectTurn } from "../../web/js/sim/regional.js";
+import { run } from "../../web/js/sim/engine.js";
+import { projectTurn, projectTrajectory } from "../../web/js/sim/regional.js";
 import { prepareWorld, applyLens, lensColors, lensScale } from "../../web/js/world.js";
 import { parseHex, rampColor } from "../../web/js/color.js";
 import { formatLensTick } from "../../web/js/ui/lenses.js";
@@ -20,6 +22,8 @@ import {
   TRADE_EXPOSURE_DOMAIN,
   GROWTH_DOMAIN,
   GROWTH_RAMP,
+  MIGRATION_DOMAIN,
+  MIGRATION_RAMP,
   buildSimLens,
 } from "../../web/js/ext/econSim/lenses.js";
 import {
@@ -29,9 +33,20 @@ import {
   registerShortageOverlay,
 } from "../../web/js/ext/econSim/overlays.js";
 import {
+  STATE_OVERRIDE_LAYER_ID,
+  STATE_OVERRIDE_LAYER_Z,
+  STATE_OVERRIDE_COLOR,
+  formatStateOverridePill,
+  collectVisibleBannerRects,
+  registerMapCues,
+} from "../../web/js/ext/econSim/mapCues.js";
+import {
   SPLIT_MIN_FRAC,
   SPLIT_MAX_FRAC,
   SPLIT_DEFAULT_FRAC,
+  UNIFORM_COMPARE_ID,
+  UNIFORM_COMPARE_LABEL,
+  formatSplitPlaqueLabel,
   createSplitView,
 } from "../../web/js/ext/econSim/splitView.js";
 
@@ -200,10 +215,12 @@ function makeMockElement(tag) {
   return el;
 }
 
-test("buildSimLens builds all 4 lenses (incl. sim-growth) with stable id, incrementing rev, 0% parchment alignment, and dynamic MODEL_VERSION + Custom Rules sourceLine", () => {
-  assert.deepEqual([...SIM_LENS_IDS], ["sim-prosperity", "sim-shortage", "sim-trade-exposure", "sim-growth"]);
+test("buildSimLens builds all 5 lenses (incl. sim-growth & sim-migration) with stable id, incrementing rev, 0% parchment alignment, and dynamic MODEL_VERSION + Custom Rules sourceLine", () => {
+  assert.deepEqual([...SIM_LENS_IDS], ["sim-prosperity", "sim-shortage", "sim-trade-exposure", "sim-growth", "sim-migration"]);
   assert.equal(SIM_LENS_METRIC_TO_ID.growth, "sim-growth");
   assert.equal(SIM_LENS_ID_TO_METRIC["sim-growth"], "growth");
+  assert.equal(SIM_LENS_METRIC_TO_ID.migration, "sim-migration");
+  assert.equal(SIM_LENS_ID_TO_METRIC["sim-migration"], "migration");
 
   assert.deepEqual([...PROSPERITY_DOMAIN], [-0.45, 0.15]);
   assert.equal(PROSPERITY_RAMP.length, 9);
@@ -346,11 +363,16 @@ test("buildSimLens builds all 4 lenses (incl. sim-growth) with stable id, increm
     `single-view description must not include "vs" when compareLabel is omitted: "${grSq.description}"`,
   );
 
-  // Exact Shortage & Trade Exposure lens metadata checks.
+  // Exact Shortage & Trade Exposure lens metadata checks (Fable S2 rent-freeze disclosure).
   const sh = buildSimLens("sim-shortage", BASELINE, regional, 3);
   assert.deepEqual(sh.domain, [...SHORTAGE_DOMAIN]);
   assert.equal(sh.format, "pct");
   assert.equal(sh.ramp[0], "#efe6d2");
+  assert.ok(
+    sh.caveat.includes("Zero under Market Prices without rent freezes; rises under price ceilings or rent-freeze allocation."),
+    `sim-shortage caveat must disclose rent-freeze shortages, got: "${sh.caveat}"`,
+  );
+  assert.equal(sh.caveat.includes("Zero under Market Prices."), false, "sim-shortage caveat must not claim unconditionally zero under Market Prices");
 
   const tr = buildSimLens("sim-trade-exposure", BASELINE, null, 3);
   assert.deepEqual(tr.domain, [...TRADE_EXPOSURE_DOMAIN]);
@@ -362,6 +384,7 @@ test("buildSimLens builds all 4 lenses (incl. sim-growth) with stable id, increm
   assert.equal(buildSimLens("shortage", BASELINE, regional, 1).id, "sim-shortage");
   assert.equal(buildSimLens("trade_exposure", BASELINE, null, 1).id, "sim-trade-exposure");
   assert.equal(buildSimLens("growth", BASELINE, sqReg, 1).id, "sim-growth");
+  assert.equal(buildSimLens("migration", BASELINE, regional, 1).id, "sim-migration");
   assert.throws(() => buildSimLens("not-a-lens", BASELINE, regional, 1), /unknown simulation lens/);
 });
 
@@ -721,10 +744,456 @@ test("splitView.js publishes pure lensColors without mutating w.colors, clamps p
   }
 });
 
-test("v0.2 Wave 1E lenses.js, overlays.js, splitView.js, and lenses_overlays.test.js use pure LF (0 CRLF)", () => {
+test("v0.5 sim-migration lens: fixed [-10%, +10%] amber-parchment-cobalt ramp, neutral framing, ledger disclosure, and (same shock) suffix", () => {
+  assert.deepEqual([...MIGRATION_DOMAIN], [-0.10, 0.10]);
+  assert.deepEqual([...MIGRATION_RAMP], [
+    "#6b3d0c", "#a5651c", "#d09a4c", "#ead3a2",
+    "#efe6d2",
+    "#bcd0e6", "#7fa3d1", "#4672b5", "#24478a",
+  ]);
+  assert.equal(MIGRATION_RAMP[4], "#efe6d2");
+
+  const ov = FEDERALISM_SCENARIOS.ca_tx_fl.overrides;
+  const traj = run(BASELINE, "status_quo", { horizon: 10, stateOverrides: ov });
+  const proj = projectTrajectory(BASELINE, traj, { stateOverrides: ov });
+  const snap10 = proj.turns[10];
+
+  const mig = buildSimLens("sim-migration", BASELINE, snap10, 7, {
+    year: 2035,
+    presetLabel: "Three-State Contrast (CA \u00b7 TX \u00b7 FL)",
+  });
+  assert.equal(mig.id, "sim-migration");
+  assert.equal(mig.metric, "migration");
+  assert.equal(mig.isSim, true);
+  assert.equal(mig.higher_is, "neutral");
+  assert.equal(mig.format, "signed_pct");
+  assert.equal(mig.name, "Net Domestic Migration since 2025");
+  assert.equal(mig.unit, "net movers \u00f7 2025 residents");
+  assert.ok(mig.sourceLine.includes(MODEL_VERSION));
+  assert.ok(
+    mig.caveat.includes("Domestic moves only. State and metro tallies each balance to zero nationally as separate ledgers; metro cells show the metro ledger."),
+    `missing honest ledger note: ${mig.caveat}`,
+  );
+  assert.equal(mig.note, mig.caveat);
+
+  // Exact 0.0% parchment alignment at t = 0.50 -> ramp[4] === "#efe6d2"
+  assert.equal(lensScale(mig)(0), 0.5);
+  assert.deepEqual(rampColor(mig.ramp.map(parseHex), 0.5), parseHex("#efe6d2"));
+  assert.equal(formatLensTick(mig, 0, 0), "\u2264 \u221210.0%");
+  assert.equal(formatLensTick(mig, 0.5, 2), "0%");
+  assert.equal(formatLensTick(mig, 1, 4), "\u2265 +10.0%");
+
+  // Exact 4,807 finite US cells and 5,723 null non-US cells, plus applyLens compatibility
+  const owner = DATA.world.owner;
+  let us = 0;
+  let nonUs = 0;
+  for (let i = 0; i < mig.values.length; i++) {
+    if (owner[i] < 0) {
+      assert.equal(mig.values[i], null);
+      nonUs++;
+    } else {
+      assert.equal(typeof mig.values[i], "number");
+      assert.ok(Number.isFinite(mig.values[i]));
+      us++;
+    }
+  }
+  assert.equal(us, 4807);
+  assert.equal(nonUs, 10530 - 4807);
+  assert.doesNotThrow(() => applyLens(PREPARED_WORLD, mig));
+
+  // Shared-shock suffix " · (same shock)" appends on counterfactual lenses when shockId !== "none", never on trade_exposure or "none"
+  const shockedPros = buildSimLens("sim-prosperity", BASELINE, snap10, 8, {
+    year: 2035,
+    presetLabel: "State Socialism",
+    shockId: "energy_shock",
+  });
+  assert.ok(shockedPros.description.endsWith(" \u00b7 (same shock)"), `expected (same shock) suffix, got: "${shockedPros.description}"`);
+
+  const shockedMig = buildSimLens("sim-migration", BASELINE, snap10, 8, {
+    year: 2035,
+    presetLabel: "State Socialism",
+    shock: { id: "ai_boom", onsetTurn: 2 },
+  });
+  assert.ok(shockedMig.description.endsWith(" \u00b7 (same shock)"));
+
+  const unshockedPros = buildSimLens("sim-prosperity", BASELINE, snap10, 8, {
+    year: 2035,
+    presetLabel: "State Socialism",
+    shockId: "none",
+  });
+  assert.equal(unshockedPros.description.includes("(same shock)"), false);
+
+  const shockedTrade = buildSimLens("sim-trade-exposure", BASELINE, null, 8, { shockId: "energy_shock" });
+  assert.equal(shockedTrade.description.includes("(same shock)"), false);
+
+  // Wave 3C (tooling-ops S3 + Fable B5): Split View legend subtitle composes A-side federalism & national regime cleanly
+  const sqFedSplit = buildSimLens("sim-migration", BASELINE, snap10, 9, {
+    year: 2035,
+    presetId: "status_quo",
+    presetLabel: "Status Quo 2025",
+    compareLabel: "Uniform",
+    simView: { presetId: "status_quo", stateOverrideCount: 3, federalismScenarioId: "ca_tx_fl" },
+  });
+  assert.ok(
+    sqFedSplit.description.startsWith("Year 2035 \u00b7 Three-State Contrast vs Uniform \u2014 "),
+    `SQ + ca_tx_fl split legend must not say Status Quo vs Uniform, got: "${sqFedSplit.description}"`,
+  );
+
+  const cmdFedSplit = buildSimLens("sim-growth", BASELINE, snap10, 10, {
+    year: 2035,
+    presetId: "command_economy",
+    presetLabel: "Command Economy",
+    compareLabel: "Uniform",
+    simView: { presetId: "command_economy", stateOverrideCount: 3, federalismScenarioId: "ca_tx_fl" },
+  });
+  assert.ok(
+    cmdFedSplit.description.startsWith("Year 2035 \u00b7 Command Economy + Three-State Contrast vs Uniform \u2014 "),
+    `Command + ca_tx_fl split legend must compose both regimes, got: "${cmdFedSplit.description}"`,
+  );
+
+  // Already-composed presetLabel from session.js must never double-compose
+  const precomposedSplit = buildSimLens("sim-growth", BASELINE, snap10, 11, {
+    year: 2035,
+    presetId: "command_economy",
+    presetLabel: "Command Economy + Three-State Contrast (CA \u2191 / TX\u00b7FL \u2193)",
+    compareLabel: "Uniform",
+    simView: { presetId: "command_economy", stateOverrideCount: 3, federalismScenarioId: "ca_tx_fl" },
+  });
+  assert.ok(
+    precomposedSplit.description.startsWith("Year 2035 \u00b7 Command Economy + Three-State Contrast vs Uniform \u2014 "),
+    `pre-composed label must not double-compose, got: "${precomposedSplit.description}"`,
+  );
+
+  const mirrorSplit = buildSimLens("sim-migration", BASELINE, snap10, 12, {
+    year: 2035,
+    presetId: "status_quo",
+    presetLabel: "Status Quo 2025",
+    compareLabel: "Uniform",
+    simView: { presetId: "status_quo", stateOverrideCount: 3, federalismScenarioId: "ca_tx_fl_mirror" },
+  });
+  assert.ok(
+    mirrorSplit.description.startsWith("Year 2035 \u00b7 Three-State Mirror vs Uniform \u2014 "),
+    `mirror split legend must label Three-State Mirror, got: "${mirrorSplit.description}"`,
+  );
+});
+
+test("v0.5 mapCues.js sim-state-override layer registers at z:52 (minRpx:0), draws strictly on overridden states, isolates Split View halves, and avoids city banner collisions", () => {
+  const registered = [];
+  const ov = FEDERALISM_SCENARIOS.ca_tx_fl.overrides;
+  const simViewA = { rev: 5, fedSig: "310FLTX_930CA", stateOverrides: ov };
+  const simViewUniformB = { rev: 5, fedSig: "", stateOverrides: {} };
+
+  const app = {
+    w: PREPARED_WORLD,
+    data: { cities: DATA.cities },
+    state: {
+      cities: DATA.cities,
+      simView: simViewA,
+      compare: { x: 640, simView: simViewUniformB },
+    },
+    registerStaticLayer(layer) {
+      registered.push(layer);
+      return () => {
+        const i = registered.indexOf(layer);
+        if (i >= 0) registered.splice(i, 1);
+      };
+    },
+  };
+
+  const unregister = registerMapCues(app);
+  assert.equal(registered.length, 5, "registerMapCues registers all 5 static layers incl. sim-state-override");
+  const layer = registered.find((l) => l.id === STATE_OVERRIDE_LAYER_ID);
+  assert.ok(layer, "sim-state-override layer must be registered");
+  assert.equal(layer.z, STATE_OVERRIDE_LAYER_Z);
+  assert.equal(layer.z, 52);
+  assert.equal(layer.minRpx, 0);
+  assert.equal(layer.visible(), true);
+
+  // sig() tracks fedSig changes so static cache invalidates when overrides change
+  const sig1 = layer.sig();
+  app.state.simView = { rev: 5, fedSig: "620CA", stateOverrides: { CA: { taxDelta: 0, housing: "by_right_abundance", labour: null } } };
+  assert.notEqual(layer.sig(), sig1, "sig() must change when fedSig changes");
+  app.state.simView = simViewA;
+
+  // Compact pill formatter checks
+  assert.equal(formatStateOverridePill("CA", { taxDelta: 0.04, housing: "rent_freeze_alloc", labour: "rigid_mandates" }), "CA \u00b7 +4pp RF JP");
+  assert.equal(formatStateOverridePill("TX", { taxDelta: -0.03, housing: null, labour: null }), "TX \u00b7 \u22123pp");
+  assert.equal(formatStateOverridePill("FL", { taxDelta: 0, housing: "by_right_abundance", labour: null }), "FL \u00b7 By-Right");
+  assert.equal(formatStateOverridePill("NY", { taxDelta: 0, housing: null, labour: null }), "");
+
+  const vp = { x0: 0, y0: 0, x1: PREPARED_WORLD.raw.width, y1: PREPARED_WORLD.raw.height, s: 0.35, dpr: 1 };
+  const makeDrawOpts = (simView) => ({
+    Rpx: PREPARED_WORLD.grid.R * vp.s,
+    s: vp.s,
+    dpr: 1,
+    simView,
+    screen() {},
+    world() {},
+    toScreen(x, y) { return [(x - vp.x0) * vp.s, (y - vp.y0) * vp.s]; },
+  });
+  const makeRichCtx = () => {
+    const ctx = makeMockCtx();
+    ctx.font = "";
+    ctx.textAlign = "";
+    ctx.textBaseline = "";
+    ctx.arcTo = (...args) => ctx.calls.push({ name: "arcTo", args });
+    ctx.fillText = (...args) => ctx.calls.push({ name: "fillText", args });
+    ctx.measureText = (txt) => ({ width: String(txt).length * 5.6 });
+    return ctx;
+  };
+
+  // 1. A-side with CA/TX/FL overrides draws violet inner bands, dark casings, violet strokes, and state pills (works with Path2D stub AND without)
+  const prevPath2D = globalThis.Path2D;
+  try {
+    globalThis.Path2D = class MockPath2D {
+      moveTo() {}
+      lineTo() {}
+      closePath() {}
+    };
+    const ctxA = makeRichCtx();
+    layer.draw(ctxA, vp, PREPARED_WORLD, makeDrawOpts(simViewA));
+    const strokesA = ctxA.calls.filter((c) => c.name === "stroke");
+    const fillsA = ctxA.calls.filter((c) => c.name === "fill");
+    const textsA = ctxA.calls.filter((c) => c.name === "fillText").map((c) => c.args[0]);
+    assert.ok(strokesA.length >= 6, `expected >= 6 strokes (casing + violet per state) for 3 overridden states, got ${strokesA.length}`);
+    assert.ok(fillsA.length >= 3, `expected >= 3 violet inner band fills, got ${fillsA.length}`);
+    assert.equal(ctxA.strokeStyle, STATE_OVERRIDE_COLOR);
+    assert.ok(textsA.some((t) => t.startsWith("CA \u00b7")), `expected CA pill label, got ${JSON.stringify(textsA)}`);
+    assert.ok(textsA.some((t) => t.startsWith("TX \u00b7")), `expected TX pill label, got ${JSON.stringify(textsA)}`);
+    assert.ok(!textsA.some((t) => t.startsWith("OH \u00b7")), "non-overridden states must never receive override pills");
+
+    // 2. Split View B-side (Uniform, empty overrides): strictly 0 canvas calls!
+    const ctxB = makeRichCtx();
+    layer.draw(ctxB, vp, PREPARED_WORLD, makeDrawOpts(simViewUniformB));
+    assert.equal(ctxB.calls.length, 0, "Uniform B-side in Split View must perform 0 canvas calls");
+  } finally {
+    globalThis.Path2D = prevPath2D;
+  }
+
+  // 3. Works cleanly without Path2D (headless fallback using w.bands)
+  const ctxNoPath = makeRichCtx();
+  layer.draw(ctxNoPath, vp, PREPARED_WORLD, makeDrawOpts(simViewA));
+  assert.ok(ctxNoPath.calls.filter((c) => c.name === "stroke").length >= 6);
+
+  // 4. Wave 3C (tooling-ops N1): At tight national zoom (s=0.22) and share-card zoom (s=0.25),
+  // state override pills NEVER overlap visible city banners (and suppress cleanly when boxed in),
+  // while z=52 violet state outlines & inner bands ALWAYS render!
+  for (const zoomS of [0.22, 0.25, 0.30]) {
+    const natVp = { x0: 0, y0: 0, x1: PREPARED_WORLD.raw.width, y1: PREPARED_WORLD.raw.height, s: zoomS, dpr: 1 };
+    const toScreen = (x, y) => [(x - natVp.x0) * zoomS, (y - natVp.y0) * zoomS];
+    const natOpts = {
+      Rpx: PREPARED_WORLD.grid.R * zoomS,
+      s: zoomS,
+      dpr: 1,
+      simView: simViewA,
+      screen() {},
+      world() {},
+      toScreen,
+    };
+    const ctxNat = makeRichCtx();
+    layer.draw(ctxNat, natVp, PREPARED_WORLD, natOpts);
+
+    // Outlines & inner fills always render for all 3 states regardless of pill suppression
+    assert.ok(ctxNat.calls.filter((c) => c.name === "stroke").length >= 6, `s=${zoomS}: violet borders must always draw`);
+    assert.ok(ctxNat.calls.filter((c) => c.name === "fill").length >= 3, `s=${zoomS}: violet inner bands must always draw`);
+
+    // Every rendered pill box must have zero overlap with predicted visible city banners
+    const banners = collectVisibleBannerRects(DATA.cities, PREPARED_WORLD, natVp, zoomS, natOpts.Rpx, toScreen, null);
+    assert.ok(banners.length >= 15, `s=${zoomS}: expected visible national banners`);
+    const pillTexts = ctxNat.calls.filter((c) => c.name === "fillText");
+    for (const call of pillTexts) {
+      const [txt, cx, cyPlus] = call.args;
+      const cy = cyPlus - 0.5;
+      const tw = String(txt).length * 5.6 + 10;
+      const rect = { x0: cx - tw / 2, y0: cy - 7, x1: cx + tw / 2, y1: cy + 7 };
+      for (const b of banners) {
+        const overlaps = rect.x0 < b.x1 && rect.x1 > b.x0 && rect.y0 < b.y1 && rect.y1 > b.y0;
+        assert.equal(overlaps, false, `s=${zoomS}: pill "${txt}" must not overlap city banner`);
+      }
+    }
+  }
+
+  // 5. Explicit synthetic banner crowding around TX suppresses TX's text pill while keeping TX's z=52 outline visible
+  const txLabel = PREPARED_WORLD.stateLabels.find((l) => PREPARED_WORLD.raw.states[l.state]?.abbr === "TX");
+  assert.ok(txLabel, "TX state label must exist");
+  const blockerCities = [];
+  for (let gx = -2; gx <= 2; gx++) {
+    for (let gy = -2; gy <= 2; gy++) {
+      blockerCities.push({
+        id: `blk-${gx}-${gy}`,
+        name: "Metropolitan Center",
+        population: 5_000_000,
+        x: txLabel.x + gx * 120,
+        y: txLabel.y + gy * 80,
+      });
+    }
+  }
+  const origCities = app.state.cities;
+  app.state.cities = blockerCities;
+  try {
+    const ctxCrowded = makeRichCtx();
+    const txOnlyView = { rev: 6, fedSig: "310TX", stateOverrides: { TX: { taxDelta: -0.03, housing: "by_right_abundance", labour: null } } };
+    layer.draw(ctxCrowded, vp, PREPARED_WORLD, makeDrawOpts(txOnlyView));
+    const txTexts = ctxCrowded.calls.filter((c) => c.name === "fillText").map((c) => c.args[0]);
+    assert.equal(txTexts.length, 0, `crowded city banners must suppress TX pill, got ${JSON.stringify(txTexts)}`);
+    assert.ok(ctxCrowded.calls.filter((c) => c.name === "stroke").length >= 2, "TX violet border must still draw when pill is suppressed");
+    assert.ok(ctxCrowded.calls.filter((c) => c.name === "fill").length >= 1, "TX violet inner band must still draw when pill is suppressed");
+  } finally {
+    app.state.cities = origCities;
+  }
+
+  // 6. Clean unregister removes all 5 layers
+  unregister();
+  assert.equal(registered.length, 0);
+});
+
+test("v0.5 splitView.js toggles 'Uniform (No Overrides)' option strictly when A-side has state overrides and keeps A-side plaque concise", () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const body = makeMockElement("body");
+  globalThis.document = {
+    body,
+    createElement: (tag) => makeMockElement(tag),
+  };
+  globalThis.window = {
+    innerWidth: 1000,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    assert.equal(UNIFORM_COMPARE_LABEL, "Uniform (No Overrides)");
+    assert.equal(formatSplitPlaqueLabel("Three-State Contrast (CA \u2191 / TX\u00b7FL \u2193)"), "Three-State Contrast");
+    assert.equal(formatSplitPlaqueLabel("Three-State Mirror (TX\u00b7FL \u2191 / CA \u2193)"), "Three-State Mirror");
+    assert.equal(
+      formatSplitPlaqueLabel("Command Economy + Three-State Contrast (CA \u2191 / TX\u00b7FL \u2193)", {
+        presetId: "command_economy",
+        stateOverrideCount: 3,
+        federalismScenarioId: "ca_tx_fl",
+      }),
+      "Command + CA \u00b7 TX \u00b7 FL",
+    );
+    assert.equal(
+      formatSplitPlaqueLabel("Status Quo 2025", {
+        presetId: "status_quo",
+        stateOverrideCount: 3,
+        federalismScenarioId: "ca_tx_fl",
+      }),
+      "Three-State Contrast",
+    );
+
+    const app = {
+      w: PREPARED_WORLD,
+      cam: { w: 1000, h: 700 },
+      state: {
+        simView: { rev: 1, presetId: "status_quo", presetLabel: "Status Quo 2025", stateOverrideCount: 0, stateOverrides: {} },
+        compare: null,
+      },
+      requestDraw() {},
+      invalidate() {},
+      emit() {},
+      on() { return () => {}; },
+    };
+
+    const changedB = [];
+    const sv = createSplitView(app, { onChangeB: (id) => changedB.push(id) });
+    const selectB = sv.el.querySelector("[data-split-select-b]");
+    const labelA = sv.el.querySelector("[data-split-label-a]");
+    assert.equal(selectB.style.maxWidth, "200px", "selectB maxWidth widened so 'Uniform (No Overrides)' never clips");
+
+    // 1. Open with hasOverrides: false -> "uniform" option must be absent!
+    sv.open({
+      simViewB: { rev: 1, presetId: "free_market", presetLabel: "Free Market" },
+      lensB: null,
+      labelA: "Status Quo 2025",
+      labelB: "Free Market",
+      presetIdB: "free_market",
+      hasOverrides: false,
+    });
+    assert.equal(selectB.querySelector('option[data-uniform="1"]'), null, "uniform option must stay hidden when A has no overrides");
+    assert.equal(selectB.value, "free_market");
+
+    // 2. Update with hasOverrides: true and presetIdB: "uniform" -> option appears with exact label and concise A-side plaque
+    app.state.simView = {
+      rev: 2,
+      presetId: "status_quo",
+      presetLabel: "Status Quo 2025",
+      stateOverrideCount: 3,
+      federalismScenarioId: "ca_tx_fl",
+      stateOverrides: FEDERALISM_SCENARIOS.ca_tx_fl.overrides,
+    };
+    sv.update({
+      simViewB: { rev: 2, presetId: UNIFORM_COMPARE_ID, presetLabel: UNIFORM_COMPARE_LABEL },
+      lensB: null,
+      labelA: FEDERALISM_SCENARIOS.ca_tx_fl.label,
+      labelB: UNIFORM_COMPARE_LABEL,
+      presetIdB: UNIFORM_COMPARE_ID,
+      hasOverrides: true,
+    });
+    assert.equal(labelA.textContent, "Three-State Contrast", "A-side plaque strips verbose state list so it never truncates with '...'");
+    const uniformOpt = selectB.querySelector('option[data-uniform="1"]');
+    assert.ok(uniformOpt, "uniform option must appear when A has overrides");
+    assert.equal(uniformOpt.value, "uniform");
+    assert.equal(uniformOpt.textContent, "Uniform (No Overrides)");
+    assert.equal(selectB.querySelector('option[data-custom="1"]'), null, "uniform must not create a duplicate custom option");
+    assert.equal(selectB.value, "uniform");
+    assert.equal(sv.getPresetB(), "uniform");
+    assert.equal(app.state.compare.presetId, "uniform");
+
+    // Selecting "uniform" from dropdown triggers onChangeB("uniform")
+    selectB.value = "free_market";
+    selectB.dispatchEvent({ type: "change" });
+    selectB.value = "uniform";
+    selectB.dispatchEvent({ type: "change" });
+    assert.deepEqual(changedB, ["free_market", "uniform"]);
+    assert.equal(app.state.compare.label, "Uniform (No Overrides)");
+
+    // Composed Command Economy + Three-State Contrast stays concise in plaque A while preserving full title tooltip
+    app.state.simView = {
+      rev: 3,
+      presetId: "command_economy",
+      presetLabel: "Command Economy",
+      stateOverrideCount: 3,
+      federalismScenarioId: "ca_tx_fl",
+      stateOverrides: FEDERALISM_SCENARIOS.ca_tx_fl.overrides,
+    };
+    const fullComposed = `Command Economy + ${FEDERALISM_SCENARIOS.ca_tx_fl.label}`;
+    sv.update({
+      simViewB: { rev: 3, presetId: UNIFORM_COMPARE_ID, presetLabel: UNIFORM_COMPARE_LABEL },
+      lensB: null,
+      labelA: fullComposed,
+      labelB: UNIFORM_COMPARE_LABEL,
+      presetIdB: UNIFORM_COMPARE_ID,
+      hasOverrides: true,
+    });
+    assert.equal(labelA.textContent, "Command + CA \u00b7 TX \u00b7 FL");
+    assert.equal(labelA.getAttribute("title"), fullComposed);
+
+    // 3. Clearing overrides (hasOverrides: false) removes "uniform" option cleanly
+    app.state.simView = { rev: 4, presetId: "status_quo", presetLabel: "Status Quo 2025", stateOverrideCount: 0, stateOverrides: {} };
+    sv.update({
+      simViewB: { rev: 4, presetId: "status_quo", presetLabel: "Status Quo 2025" },
+      lensB: null,
+      labelA: "Status Quo 2025",
+      labelB: "Status Quo 2025",
+      presetIdB: "status_quo",
+      hasOverrides: false,
+    });
+    assert.equal(selectB.querySelector('option[data-uniform="1"]'), null, "uniform option must disappear when overrides are cleared");
+    assert.equal(selectB.value, "status_quo");
+
+    sv.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("v0.5 Wave 2D lenses.js, overlays.js, mapCues.js, splitView.js, and lenses_overlays.test.js use pure LF (0 CRLF)", () => {
   for (const rel of [
     "web/js/ext/econSim/lenses.js",
     "web/js/ext/econSim/overlays.js",
+    "web/js/ext/econSim/mapCues.js",
     "web/js/ext/econSim/splitView.js",
     "tests/js/lenses_overlays.test.js",
   ]) {

@@ -1,0 +1,147 @@
+/* USACiv Economic Simulator v0.5 — Scenario Lab HUD badges, active threshold event
+   card tags, and fixed-height onset event ticker styling (1440x900 & 1280x800).
+   Lazy-injected alongside econsim.css when simulation opens (zero Explore boot cost). */
+
+/* ---------- Row-1 Run-Constant Scenario Lab Badges (Shock & Federalism) ---------- */
+.es-lab-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 150px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.es-shock-badge {
+  background: rgba(240, 182, 90, 0.16);
+  border: 1px solid rgba(240, 182, 90, 0.68);
+  color: var(--es-warn);
+  box-shadow: 0 0 8px rgba(240, 182, 90, 0.14);
+}
+.es-shock-badge:hover {
+  background: rgba(240, 182, 90, 0.28);
+  border-color: #f8d289;
+  color: #fff2d6;
+}
+
+.es-fed-badge {
+  background: var(--es-violet-bg);
+  border: 1px solid var(--es-violet-border);
+  color: var(--es-violet);
+  box-shadow: 0 0 8px rgba(139, 92, 246, 0.18);
+}
+.es-fed-badge:hover {
+  background: rgba(139, 92, 246, 0.28);
+  border-color: #dfd0ff;
+  color: #efe6ff;
+}
+
+.es-v2-badge {
+  background: rgba(125, 194, 176, 0.14);
+  border-color: rgba(125, 194, 176, 0.52);
+  color: var(--es-pos);
+}
+
+/* ---------- External Shock Baseline Readout ---------- */
+.es-shock-base-tag {
+  display: inline-block;
+  max-width: 138px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--es-warn);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.es-shock-base-chip {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Metric Card Active Threshold Event Badges ---------- */
+.es-evt-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.es-evt-tag.danger {
+  background: rgba(194, 70, 61, 0.28);
+  border: 1px solid rgba(239, 116, 100, 0.82);
+  color: var(--es-danger);
+}
+
+.es-evt-tag.warn {
+  background: rgba(240, 182, 90, 0.2);
+  border: 1px solid rgba(240, 182, 90, 0.72);
+  color: var(--es-warn);
+}
+
+/* ---------- Threshold Event Onset Ticker Line (Slot 1 inside [data-report]) ---------- */
+.es-report-list li.es-event-onset {
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(194, 70, 61, 0.22), rgba(240, 182, 90, 0.08));
+  box-shadow: inset 2px 0 0 var(--es-danger);
+}
+
+.es-report-list li.es-event-onset .es-council-text {
+  color: #ffe8d6;
+  font-weight: 600;
+}
+
+.es-event-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4.5px;
+  border-radius: 3px;
+  background: rgba(194, 70, 61, 0.34);
+  border: 1px solid rgba(239, 116, 100, 0.8);
+  color: #ffd0c8;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  line-height: 14px;
+  text-transform: uppercase;
+}
+
+/* ---------- Responsive Tightening for 5 Lens Pills + Lab Chips at 1280x800 ---------- */
+@container (max-width: 1320px) {
+  .es-lens-pill {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+  .es-lab-badge {
+    max-width: 132px;
+    padding: 2px 6.5px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 1320px) {
+  .es-lens-pill {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+  .es-lab-badge {
+    max-width: 132px;
+    padding: 2px 6.5px;
+    font-size: 10px;
+  }
+}

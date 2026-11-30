@@ -8,7 +8,7 @@ import { buildBaseline } from "../../web/js/sim/baseline.js";
 import { run } from "../../web/js/sim/engine.js";
 import { projectTurn } from "../../web/js/sim/regional.js";
 import { getPresetPolicy } from "../../web/js/sim/presets.js";
-import { PARAMS_V2, PRESETS_V1_FROZEN } from "../../web/js/sim/params.js";
+import { PARAMS_V3, PRESETS_V1_FROZEN, PRESETS_V2_FROZEN } from "../../web/js/sim/params.js";
 import { encodeSimHash } from "../../web/js/sim/codec.js";
 import { SHAPLEY_PILLARS } from "../../web/js/sim/types.js";
 import { createEmitter, createHashState } from "../../web/js/app/api.js";
@@ -680,7 +680,7 @@ test("session.js full lifecycle: open, preset A/B, step to Year 10+, mid-run ref
     assert.equal(app.overlays.length, 1);
     assert.ok(app.overlays[0].z < 100 && app.overlays[0].snapshot === true);
     assert.equal(app.shareDecorators.length, 1);
-    assert.equal(session.getHashValue(), "2.sq.0");
+    assert.equal(session.getHashValue(), "3.sq.0");
 
     // Switch to Command Economy and step to Year 10
     session.applyPreset("command_economy");
@@ -691,7 +691,7 @@ test("session.js full lifecycle: open, preset A/B, step to Year 10+, mid-run ref
     assert.ok(session.rev > revBeforeStep);
     assert.ok(app.state.simView.national.shortage > 0.15, "Command Economy Year 10 must produce shortages");
     assert.ok(turnEl.innerHTML.includes("2035") && turnEl.innerHTML.includes("Command Economy"));
-    assert.equal(session.getHashValue(), "2.cm.10");
+    assert.equal(session.getHashValue(), "3.cm.10");
 
     // Verify fail-closed share card decorator claims simulated views with non-Karpathy branding
     const shareInfo = app.composeShareInfo();
@@ -795,7 +795,7 @@ test("index.js does not fetch macro_baseline.json when #sim= is absent and regis
 
 test("index.js preserves pendingRaw #sim= across early hash writes and replays cold-loaded URL", async () => {
   const coldHash = encodeSimHash({ presetId: "nordic_model", turn: 10, lens: "shortage" });
-  assert.equal(coldHash, "2.nd.10.sh");
+  assert.equal(coldHash, "3.nd.10.sh");
 
   await withMockEnv({ initialHash: `#sim=${coldHash}` }, async ({ doc, loc, fetchCalls }) => {
     const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
@@ -909,7 +909,7 @@ test("v0.2 end-to-end: cumulative zero-sum migration, live city/state micro, laz
     const session = createSimSession(app);
 
     await session.open();
-    assert.equal(app.staticLayers.length, 4, "mapCues must register 4 static layers on open");
+    assert.equal(app.staticLayers.length, 5, "mapCues must register 5 static layers (incl. sim-state-override) on open");
 
     // 1. Step Nordic Model to Year 10 -> cumulative zero-sum migration & live cityMicro/stateMicro without mutating app.data
     session.applyPreset("nordic_model");
@@ -999,7 +999,7 @@ test("v0.2 end-to-end: cumulative zero-sum migration, live city/state micro, laz
     session.resetRules();
     assert.equal(session.rulesCount, 0);
     assert.equal(session.rulesSig, "");
-    assert.equal(app.state.simView.params.soe_quad.value, PARAMS_V2.soe_quad.value);
+    assert.equal(app.state.simView.params.soe_quad.value, PARAMS_V3.soe_quad.value);
     assert.equal(session.hud.el.querySelector("[data-rules-badge]").hidden, true);
     assert.ok(!session.getHashValue().includes("!"));
 
@@ -1099,20 +1099,26 @@ test("v0.2 end-to-end: cold-load #sim=2.cm.10.gr!sq9*fm AND legacy #sim=1.nd.10 
     assert.equal(s.rulesSig, "sq9");
     assert.equal(s.params.soe_quad.value, 0.30);
     assert.equal(s.isV1Legacy, false);
+    assert.equal(s.isV2Legacy, true);
     assert.equal(s.isSplitOpen, true);
-    assert.equal(app.state.compare.presetId, "free_market");
+    // B3(b): v2 legacy split link builds B from PRESETS_V2_FROZEN.free_market (housing: status_quo_zoning -> presetId "custom") with "(v0.2)" label
+    assert.equal(app.state.compare.presetId, "custom");
+    assert.deepEqual(app.state.compare.simView.policy, PRESETS_V2_FROZEN.free_market);
+    assert.match(app.state.compare.label, /\(v0\.2\)/);
     assert.equal(app.state.compare.simView.turn, 10);
     assert.equal(s.hud.el.querySelector("[data-rules-badge]").hidden, false);
     assert.equal(s.hud.el.querySelector("[data-v1-badge]").hidden, true);
+    assert.equal(s.hud.el.querySelector("[data-v2-badge]").hidden, false);
     assert.equal(s.hud.el.querySelectorAll(".es-card-b-sub").length, 6);
     assert.ok(doc.getElementById("econsim-drawer-css"), "lazy-injected econsim-drawer.css on session load");
     assert.ok(doc.getElementById("econsim-place-css"), "lazy-injected econsim-place.css on session load");
+    assert.ok(doc.getElementById("econsim-lab-css"), "lazy-injected econsim-lab-css on session load");
 
     api.close();
     app.hash.flush();
   });
 
-  // 2. Cold-load legacy v1 link #sim=1.nd.10 -> PRESETS_V1_FROZEN.nordic_model + isV1Legacy badge
+  // 2. Cold-load legacy v1 link #sim=1.nd.10 -> PRESETS_V1_FROZEN.nordic_model + isV1Legacy badge; B3(a) clears legacy flags on edit
   await withMockEnv({ initialHash: "#sim=1.nd.10" }, async () => {
     const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
     const app = createMockApp({ exploreLens, useRealHash: true });
@@ -1131,18 +1137,19 @@ test("v0.2 end-to-end: cold-load #sim=2.cm.10.gr!sq9*fm AND legacy #sim=1.nd.10 
     assert.equal(app.state.simView.policy.labour, "flexible_market", "v1 nordic link must replay with neutral flexible_market");
     const v1Chip = s.hud.el.querySelector("[data-v1-badge]");
     assert.equal(v1Chip.hidden, false);
-    assert.match(v1Chip.getAttribute("title"), /v1 link.*PARAMS_V2/);
+    assert.match(v1Chip.getAttribute("title"), /v1 link.*PARAMS_V3/);
     const v1ShareBefore = app.composeShareInfo();
-    assert.match(v1ShareBefore.badge, /v1 link/, "B2: plain v1 replay stamps v1 link on Share Card badge");
+    assert.match(v1ShareBefore.badge, /v1 link/, "plain v1 replay stamps v1 link on Share Card badge");
 
-    // B2 regression: applying custom dial rules after a legacy #sim=1.… replay preserves isV1Legacy === true & v1 link badge!
+    // B3(a): applying custom dial rules clears isV1Legacy & re-detects presetId ("custom") consistently across all edits
     s.applyRules({ soe_quad: 0.24 });
-    assert.equal(s.isV1Legacy, true, "B2: applyRules must preserve isV1Legacy on v1 frozen schedules");
-    assert.equal(app.state.simView.isV1Legacy, true);
-    assert.equal(s.hud.el.querySelector("[data-v1-badge]").hidden, false);
+    assert.equal(s.isV1Legacy, false, "B3(a): applyRules clears isV1Legacy");
+    assert.equal(s.presetId, "custom", "B3(a): re-detects frozen v1 schedule as custom under v3 presets");
+    assert.equal(app.state.simView.isV1Legacy, false);
+    assert.equal(s.hud.el.querySelector("[data-v1-badge]").hidden, true);
     assert.equal(s.hud.el.querySelector("[data-rules-badge]").textContent, "Custom Rules (1)");
     const v1ShareAfter = app.composeShareInfo();
-    assert.match(v1ShareAfter.badge, /v1 link/, "B2: v1 replay + custom rules must still stamp v1 link on Share Card badge");
+    assert.ok(!/v1 link/.test(v1ShareAfter.badge), "B3(a): v1 link badge cleared after user rule mutation");
     assert.match(v1ShareAfter.badge, /Custom Rules \(1\)/);
 
     api.close();
@@ -1207,7 +1214,365 @@ test("v0.2 end-to-end: sim & sim:play events, Council emblem -> Advisor click, s
 });
 
 // ---------------------------------------------------------------------------
-// 6. Extension registry & pure LF hygiene across all v0.2 EconSim files
+// 6. v0.5 End-to-End Integration: Federalism, External Shocks, AK/HI & Legacy v2
+// ---------------------------------------------------------------------------
+test("v0.5 end-to-end: Federalism (ca_tx_fl & mirror), state_fiscal_squeeze, pure-Fed Shapley, B4 cap, B5 labels, Uniform Split View (*u) & S9 hydrate", async () => {
+  let replayHash = null;
+  let refCaGdpVsSq = null;
+  let refTxGdpVsSq = null;
+  let refFlGdpVsSq = null;
+
+  await withMockEnv({}, async ({ turnEl }) => {
+    const exploreLens = { id: "income", name: "Median Income", format: "usd", domain: [35000, 120000] };
+    const app = createMockApp({ exploreLens });
+    const session = createSimSession(app);
+
+    await session.open();
+
+    // Carbon B1 / Fable B2 regression: uniform Status Quo Turn 0 & Turn 10 with real projectTurn() report 0 phantom overrides!
+    const sqReport0 = session.hud.el.querySelector("[data-report]").textContent;
+    assert.ok(!/overrid/i.test(sqReport0), `uniform SQ T0 council must not claim phantom overrides: ${sqReport0}`);
+    assert.ok(sqReport0.includes("zero shortages"), `uniform SQ T0 council must show baseline briefing: ${sqReport0}`);
+    session.setTurn(10);
+    const sqReport10 = session.hud.el.querySelector("[data-report]").textContent;
+    assert.ok(sqReport10.includes("Year 2035 Status Quo"), `uniform SQ T10 council must show SQ briefing: ${sqReport10}`);
+    assert.ok(sqReport10.includes("counterfactual benchmark"), `uniform SQ T10 council must show counterfactual line: ${sqReport10}`);
+
+    // Symmetric ca_tx_fl (310FLTX_930CA): CA outflow/drag + state_fiscal_squeeze@Y8, TX/FL inflow/gain
+    session.applyFederalismScenario("ca_tx_fl");
+
+    assert.equal(session.presetId, "status_quo");
+    assert.equal(session.stateOverrideCount, 3);
+    assert.equal(session.federalismScenarioId, "ca_tx_fl");
+    assert.equal(session.fedSig, "310FLTX_930CA");
+
+    const sv = app.state.simView;
+    assert.equal(sv.fedSig, "310FLTX_930CA");
+    assert.equal(sv.shockSig, "");
+    assert.equal(sv.stateOverrideCount, 3);
+
+    const reg = session.getState().regional;
+    const byAbbr = Object.fromEntries(reg.states.map((s) => [s.abbr, s]));
+    const ca = byAbbr.CA;
+    const tx = byAbbr.TX;
+    const fl = byAbbr.FL;
+    assert.ok(ca.net_migration < 0 && ca.gdpVsSq < -0.05, `CA Y10 outflow/drag: mig=${ca.net_migration} gdp=${ca.gdpVsSq}`);
+    assert.ok(tx.net_migration > 0 && tx.gdpVsSq > 0.05, `TX Y10 inflow/gain: mig=${tx.net_migration} gdp=${tx.gdpVsSq}`);
+    assert.ok(fl.net_migration > 0 && fl.gdpVsSq > 0.05, `FL Y10 inflow/gain: mig=${fl.net_migration} gdp=${fl.gdpVsSq}`);
+    refCaGdpVsSq = ca.gdpVsSq;
+    refTxGdpVsSq = tx.gdpVsSq;
+    refFlGdpVsSq = fl.gdpVsSq;
+
+    // Deterministic state_fiscal_squeeze onset fired on CA at Year 8 (state-minus-national trigger, no muni bypass)
+    const evts = sv.events || [];
+    const caSqueeze = evts.find((e) => e.id === "state_fiscal_squeeze" && e.stateAbbr === "CA");
+    assert.ok(caSqueeze, `expected state_fiscal_squeeze on CA, got ${JSON.stringify(evts.map((e) => [e.id, e.stateAbbr]))}`);
+    assert.equal(caSqueeze.onsetTurn, 8, `expected state_fiscal_squeeze:CA@Y8, got Y${caSqueeze.onsetTurn}`);
+
+    // Pure Federalism on national SQ produces non-zero exact < 1e-12 Shapley (never short-circuits!)
+    const shap = session.requestShapley("gdpVsSq", { turn: 10 });
+    assert.equal(shap.isStatusQuo, false, "pure Federalism must not short-circuit Shapley");
+    assert.ok(Math.abs(shap.pillars.taxes.gdpVsSq) > 1e-5, `expected non-zero state taxes pillar: ${shap.pillars.taxes.gdpVsSq}`);
+    assert.ok(Math.abs(shap.pillars.civics.gdpVsSq) > 1e-5, `expected non-zero state civics pillar: ${shap.pillars.civics.gdpVsSq}`);
+    assert.equal(shap.pillars.spending.gdpVsSq, 0);
+    assert.equal(shap.pillars.trade.gdpVsSq, 0);
+    for (const metric of ["gdpVsSq", "todayMedVsSq", "todayQ1VsSq", "tomorrowVsSq"]) {
+      const sum = SHAPLEY_PILLARS.reduce((acc, p) => acc + shap.pillars[p][metric], 0);
+      assert.ok(Math.abs(sum - shap.totals[metric]) < 1e-12, `Fed Shapley ${metric} residual=${sum - shap.totals[metric]}`);
+    }
+
+    // Net Migration lens + Split View B="uniform" (*u)
+    assert.equal(session.setLensId("sim-migration"), true);
+    assert.equal(app.state.lens.id, "sim-migration");
+    assert.equal(session.openSplitView("uniform"), true);
+    assert.equal(session.isSplitOpen, true);
+    assert.equal(app.state.compare.presetId, "uniform");
+    assert.equal(app.state.compare.simView.stateOverrideCount, 0);
+    assert.equal(app.state.compare.simView.fedSig, "");
+
+    replayHash = session.getHashValue();
+    assert.equal(replayHash, "3.sq.10.mg_310FLTX_930CA*u");
+
+    // Share card passes fail-closed provenance with Scenario Lab badge
+    const cmpShare = app.composeShareInfo();
+    assert.equal(cmpShare.simClaimed, true);
+    assert.equal(cmpShare.compareClaimed, true);
+    assert.match(cmpShare.badge, /Scenario Lab/);
+
+    // B5: Command Economy + Three-State Contrast preserves BOTH national regime and federalism scenario in labels & Share Card
+    session.applyPreset("command_economy");
+    session.setTurn(10);
+    assert.ok(turnEl.innerHTML.includes("Command + CA") && turnEl.innerHTML.includes("vs Uniform"),
+      `B5 Split View topbar must compose short national + federalism vs Uniform: ${turnEl.innerHTML}`);
+    const b5Share = app.composeShareInfo();
+    assert.match(b5Share.subtitle, /Command Economy/, `B5 Split Share Card subtitle must preserve national regime: ${b5Share.subtitle}`);
+    assert.match(b5Share.subtitle, /Three-State Contrast/, `B5 Split Share Card subtitle must preserve federalism scenario: ${b5Share.subtitle}`);
+    assert.match(b5Share.fileName, /command_economy.*ca_tx_fl/, `B5 Split fileName must include both slugs: ${b5Share.fileName}`);
+
+    // Mirror symmetry E2E: ca_tx_fl_mirror (310CA_930FLTX) flips CA positive and TX/FL negative + state_fiscal_squeeze:FL@Y8, TX@Y9
+    session.closeSplitView();
+    assert.ok(turnEl.innerHTML.includes("Command Economy") && turnEl.innerHTML.includes("Three-State Contrast"),
+      `B5 single-view topbar must compose full national + federalism: ${turnEl.innerHTML}`);
+    const b5SingleShare = app.composeShareInfo();
+    assert.match(b5SingleShare.title, /Command Economy/, `B5 single Share Card title must preserve national regime: ${b5SingleShare.title}`);
+    assert.match(b5SingleShare.title, /Three-State Contrast/, `B5 single Share Card title must preserve federalism scenario: ${b5SingleShare.title}`);
+    assert.match(b5SingleShare.fileName, /command_economy.*ca_tx_fl/, `B5 single fileName must include both slugs: ${b5SingleShare.fileName}`);
+    session.applyPreset("status_quo");
+    session.setTurn(10);
+    session.applyFederalismScenario("ca_tx_fl_mirror");
+    assert.equal(session.federalismScenarioId, "ca_tx_fl_mirror");
+    assert.equal(session.fedSig, "310CA_930FLTX");
+    const mByAbbr = Object.fromEntries(session.getState().regional.states.map((s) => [s.abbr, s]));
+    assert.ok(mByAbbr.CA.net_migration > 0 && mByAbbr.CA.gdpVsSq > 0.05,
+      `Mirror CA must flip positive: mig=${mByAbbr.CA.net_migration} gdp=${mByAbbr.CA.gdpVsSq}`);
+    assert.ok(mByAbbr.TX.net_migration < 0 && mByAbbr.TX.gdpVsSq < -0.05,
+      `Mirror TX must flip negative: mig=${mByAbbr.TX.net_migration} gdp=${mByAbbr.TX.gdpVsSq}`);
+    assert.ok(mByAbbr.FL.net_migration < 0 && mByAbbr.FL.gdpVsSq < -0.05,
+      `Mirror FL must flip negative: mig=${mByAbbr.FL.net_migration} gdp=${mByAbbr.FL.gdpVsSq}`);
+    const mirrorEvts = app.state.simView.events || [];
+    const flSqueeze = mirrorEvts.find((e) => e.id === "state_fiscal_squeeze" && e.stateAbbr === "FL");
+    const txSqueeze = mirrorEvts.find((e) => e.id === "state_fiscal_squeeze" && e.stateAbbr === "TX");
+    assert.ok(flSqueeze && flSqueeze.onsetTurn === 8, `expected state_fiscal_squeeze:FL@Y8, got ${JSON.stringify(flSqueeze)}`);
+    assert.ok(txSqueeze && txSqueeze.onsetTurn === 9, `expected state_fiscal_squeeze:TX@Y9, got ${JSON.stringify(txSqueeze)}`);
+
+    // B4: attempting a 9th distinct state policy package rejects cleanly with a toast and preserves valid #sim=
+    session.clearStateOverrides();
+    const eightStates = ["AL", "AZ", "CA", "CO", "FL", "GA", "IL", "NY"];
+    const deltas = [-0.06, -0.05, -0.04, -0.03, -0.02, -0.01, 0.01, 0.02];
+    for (let i = 0; i < eightStates.length; i++) {
+      session.setStateOverride(eightStates[i], { taxDelta: deltas[i], housing: null, labour: null });
+    }
+    assert.equal(session.stateOverrideCount, 8);
+    const hashAt8 = session.getHashValue();
+    assert.ok(hashAt8 && hashAt8.startsWith("3.sq."), `8 distinct groups must encode cleanly: ${hashAt8}`);
+    const toastCountBefore = app.toasts.length;
+    const res9 = session.setStateOverride("TX", { taxDelta: 0.03, housing: null, labour: null });
+    assert.equal(res9, null, "B4: 9th distinct state policy group must be rejected");
+    assert.equal(session.stateOverrideCount, 8, "B4: stateOverrideCount must remain 8");
+    assert.equal(session.getHashValue(), hashAt8, "B4: valid #sim= hash preserved after 9th-group rejection");
+    assert.ok(app.toasts.length > toastCountBefore && /8 distinct state policy packages/i.test(app.toasts[app.toasts.length - 1]),
+      `B4: expected cap toast, got ${JSON.stringify(app.toasts)}`);
+
+    session.close();
+  });
+
+  // Cold-load replay of #sim=3.sq.10.mg_310FLTX_930CA*u restores exact Federalism state, Uniform Split View, and preserves sim-migration (S9)
+  await withMockEnv({ initialHash: `#sim=${replayHash}` }, async () => {
+    const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
+    const app = createMockApp({ exploreLens, useRealHash: true });
+    const api = installEconSim(app);
+
+    for (let i = 0; i < 40 && !api.isOpen; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.equal(api.isOpen, true);
+    const s = api.session;
+    assert.equal(s.turn, 10);
+    assert.equal(s.lensId, "sim-migration", "S9: explicit sim-migration lens must be preserved on *u hydrate");
+    assert.equal(s.federalismScenarioId, "ca_tx_fl");
+    assert.equal(s.stateOverrideCount, 3);
+    assert.equal(s.isSplitOpen, true);
+    assert.equal(app.state.compare.presetId, "uniform");
+    assert.equal(s.getHashValue(), replayHash);
+
+    const byAbbr = Object.fromEntries(s.getState().regional.states.map((st) => [st.abbr, st]));
+    assert.ok(Math.abs(byAbbr.CA.gdpVsSq - refCaGdpVsSq) < 1e-12);
+    assert.ok(Math.abs(byAbbr.TX.gdpVsSq - refTxGdpVsSq) < 1e-12);
+    assert.ok(Math.abs(byAbbr.FL.gdpVsSq - refFlGdpVsSq) < 1e-12);
+
+    api.close();
+    app.hash.flush();
+  });
+
+  // S9: cold-load #sim=3.sq.10.pr_310FLTX_930CA*u upgrades flat sim-prosperity -> sim-growth on SQ + Uniform Split View
+  await withMockEnv({ initialHash: "#sim=3.sq.10.pr_310FLTX_930CA*u" }, async () => {
+    const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
+    const app = createMockApp({ exploreLens, useRealHash: true });
+    const api = installEconSim(app);
+
+    for (let i = 0; i < 40 && !api.isOpen; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.equal(api.isOpen, true);
+    assert.equal(api.session.isSplitOpen, true);
+    assert.equal(app.state.compare.presetId, "uniform");
+    assert.equal(api.session.lensId, "sim-growth", "S9: SQ + Uniform *u hydrate must upgrade sim-prosperity -> sim-growth");
+
+    api.close();
+    app.hash.flush();
+  });
+});
+
+test("v0.5 end-to-end: External Shocks (energy_shock + ai_boom), AK/HI split & override rejection, and legacy #sim=2.cm.10 v2 link replay", async () => {
+  let shockHash = null;
+  let refEnergyGdp = null;
+
+  await withMockEnv({}, async () => {
+    const exploreLens = { id: "income", name: "Median Income", format: "usd", domain: [35000, 120000] };
+    const app = createMockApp({ exploreLens });
+    const session = createSimSession(app);
+
+    await session.open();
+
+    // 1. AK/HI off-map display split conservation + strict rejection of AK/HI state overrides
+    session.setTurn(5);
+    const reg5 = session.getState().regional;
+    const akHiSplit = app.state.simView.akHiSplit;
+    assert.ok(akHiSplit && akHiSplit.AK && akHiSplit.HI, "simView exposes display-only akHiSplit");
+    assert.ok(
+      Math.abs(akHiSplit.AK.population + akHiSplit.HI.population - reg5.akHi.population) < 1e-6,
+      "AK + HI population must conserve AK_HI unit",
+    );
+    session.setStateOverride("AK", { taxDelta: 0.04, housing: "rent_freeze_alloc", labour: null });
+    session.setStateOverride("HI", { taxDelta: -0.03, housing: "by_right_abundance", labour: null });
+    assert.equal(session.stateOverrideCount, 0, "off-map AK/HI overrides must be strictly rejected");
+    assert.equal(session.fedSig, "");
+
+    // 2. External Shock: energy_shock (Y2) -> same-shock labels, sqNoShockTurn baseline delta, HUD chip & hash
+    session.applyPreset("nordic_model");
+    session.setTurn(3);
+    session.setShock({ id: "energy_shock", onset: 2 });
+    assert.equal(session.shock.id, "energy_shock");
+    assert.equal(session.shockSig, "en2");
+    assert.equal(app.state.simView.shockSig, "en2");
+    assert.equal(session.hud.el.querySelector("[data-shock-badge]").hidden, false);
+    assert.ok(session.hud.el.querySelector("[data-shock-baseline]"), "HUD renders Shock on baseline readout");
+    assert.match(session.hud.el.querySelector('[data-card="today"]').textContent, /\(same shock\)/);
+
+    const energySnap = session.getState();
+    assert.ok(energySnap.sqNoShockTurn, "session.getState() exposes sqNoShockTurn baseline");
+    assert.ok(
+      energySnap.sqTurnState.gdpHat < energySnap.sqNoShockTurn.gdpHat - 0.005,
+      `energy_shock must depress SQ baseline vs no-shock SQ: ${energySnap.sqTurnState.gdpHat} vs ${energySnap.sqNoShockTurn.gdpHat}`,
+    );
+
+    shockHash = session.getHashValue();
+    assert.ok(shockHash.includes("-en2"), `expected -en2 shock token in ${shockHash}`);
+    refEnergyGdp = app.state.simView.national.gdp;
+
+    // Switch to ai_boom + free_market at Turn 10 -> positive GDP vs same-shock SQ & positive shock baseline boost
+    session.applyPreset("free_market");
+    session.setTurn(10);
+    session.setShock({ id: "ai_boom", onset: 2 });
+    assert.equal(session.shockSig, "ai2");
+    const aiSnap = session.getState();
+    assert.ok(
+      aiSnap.sqTurnState.gdpHat > aiSnap.sqNoShockTurn.gdpHat + 0.005,
+      `ai_boom must raise SQ baseline vs no-shock SQ: ${aiSnap.sqTurnState.gdpHat} vs ${aiSnap.sqNoShockTurn.gdpHat}`,
+    );
+    assert.ok(app.state.simView.national.gdpHat > app.state.simView.sqNational.gdpHat);
+
+    session.close();
+  });
+
+  // 3. Cold-load replay of #sim=3.…-en2 restores exact shock & GDP
+  await withMockEnv({ initialHash: `#sim=${shockHash}` }, async () => {
+    const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
+    const app = createMockApp({ exploreLens, useRealHash: true });
+    const api = installEconSim(app);
+
+    for (let i = 0; i < 40 && !api.isOpen; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.equal(api.isOpen, true);
+    assert.equal(api.session.shock.id, "energy_shock");
+    assert.equal(api.session.shockSig, "en2");
+    assert.equal(api.session.turn, 3);
+    assert.ok(Math.abs(app.state.simView.national.gdp - refEnergyGdp) < 1e-6);
+
+    api.close();
+    app.hash.flush();
+  });
+
+  // 4. Legacy #sim=2.cm.10 & #sim=2.nd.10*fm replay -> PRESETS_V2_FROZEN, B3(a) clearLegacyReplay on edits, B3(b) v2 Split B
+  await withMockEnv({ initialHash: "#sim=2.cm.10" }, async () => {
+    const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
+    const app = createMockApp({ exploreLens, useRealHash: true });
+    const api = installEconSim(app);
+
+    try {
+      for (let i = 0; i < 40 && !api.isOpen; i++) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(api.isOpen, true);
+      const s = api.session;
+      assert.equal(s.isV2Legacy, true);
+      assert.equal(s.isV1Legacy, false);
+      assert.equal(s.turn, 10);
+      assert.equal(s.presetId, "command_economy");
+      assert.deepEqual(app.state.simView.policy, PRESETS_V2_FROZEN.command_economy);
+      assert.equal(app.state.simView.policy.housing, "status_quo_zoning", "v2 link replays with frozen status_quo_zoning");
+      assert.equal(s.hud.el.querySelector("[data-v2-badge]").hidden, false, "v2 link badge visible");
+      assert.equal(s.hud.el.querySelector("[data-v1-badge]").hidden, true);
+      const v2Share = app.composeShareInfo();
+      assert.match(v2Share.badge, /v2 link/);
+
+      // B3(a): applyRules clears isV2Legacy & re-detects presetId ("custom") so frozen v0.2 schedule is never mislabeled as v3 preset
+      s.applyRules({ soe_quad: 0.24 });
+      assert.equal(s.isV2Legacy, false, "B3(a): applyRules clears isV2Legacy");
+      assert.equal(s.presetId, "custom", "B3(a): frozen v2 command_economy re-detects as custom under v3");
+      assert.equal(s.hud.el.querySelector("[data-v2-badge]").hidden, true);
+      assert.ok(!/v2 link/.test(app.composeShareInfo().badge));
+    } finally {
+      api.close();
+      app.hash.flush();
+    }
+  });
+
+  // B3(a) shock/state edits on #sim=2.fm.10 + B3(b) v2 Split View #sim=2.nd.10*fm
+  await withMockEnv({ initialHash: "#sim=2.nd.10*fm" }, async () => {
+    const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
+    const app = createMockApp({ exploreLens, useRealHash: true });
+    const api = installEconSim(app);
+
+    try {
+      for (let i = 0; i < 40 && !api.isOpen; i++) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(api.isOpen, true);
+      const s = api.session;
+      assert.equal(s.isV2Legacy, true);
+      assert.equal(s.isSplitOpen, true);
+      assert.deepEqual(app.state.compare.simView.policy, PRESETS_V2_FROZEN.free_market,
+        "B3(b): 2.nd.10*fm must build B side from PRESETS_V2_FROZEN.free_market");
+      assert.match(app.state.compare.label, /\(v0\.2\)/, "B3(b): v2 Split View B side labeled with (v0.2)");
+
+      // setShock clears isV2Legacy cleanly
+      s.setShock({ id: "energy_shock", onset: 2 });
+      assert.equal(s.isV2Legacy, false, "B3(a): setShock clears isV2Legacy");
+      assert.equal(s.hud.el.querySelector("[data-v2-badge]").hidden, true);
+    } finally {
+      api.close();
+      app.hash.flush();
+    }
+  });
+
+  await withMockEnv({ initialHash: "#sim=2.fm.10" }, async () => {
+    const exploreLens = { id: "density", name: "Population Density", format: "int", domain: [1, 1000] };
+    const app = createMockApp({ exploreLens, useRealHash: true });
+    const api = installEconSim(app);
+
+    try {
+      for (let i = 0; i < 40 && !api.isOpen; i++) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(api.isOpen, true);
+      const s = api.session;
+      assert.equal(s.isV2Legacy, true);
+      assert.equal(s.presetId, "free_market");
+      // setStateOverride clears isV2Legacy AND re-detects frozen v0.2 free_market as "custom"
+      s.setStateOverride("CA", { taxDelta: 0.03, housing: null, labour: null });
+      assert.equal(s.isV2Legacy, false, "B3(a): setStateOverride clears isV2Legacy");
+      assert.equal(s.presetId, "custom", "B3(a): frozen v0.2 free_market must re-detect as custom after state override");
+    } finally {
+      api.close();
+      app.hash.flush();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. Extension registry & pure LF hygiene across all v0.5 EconSim files
 // ---------------------------------------------------------------------------
 test("web/js/ext/index.js registers econSim and all owned files use pure LF", () => {
   const extIndexSrc = fs.readFileSync(path.join(ROOT, "web", "js", "ext", "index.js"), "utf8");
@@ -1226,10 +1591,12 @@ test("web/js/ext/index.js registers econSim and all owned files use pure LF", ()
     "web/js/ext/econSim/waterfall.js",
     "web/js/ext/econSim/splitView.js",
     "web/js/ext/econSim/placeCard.js",
+    "web/js/ext/econSim/akhiInset.js",
     "web/js/ext/econSim/mapCues.js",
     "web/css/econsim.css",
     "web/css/econsim-drawer.css",
     "web/css/econsim-place.css",
+    "web/css/econsim-lab.css",
     "web/js/ext/index.js",
     "tests/js/core_hooks.test.js",
     "tests/js/integration.test.js",

@@ -1,5 +1,6 @@
-// Zoomed-in static map visual cues for USACiv EconSim.
+// Static map visual cues for USACiv EconSim.
 // Registered as static layers (automatically baked into the cached map and 1600x900 Share Cards):
+//   z 52   State override outlines (minRpx: 0): violet inner band + dark casing + label pill for overridden states
 //   z 59   Footprint prosperity border (Rpx >= 14): 3 teal / 3 crimson buckets by gdpVsSq
 //   z 61   Distress wash & shortage hatch (Rpx >= 10): dims distressed footprints + 45° hatch at shortage >= 15%
 //   z 65.5 Port throughput ring (Rpx >= 10): arc beside USACE port glyphs (never rescaling glyphs) + label at Rpx >= 30
@@ -8,7 +9,12 @@
 // Zero per-frame cost, zero animation loop, zero mutation of city sprites, zero Explore impact (visible: false).
 // Respects o.simView so Split View renders A on the left half and B on the right half automatically.
 
+import { stateIndex, stateOutline } from "../../world.js";
 import { edgePath, fillPath } from "../cityView/mapLayer.js";
+
+export const STATE_OVERRIDE_LAYER_ID = "sim-state-override";
+export const STATE_OVERRIDE_LAYER_Z = 52;
+export const STATE_OVERRIDE_COLOR = "#a78bfa";
 
 const SANS = "-apple-system, 'Segoe UI', system-ui, sans-serif";
 const BORDER_MIN_RPX = 14;
@@ -19,6 +25,57 @@ const SHORTAGE_HATCH_MIN = 0.15;
 const PORT_DELTA_MIN = 0.01;
 const MIG_RATE_MIN = 0.003;
 const MIG_RATE_FAST = 0.01;
+const STATE_PILL_MIN_LABEL_PX = 11;
+const STATE_PILL_BANNER_PAD = 8;
+
+const HOUSING_SHORT_TAGS = Object.freeze({
+  by_right_abundance: "By-Right",
+  status_quo_zoning: "SQ Zone",
+  exclusionary_zoning: "Zoning",
+  rent_freeze_alloc: "Rent Frz",
+});
+
+const HOUSING_COMPACT_TAGS = Object.freeze({
+  by_right_abundance: "BR",
+  status_quo_zoning: "SQ",
+  exclusionary_zoning: "RZ",
+  rent_freeze_alloc: "RF",
+});
+
+const LABOUR_SHORT_TAGS = Object.freeze({
+  flexible_market: "At-Will",
+  collective_bargaining: "Bargain",
+  rigid_mandates: "Mandates",
+});
+
+const LABOUR_COMPACT_TAGS = Object.freeze({
+  flexible_market: "AW",
+  collective_bargaining: "SB",
+  rigid_mandates: "JP",
+});
+
+/** Format a compact violet pill tag for a state's active policy override. */
+export function formatStateOverridePill(abbr, override) {
+  if (!override || typeof override !== "object") return String(abbr || "");
+  const hasTax = typeof override.taxDelta === "number" && Number.isFinite(override.taxDelta) && Math.abs(override.taxDelta) > 1e-9;
+  const hasHousing = typeof override.housing === "string" && Object.hasOwn(HOUSING_SHORT_TAGS, override.housing);
+  const hasLabour = typeof override.labour === "string" && Object.hasOwn(LABOUR_SHORT_TAGS, override.labour);
+  const count = (hasTax ? 1 : 0) + (hasHousing ? 1 : 0) + (hasLabour ? 1 : 0);
+  if (count === 0) return "";
+
+  const parts = [];
+  if (hasTax) {
+    const pp = Math.round(override.taxDelta * 100);
+    parts.push(`${pp > 0 ? "+" : "\u2212"}${Math.abs(pp)}pp`);
+  }
+  if (hasHousing) {
+    parts.push(count === 1 ? HOUSING_SHORT_TAGS[override.housing] : HOUSING_COMPACT_TAGS[override.housing]);
+  }
+  if (hasLabour) {
+    parts.push(count === 1 ? LABOUR_SHORT_TAGS[override.labour] : LABOUR_COMPACT_TAGS[override.labour]);
+  }
+  return abbr ? `${abbr} \u00b7 ${parts.join(" ")}` : parts.join(" ");
+}
 
 // Three teal buckets (prosperity vs SQ) and three crimson buckets (loss vs SQ).
 const POS_BUCKETS = Object.freeze([
@@ -103,6 +160,123 @@ function rectsOverlap(a, b, pad = 2) {
   return a.x0 < b.x1 + pad && a.x1 + pad > b.x0 && a.y0 < b.y1 + pad && a.y1 + pad > b.y0;
 }
 
+function bannerPopFloor(Rpx) {
+  return Rpx < 5 ? 2e6 : Rpx < 8 ? 7e5 : Rpx < 14 ? 2.5e5 : Rpx < 24 ? 1.5e5 : Rpx < 40 ? 1e5 : Rpx < 70 ? 4e4 : 0;
+}
+
+function cityIsDotAt(city, Rpx) {
+  const pop = city?.population ?? 0;
+  return Rpx < 9 || (Rpx < 18 && pop < 2.5e5) || (Rpx < 26 && pop < 1e5);
+}
+
+/**
+ * Predict screen-space bounding boxes of visible city banners matching render/banners.js
+ * greedy de-cluttering so state override pills nudge clear of or yield to city banners.
+ */
+export function collectVisibleBannerRects(cities, w, vp, s, Rpx, toScreen, selectedCity = null) {
+  if (!Array.isArray(cities) || !cities.length || typeof toScreen !== "function") return [];
+  const grid = w?.grid;
+  const minPop = bannerPopFloor(Rpx);
+  const compact = Rpx < 8;
+  const baseH = compact ? 18 : 22;
+  const h = Rpx > 24 ? baseH + 15 : baseH;
+  const [vx0, vy0] = toScreen(vp.x0, vp.y0);
+  const [vx1, vy1] = toScreen(vp.x1, vp.y1);
+  const left = Math.min(vx0, vx1);
+  const right = Math.max(vx0, vx1);
+  const top = Math.min(vy0, vy1);
+  const bottom = Math.max(vy0, vy1);
+  const vpW = Math.max(320, right - left);
+  const vpH = Math.max(240, bottom - top);
+  const unit = compact ? 170 * 50 : 320 * 90;
+  const budget = Math.max(8, Math.round(((vpW * vpH) / unit) * 0.35));
+
+  const placed = [];
+  const blocked = (r) => placed.some((p) => r.x0 < p.x1 && p.x0 < r.x1 && r.y0 < p.y1 && p.y0 < r.y1);
+  let shown = 0;
+
+  for (let k = selectedCity ? -1 : 0; k < cities.length; k++) {
+    const pinned = k < 0;
+    const city = pinned ? selectedCity : cities[k];
+    if (!pinned) {
+      if (city === selectedCity) continue;
+      if (shown >= budget) break;
+      if ((city?.population ?? 0) < minPop) continue;
+    }
+    if (!city) continue;
+    let wx = null;
+    let wy = null;
+    if (city.cell != null && grid && typeof grid.cx === "function" && typeof grid.cy === "function") {
+      wx = grid.cx(city.cell);
+      wy = grid.cy(city.cell);
+    } else if (Number.isFinite(city.x) && Number.isFinite(city.y)) {
+      wx = city.x;
+      wy = city.y;
+    }
+    if (!Number.isFinite(wx) || !Number.isFinite(wy)) continue;
+
+    const [sx, sy] = toScreen(wx, wy);
+    if (sx < left - 200 || sy < top - 80 || sx > right + 200 || sy > bottom + 100) continue;
+
+    const nameLen = typeof city.name === "string" ? city.name.length : 8;
+    const width = Math.ceil((compact ? 78 : 92) + nameLen * (compact ? 7.6 : 8.8));
+    let x = Math.round(sx - width / 2);
+    if (sx >= left - 24 && sx <= right + 24 && vpW > width + 16) {
+      x = Math.max(left + 8, Math.min(right - 8 - width, x));
+    }
+    const lift = Math.max(10, Rpx * (cityIsDotAt(city, Rpx) ? 0.55 : 0.75));
+    const y = Math.round(sy - lift - baseH);
+    const rect = {
+      x0: x - 5,
+      y0: y - 4,
+      x1: x + width + 5,
+      y1: Math.max(y + h + 8, sy + Math.max(4, Rpx * 0.35)),
+    };
+    if (blocked(rect)) continue;
+    placed.push(rect);
+    if (!pinned && x + width > left && x < right && y + baseH > top && y < bottom) shown++;
+  }
+  return placed;
+}
+
+/**
+ * Find an in-state screen position for a state override pill that avoids visible city banners
+ * and previously placed pills; returns null to skip the pill cleanly when all positions collide.
+ */
+function findPillPlacement(lbl, stIdx, tw, th, s, w, toScreen, bannerRects, placedPills) {
+  const labelPx = lbl.size * s;
+  const [sx, sy] = toScreen(lbl.x, lbl.y);
+  const dy = Math.min(24, Math.max(11, labelPx * 0.56));
+  const nudgeX = Math.max(24, tw * 0.52);
+  const candidates = [
+    [0, dy],
+    [-nudgeX, dy],
+    [nudgeX, dy],
+    [0, -dy],
+    [-nudgeX, -dy],
+    [nudgeX, -dy],
+    [-nudgeX, dy + th + 6],
+    [0, dy + th + 6],
+  ];
+  const cellAt = w?.grid && typeof w.grid.cellAt === "function" ? w.grid.cellAt : null;
+  const owner = w?.raw?.owner || null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const [dx, cdy] = candidates[i];
+    if (cellAt && owner && s > 0) {
+      const cell = cellAt(lbl.x + dx / s, lbl.y + cdy / s);
+      if (cell < 0 || owner[cell] !== stIdx) continue;
+    }
+    const cx = sx + dx;
+    const cy = sy + cdy;
+    const rect = { x0: cx - tw / 2, y0: cy - th / 2, x1: cx + tw / 2, y1: cy + th / 2 };
+    if (placedPills.some((r) => rectsOverlap(rect, r, 3))) continue;
+    if (bannerRects.some((b) => rectsOverlap(rect, b, STATE_PILL_BANNER_PAD))) continue;
+    return { cx, cy, rect };
+  }
+  return null;
+}
+
 function roundRect(ctx, x, y, w, h, r) {
   r = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
@@ -178,7 +352,12 @@ function drawChevron(ctx, cx, cy, size, up, count) {
 }
 
 /**
- * Register the four zoomed-in simulation map cue static layers on `app`.
+ * Register the five simulation map cue static layers on `app`:
+ *   z 52   sim-state-override (visible at all zooms, Split-View-aware)
+ *   z 59   sim-footprint-border
+ *   z 61   sim-distress-wash
+ *   z 65.5 sim-port-rings
+ *   z 66   sim-migration-chevrons
  * Returns an unregister cleanup function.
  *
  * @param {object} app
@@ -194,10 +373,139 @@ export function registerMapCues(app) {
     const sv = app?.state?.simView;
     const cmp = app?.state?.compare?.simView;
     const infVer = app?.mapArt?.model?.version ?? (app?.data?.infrastructure ? 1 : 0);
-    return `${sv?.rev ?? 0}|${cmp?.rev ?? 0}|${infVer}`;
+    return `${sv?.rev ?? 0}|${sv?.fedSig ?? ""}|${cmp?.rev ?? 0}|${cmp?.fedSig ?? ""}|${infVer}`;
   };
   const activeSimView = (o) => (o && o.simView !== undefined ? o.simView : (app?.state?.simView ?? null));
   const citiesOf = () => app?.state?.cities || app?.data?.cities || [];
+
+  // 0. State policy override outlines & label pills (z 52, minRpx: 0, Split-View-aware)
+  const stateOverrideOutlines = {
+    id: STATE_OVERRIDE_LAYER_ID,
+    z: STATE_OVERRIDE_LAYER_Z,
+    minRpx: 0,
+    visible: isVisible,
+    sig: cueSig,
+    draw(ctx, vp, w, o) {
+      const sv = activeSimView(o);
+      const ovMap = sv?.stateOverrides;
+      if (!ovMap || typeof ovMap !== "object" || !w?.raw?.states) return;
+
+      const resolved = [];
+      for (const [abbr, ov] of Object.entries(ovMap)) {
+        if (!ov || typeof ov !== "object") continue;
+        const hasTax = typeof ov.taxDelta === "number" && Number.isFinite(ov.taxDelta) && Math.abs(ov.taxDelta) > 1e-9;
+        const hasHous = typeof ov.housing === "string" && ov.housing.length > 0;
+        const hasLab = typeof ov.labour === "string" && ov.labour.length > 0;
+        if (!hasTax && !hasHous && !hasLab) continue;
+        const stIdx = stateIndex(w, abbr);
+        if (stIdx < 0) continue;
+        resolved.push({ abbr, stIdx, ov });
+      }
+      if (!resolved.length) return;
+
+      const s = vp.s || 1;
+      const Rpx = o?.Rpx ?? (w.grid?.R ? w.grid.R * s : 6);
+      const pad = 2 * (w.grid?.R ?? 25);
+      const canPath2D = typeof Path2D !== "undefined";
+
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+
+      for (const { stIdx } of resolved) {
+        const segs = w.bands?.get?.(stIdx);
+        let outline = null;
+        if (canPath2D) {
+          outline = stateOutline(w, stIdx);
+          if (outline?.bbox && !bboxIntersects(outline.bbox, vp, pad)) continue;
+        } else if (!segs || !segs.length) {
+          continue;
+        }
+
+        // Inner violet band (inset quads from w.bands keep adjacent overridden states distinct).
+        if (segs && segs.length) {
+          ctx.beginPath();
+          for (let k = 0; k < segs.length; k += 8) {
+            ctx.moveTo(segs[k], segs[k + 1]);
+            ctx.lineTo(segs[k + 2], segs[k + 3]);
+            ctx.lineTo(segs[k + 6], segs[k + 7]);
+            ctx.lineTo(segs[k + 4], segs[k + 5]);
+            ctx.closePath();
+          }
+          ctx.fillStyle = "rgba(167, 139, 250, 0.36)";
+          ctx.fill();
+        }
+
+        // Dark outer casing + crisp violet boundary stroke via stateOutline(w, s).path (or w.bands fallback).
+        const casingW = Math.max(2.6, Math.min(4.6, Rpx * 0.24)) / s;
+        const strokeW = Math.max(1.3, Math.min(2.4, Rpx * 0.12)) / s;
+        if (outline?.path) {
+          ctx.strokeStyle = "rgba(14, 10, 24, 0.84)";
+          ctx.lineWidth = casingW;
+          ctx.stroke(outline.path);
+          ctx.strokeStyle = STATE_OVERRIDE_COLOR;
+          ctx.lineWidth = strokeW;
+          ctx.stroke(outline.path);
+        } else if (segs && segs.length) {
+          ctx.beginPath();
+          for (let k = 0; k < segs.length; k += 8) {
+            ctx.moveTo(segs[k], segs[k + 1]);
+            ctx.lineTo(segs[k + 2], segs[k + 3]);
+          }
+          ctx.strokeStyle = "rgba(14, 10, 24, 0.84)";
+          ctx.lineWidth = casingW;
+          ctx.stroke();
+          ctx.strokeStyle = STATE_OVERRIDE_COLOR;
+          ctx.lineWidth = strokeW;
+          ctx.stroke();
+        }
+      }
+
+      // Compact violet pill tag near the state label anchor, nudged clear of or yielding to
+      // visible city banners (while the z=52 violet state outline & inner band always render).
+      const labels = Array.isArray(w.stateLabels) ? w.stateLabels : [];
+      if (labels.length && typeof o?.screen === "function" && typeof o?.toScreen === "function" && typeof ctx.fillText === "function") {
+        const labelByState = new Map(labels.map((l) => [l.state, l]));
+        const bannerRects = collectVisibleBannerRects(
+          citiesOf(),
+          w,
+          vp,
+          s,
+          Rpx,
+          o.toScreen,
+          o?.selectedCity ?? app?.state?.selectedCity ?? null,
+        );
+        const placedPills = [];
+        o.screen();
+        ctx.font = `600 9.5px ${SANS}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const th = 14;
+        for (const { abbr, stIdx, ov } of resolved) {
+          const lbl = labelByState.get(stIdx);
+          if (!lbl) continue;
+          const labelPx = lbl.size * s;
+          if (labelPx < STATE_PILL_MIN_LABEL_PX || (lbl.depth ?? 0) < 1) continue;
+          const txt = formatStateOverridePill(abbr, ov);
+          if (!txt) continue;
+          const measuredW = typeof ctx.measureText === "function" ? ctx.measureText(txt).width : txt.length * 5.6;
+          const tw = measuredW + 10;
+          const hit = findPillPlacement(lbl, stIdx, tw, th, s, w, o.toScreen, bannerRects, placedPills);
+          if (!hit) continue;
+          placedPills.push(hit.rect);
+
+          roundRect(ctx, hit.rect.x0, hit.rect.y0, tw, th, 4);
+          ctx.fillStyle = "rgba(18, 12, 34, 0.90)";
+          ctx.fill();
+          ctx.lineWidth = 1.1;
+          ctx.strokeStyle = STATE_OVERRIDE_COLOR;
+          ctx.stroke();
+          ctx.fillStyle = "#ede9fe";
+          ctx.fillText(txt, hit.cx, hit.cy + 0.5);
+        }
+        o.world?.();
+      }
+    },
+  };
 
   // 1. Footprint prosperity border (z 59, Rpx >= 14)
   const footprintBorder = {
@@ -423,7 +731,7 @@ export function registerMapCues(app) {
     },
   };
 
-  const layers = [footprintBorder, distressWash, portRings, migrationChevrons];
+  const layers = [footprintBorder, distressWash, portRings, migrationChevrons, stateOverrideOutlines];
   const offs = layers.map((l) => app.registerStaticLayer(l));
   return () => {
     for (const off of offs) off?.();

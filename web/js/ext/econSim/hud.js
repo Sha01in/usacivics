@@ -1,8 +1,16 @@
-// Fixed Simulation HUD Strip (#econsim-strip) + collapsible 3-mode Waterfall/Shapley drawer.
+// Fixed Simulation HUD Strip (#econsim-strip) + collapsible 4-mode Waterfall/Shapley/Events drawer.
 // Coexists seamlessly with Advisors & City View (never a mode, never a dock).
+// Run-constant badges and fixed <= 3-line report keep #econsim-strip height stable during Play.
 
-import { PRESETS } from "../../sim/params.js";
-import { BASELINE_YEAR } from "../../sim/types.js";
+import {
+  PARAMS_V3,
+  PRESETS,
+  SHOCK_PROFILES,
+  FEDERALISM_SCENARIOS,
+} from "../../sim/params.js";
+import { BASELINE_YEAR, MODEL_VERSION } from "../../sim/types.js";
+import { detectFederalismScenario } from "../../sim/presets.js";
+import { normalizeShock } from "../../sim/shocks.js";
 import { esc, money } from "../../format.js";
 import { emblem } from "../advisors/core/emblems.js";
 import { SIM_BRAND } from "./brand.js";
@@ -16,6 +24,7 @@ const LENS_BUTTONS = Object.freeze([
   { id: "growth", label: "Growth vs 2025" },
   { id: "shortage", label: "Shortage Heat" },
   { id: "trade_exposure", label: "Trade Exposure" },
+  { id: "migration", label: "Net Migration" },
 ]);
 
 const LENS_ALIASES = Object.freeze({
@@ -28,6 +37,8 @@ const LENS_ALIASES = Object.freeze({
   trade_exposure: "trade_exposure",
   "sim-trade-exposure": "trade_exposure",
   "sim-trade_exposure": "trade_exposure",
+  migration: "migration",
+  "sim-migration": "migration",
 });
 
 // Real USACiv Advisor medallion palette matching web/js/ext/advisors/index.js (DOM-free lookup).
@@ -39,6 +50,16 @@ const COUNCIL_EMBLEM_META = Object.freeze({
   knowledge: Object.freeze({ id: "knowledge", role: "Royal Scholar", name: "Knowledge", color: "#4a86d6", dark: "#0a1c3a" }),
   commerce: Object.freeze({ id: "commerce", role: "Master of Trade", name: "Commerce", color: "#2fa4b8", dark: "#062630" }),
 });
+
+function injectLabCss() {
+  if (typeof document === "undefined" || !document.head) return;
+  if (document.getElementById?.("econsim-lab-css")) return;
+  const l = document.createElement("link");
+  l.id = "econsim-lab-css";
+  l.rel = "stylesheet";
+  l.href = new URL("../../../css/econsim-lab.css", import.meta.url).href;
+  document.head.appendChild(l);
+}
 
 function normalizeLensId(lensId) {
   if (lensId == null || lensId === "") return null;
@@ -124,7 +145,31 @@ function formatPipelineLabel(item) {
 function regimeDisplayName(presetId) {
   if (presetId && PRESETS[presetId]) return PRESETS[presetId].label;
   if (presetId === "custom") return "Custom Policy";
+  if (presetId === "uniform") return "Uniform";
   return PRESETS.status_quo.label;
+}
+
+function formatFederalismChipLabel(stateOverrideCount, scenarioId, stateOverrides) {
+  if (stateOverrideCount <= 0) return "";
+  if (scenarioId && FEDERALISM_SCENARIOS[scenarioId]) {
+    return FEDERALISM_SCENARIOS[scenarioId].short || FEDERALISM_SCENARIOS[scenarioId].label;
+  }
+  if (stateOverrideCount === 1 && stateOverrides && typeof stateOverrides === "object") {
+    const first = Object.keys(stateOverrides)[0];
+    if (first) return `${first} Policy`;
+  }
+  return `${stateOverrideCount} States`;
+}
+
+function resolveActiveEventSet(state, turnIdx) {
+  const raw = state?.activeEvents
+    ?? state?.simView?.activeEvents
+    ?? state?.events?.activeByTurn?.[turnIdx]
+    ?? state?.trajectory?.events?.activeByTurn?.[turnIdx]
+    ?? null;
+  if (Array.isArray(raw)) return new Set(raw);
+  if (raw instanceof Set) return new Set(raw);
+  return new Set();
 }
 
 function extractCompareStates(compareView, fallbackSq) {
@@ -150,21 +195,23 @@ function compareChipHtml(key, text, label) {
 }
 
 /**
- * Create the fixed Simulation HUD Strip and collapsible 3-mode Waterfall/Shapley drawer.
+ * Create the fixed Simulation HUD Strip and collapsible 4-mode Waterfall/Shapley/Events drawer.
  * @param {{
  *   onStep?: () => void,
  *   onPlayToggle?: () => void,
  *   onReset?: () => void,
  *   onSetTurn?: (turn: number) => void,
  *   onOpenCivics?: () => void,
+ *   onOpenStatesTab?: () => void,
  *   onOpenBook?: () => void,
- *   onLensChange?: (lensId: "prosperity"|"growth"|"shortage"|"trade_exposure") => void,
+ *   onLensChange?: (lensId: "prosperity"|"growth"|"shortage"|"trade_exposure"|"migration") => void,
  *   onToggleSplit?: () => void,
  *   onOpenAdvisor?: (advisorId: string) => void,
  *   onRequestShapley?: (metric: string, ctx: { turn: number|null, year: number|string }) => any,
  *   onShare?: () => void,
  *   onClose?: () => void,
  *   onSelectCity?: (cityOrItem: object) => void,
+ *   onSelectState?: (stateOrItem: object) => void,
  * }} [opts]
  */
 export function createSimHud({
@@ -173,6 +220,7 @@ export function createSimHud({
   onReset,
   onSetTurn,
   onOpenCivics,
+  onOpenStatesTab,
   onOpenBook,
   onLensChange,
   onToggleSplit,
@@ -181,7 +229,10 @@ export function createSimHud({
   onShare,
   onClose,
   onSelectCity,
+  onSelectState,
 } = {}) {
+  injectLabCss();
+
   const root = document.createElement("aside");
   root.id = "econsim-strip";
   root.setAttribute("role", "region");
@@ -191,7 +242,12 @@ export function createSimHud({
   shell.className = "es-shell";
   root.appendChild(shell);
 
-  const drawer = createWaterfallDrawer({ onSelectCity, onRequestShapley });
+  const drawer = createWaterfallDrawer({
+    onSelectCity,
+    onSelectState,
+    onRequestShapley,
+    onOpenBook: () => (lastState?.onOpenBook || onOpenBook)?.(),
+  });
   root.appendChild(drawer.el);
 
   let activeLens = "prosperity";
@@ -213,7 +269,10 @@ export function createSimHud({
           <span data-regime-name>${esc(PRESETS.status_quo.label)}</span>
         </button>
         <button type="button" class="es-rules-badge" data-act="book" data-rules-badge hidden title="Custom Model Book rules active \u2014 click to inspect or reset dials">Custom Rules (0)</button>
-        <span class="es-v1-badge" data-v1-badge hidden title="v1 link \u00b7 replayed with PARAMS_V2">v1 link</span>
+        <button type="button" class="es-lab-badge es-shock-badge" data-act="civics" data-shock-badge hidden title="External Scenario Lab shock active \u2014 click to change"></button>
+        <button type="button" class="es-lab-badge es-fed-badge" data-act="states" data-fed-badge hidden title="State-by-state policy overrides active \u2014 click to edit States"></button>
+        <span class="es-v1-badge" data-v1-badge hidden title="v1 link \u00b7 replayed with ${esc(MODEL_VERSION)}">v1 link</span>
+        <span class="es-v1-badge es-v2-badge" data-v2-badge hidden title="v2 link \u00b7 replayed with ${esc(MODEL_VERSION)}">v2 link</span>
         <span class="es-year-badge" data-year-badge>
           <b>${BASELINE_YEAR}</b>
           <span class="es-year-turn">Turn 0</span>
@@ -248,14 +307,17 @@ export function createSimHud({
       <div class="es-pipeline" data-pipeline></div>
       <div class="es-report" data-report aria-label="Turn report"></div>
       <button type="button" class="es-btn es-drawer-toggle" data-act="drawer" aria-expanded="false" aria-controls="econsim-drawer">
-        <span>Waterfall &amp; Metros</span><span class="es-chev" aria-hidden="true">\u25be</span>
+        <span data-drawer-label>Waterfall &amp; Events</span><span class="es-chev" aria-hidden="true">\u25be</span>
       </button>
     </div>
   `;
 
   const regimeNameEl = shell.querySelector("[data-regime-name]");
   const rulesBadgeEl = shell.querySelector("[data-rules-badge]");
+  const shockBadgeEl = shell.querySelector("[data-shock-badge]");
+  const fedBadgeEl = shell.querySelector("[data-fed-badge]");
   const v1BadgeEl = shell.querySelector("[data-v1-badge]");
+  const v2BadgeEl = shell.querySelector("[data-v2-badge]");
   const yearBadgeEl = shell.querySelector("[data-year-badge]");
   const backBtnEl = shell.querySelector('[data-act="back"]');
   const playBtnEl = shell.querySelector('[data-act="play"]');
@@ -265,6 +327,7 @@ export function createSimHud({
   const scrubberMinEl = shell.querySelector("[data-scrubber-min]");
   const scrubberMaxEl = shell.querySelector("[data-scrubber-max]");
   const drawerBtnEl = shell.querySelector('[data-act="drawer"]');
+  const drawerLabelEl = shell.querySelector("[data-drawer-label]");
   const metricsGridEl = shell.querySelector("[data-metrics-grid]");
   const pipelineEl = shell.querySelector("[data-pipeline]");
   const reportEl = shell.querySelector("[data-report]");
@@ -361,7 +424,7 @@ export function createSimHud({
     setDrawerOpen(!drawerOpen);
   }
 
-  function renderMetrics(turns, sqTurns, turnIdx, compareView = null) {
+  function renderMetrics(turns, sqTurns, turnIdx, compareView = null, meta = {}) {
     const st = turns[turnIdx] || null;
     const sq = sqTurns[turnIdx] || st || null;
 
@@ -385,11 +448,19 @@ export function createSimHud({
       return;
     }
 
+    const debtStressThresh = Number.isFinite(meta.debtStressThresh)
+      ? meta.debtStressThresh
+      : PARAMS_V3.tmrw_debt_thresh2.value;
+    const hasShock = Boolean(meta.hasShock);
+    const shockBaseDelta = Number.isFinite(meta.shockBaseDelta) ? meta.shockBaseDelta : null;
+    const activeEventSet = meta.activeEventSet || new Set();
+    const sqTagShort = hasShock ? "vs SQ (same shock)" : "vs SQ";
+
     const slicePol = turns.slice(0, turnIdx + 1);
     const sliceSq = sqTurns.length ? sqTurns.slice(0, turnIdx + 1) : slicePol;
     const cmp = extractCompareStates(compareView, sq);
 
-    // 1. GDP vs SQ + GDP/hr & Hours split
+    // 1. GDP vs SQ + GDP/hr & Hours split (+ Shock on baseline readout when active)
     const gdpVsSq = relDelta(st.gdpHat ?? 1, sq?.gdpHat ?? 1);
     const gdpCls = deltaClass(gdpVsSq, 0.001);
     const prodVsSq = relDelta(st.gdpPerHourHat ?? 1, sq?.gdpPerHourHat ?? 1);
@@ -397,12 +468,18 @@ export function createSimHud({
     const gdpSpark = renderSparklineSvg(
       slicePol.map((t) => t.gdpHat ?? 1),
       sliceSq.map((t) => t.gdpHat ?? 1),
-      { color: sparkColorFor(gdpCls), ariaLabel: "GDP trajectory vs Status Quo" },
+      { color: sparkColorFor(gdpCls), ariaLabel: `GDP trajectory ${sqTagShort}` },
     );
-    const gdpTag = Number.isFinite(st.gdp) ? money(st.gdp) : "vs SQ";
+    const gdpTag = Number.isFinite(st.gdp) ? money(st.gdp) : sqTagShort;
     const gdpB = cmp
       ? compareChipHtml("gdp", formatSignedPct(relDelta(cmp.st.gdpHat ?? 1, cmp.sq?.gdpHat ?? 1), 1), cmp.label)
       : "";
+    const gdpHeadTag = gdpB
+      || (shockBaseDelta !== null
+        ? `<span class="es-shock-base-tag" data-shock-baseline title="External shock impact on Status Quo baseline GDP">Shock on baseline: ${esc(formatSignedPct(shockBaseDelta, 1))}</span>`
+        : hasShock
+          ? `${esc(gdpTag)} \u00b7 (same shock)`
+          : esc(gdpTag));
 
     // 2. Today (Median & Q1; Paper vs Shortage-Adjusted side-by-side when shortage > 0.005)
     const shortage = readShortage(st);
@@ -415,7 +492,7 @@ export function createSimHud({
     const todaySpark = renderSparklineSvg(
       slicePol.map((t) => t.todayMed ?? 1),
       sliceSq.map((t) => t.todayMed ?? 1),
-      { color: sparkColorFor(showPaperSplit && todayMedVsSq < -0.005 ? "danger" : todayCls), ariaLabel: "Today median purchasing power vs Status Quo" },
+      { color: sparkColorFor(showPaperSplit && todayMedVsSq < -0.005 ? "danger" : todayCls), ariaLabel: `Today median purchasing power ${sqTagShort}` },
     );
     const todayB = cmp
       ? compareChipHtml("today", formatSignedPct(relDelta(cmp.st.todayMed ?? 1, cmp.sq?.todayMed ?? 1), 1), cmp.label)
@@ -441,41 +518,53 @@ export function createSimHud({
     const debtFCls = debtF < 0.92 ? "neg" : debtF > 0.99 ? "pos" : "";
     const stabFCls = stabF < 0.94 ? "neg" : stabF > 0.99 ? "pos" : "";
     const tmrwTitle =
-      `Tomorrow = Potential Output (${(tp.potentialOutput ?? 1).toFixed(3)}, ${formatSignedPct(potVsSq, 1)} vs SQ) ` +
+      `Tomorrow = Potential Output (${(tp.potentialOutput ?? 1).toFixed(3)}, ${formatSignedPct(potVsSq, 1)} ${sqTagShort}) ` +
       `x Debt Factor (${debtF.toFixed(2)}x) x Stability Factor (${stabF.toFixed(2)}x)`;
     const tmrwSpark = renderSparklineSvg(
       slicePol.map((t) => t.tomorrow ?? 1),
       sliceSq.map((t) => t.tomorrow ?? 1),
-      { color: sparkColorFor(tmrwCls), ariaLabel: "Tomorrow sustainability index vs Status Quo" },
+      { color: sparkColorFor(tmrwCls), ariaLabel: `Tomorrow sustainability index ${sqTagShort}` },
     );
     const tmrwB = cmp
       ? compareChipHtml("tomorrow", formatSignedPct(relDelta(cmp.st.tomorrow ?? 1, cmp.sq?.tomorrow ?? 1), 1), cmp.label)
       : "";
 
-    // 4. Inflation (Market vs Official when price controls bite)
+    // 4. Inflation (Market vs Official when price controls bite + inflation_spiral event tag)
     const inflMkt = readInflationMkt(st);
     const inflOff = readInflationOff(st);
     const sqInfl = readInflationMkt(sq);
-    const inflCls = inflMkt >= 0.08 ? "danger" : inflMkt >= 0.045 ? "warn" : "";
+    const hasInflEvent = activeEventSet.has("inflation_spiral");
+    const inflCls = (hasInflEvent || inflMkt >= 0.08) ? "danger" : inflMkt >= 0.045 ? "warn" : "";
     const hasPriceGap = Math.abs(inflMkt - inflOff) > 0.002;
     const inflSub = hasPriceGap
       ? `Official <b>${esc((inflOff * 100).toFixed(1))}%</b> (capped) \u00b7 SQ ${esc((sqInfl * 100).toFixed(1))}%`
-      : `vs SQ <b class="${deltaClass(inflMkt - sqInfl, 0.002, true)}">${esc(fmtPp(inflMkt - sqInfl, 1))}</b>` +
+      : `${esc(sqTagShort)} <b class="${deltaClass(inflMkt - sqInfl, 0.002, true)}">${esc(fmtPp(inflMkt - sqInfl, 1))}</b>` +
         (Number.isFinite(st.policyRate) ? ` \u00b7 Rate ${(st.policyRate * 100).toFixed(1)}%` : "");
     const inflSpark = renderSparklineSvg(
       slicePol.map((t) => readInflationMkt(t)),
       sliceSq.map((t) => readInflationMkt(t)),
-      { color: sparkColorFor(inflCls || "pos"), ariaLabel: "Inflation trajectory vs Status Quo" },
+      { color: sparkColorFor(inflCls || "pos"), ariaLabel: `Inflation trajectory ${sqTagShort}` },
     );
     const inflB = cmp
       ? compareChipHtml("inflation", `${(readInflationMkt(cmp.st) * 100).toFixed(1)}%`, cmp.label)
       : "";
+    const inflHeadTag = inflB
+      || (hasInflEvent
+        ? `<span class="es-evt-tag danger" data-card-event="inflation_spiral">Unanchored</span>`
+        : (hasPriceGap ? "Market CPI" : "Annual"));
 
-    // 5. Debt / GDP + Deficit readout
+    // 5. Debt / GDP + Deficit readout + live registry threshold & bond_stress event tag
     const debtGdp = Number.isFinite(st.debtGdp) ? st.debtGdp : 0.998;
     const sqDebt = Number.isFinite(sq?.debtGdp) ? sq.debtGdp : debtGdp;
     const debtDiff = debtGdp - sqDebt;
-    const debtCls = debtGdp >= 1.45 ? "danger" : debtDiff > 0.08 ? "neg" : debtDiff < -0.05 ? "pos" : "";
+    const hasBondEvent = activeEventSet.has("bond_stress");
+    const debtCls = (hasBondEvent || debtGdp >= debtStressThresh)
+      ? "danger"
+      : debtDiff > 0.08
+        ? "neg"
+        : debtDiff < -0.05
+          ? "pos"
+          : "";
     const defGdp = Number.isFinite(st.deficitGdp) ? st.deficitGdp : 0.052;
     const defLabel = defGdp >= 0
       ? `Deficit <b class="${defGdp > 0.09 ? "neg" : ""}">${esc((defGdp * 100).toFixed(1))}%</b> GDP`
@@ -483,81 +572,99 @@ export function createSimHud({
     const debtSpark = renderSparklineSvg(
       slicePol.map((t) => t.debtGdp ?? 1),
       sliceSq.map((t) => t.debtGdp ?? 1),
-      { color: sparkColorFor(debtCls), ariaLabel: "Debt to GDP ratio vs Status Quo" },
+      { color: sparkColorFor(debtCls), ariaLabel: `Debt to GDP ratio ${sqTagShort}` },
     );
     const debtB = cmp
       ? compareChipHtml("debt", `${Math.round((Number.isFinite(cmp.st.debtGdp) ? cmp.st.debtGdp : 0.998) * 100)}%`, cmp.label)
       : "";
+    const debtHeadTag = debtB
+      || (hasBondEvent
+        ? `<span class="es-evt-tag danger" data-card-event="bond_stress">Bond Stress</span>`
+        : esc(hasShock ? `SQ (same shock) ${fmtPp(debtDiff, 0)}` : `SQ ${fmtPp(debtDiff, 0)}`));
 
-    // 6. Shortages (amber / brick alert when active)
-    const shortDanger = shortage >= 0.10;
-    const shortWarn = !shortDanger && shortage > SHORTAGE_SPLIT_THRESHOLD;
+    // 6. Shortages (amber / brick alert + acute_rationing / housing_crunch event tags)
+    const hasRationEvent = activeEventSet.has("acute_rationing");
+    const hasHousingEvent = activeEventSet.has("housing_crunch");
+    const shortDanger = hasRationEvent || shortage >= 0.10;
+    const shortWarn = !shortDanger && (hasHousingEvent || shortage > SHORTAGE_SPLIT_THRESHOLD);
     const shortCardCls = shortDanger ? " es-card-danger" : shortWarn ? " es-card-warn" : "";
     const shortValCls = shortDanger ? "danger" : shortWarn ? "warn" : "";
     const shortStatus = shortDanger
       ? "Severe rationing & queues"
-      : shortWarn
-        ? "Queues & rationing forming"
-        : "None \u00b7 markets clearing";
+      : hasHousingEvent && shortage <= SHORTAGE_SPLIT_THRESHOLD
+        ? "Housing affordability squeeze"
+        : shortWarn
+          ? "Queues & rationing forming"
+          : "None \u00b7 markets clearing";
     const shortSpark = renderSparklineSvg(
       slicePol.map((t) => readShortage(t)),
       sliceSq.map((t) => readShortage(t)),
-      { color: sparkColorFor(shortValCls || "pos"), minRange: 0.05, ariaLabel: "Shortage index vs Status Quo" },
+      { color: sparkColorFor(shortValCls || "pos"), minRange: 0.05, ariaLabel: `Shortage index ${sqTagShort}` },
     );
     const shortB = cmp
       ? compareChipHtml("shortage", `${(readShortage(cmp.st) * 100).toFixed(1)}%`, cmp.label)
       : "";
+    const shortHeadTag = shortB
+      || (hasRationEvent
+        ? `<span class="es-evt-tag danger" data-card-event="acute_rationing">Acute Rationing</span>`
+        : hasHousingEvent
+          ? `<span class="es-evt-tag warn" data-card-event="housing_crunch">Housing Squeeze</span>`
+          : (shortDanger ? "ALERT" : shortWarn ? "ACTIVE" : "Clear"));
 
     metricsGridEl.innerHTML =
-      `<div class="es-card" data-card="gdp" title="Real GDP vs Same-Year Status Quo (${esc(gdpTag)}). Exact identity: GDP = (GDP/hr) x (Total Hours).">` +
-        `<div class="es-card-head"><span class="es-card-lbl">GDP vs SQ</span><span class="es-card-tag">${gdpB || esc(gdpTag)}</span></div>` +
+      `<div class="es-card" data-card="gdp" title="Real GDP ${esc(sqTagShort)} (${esc(gdpTag)}). Exact identity: GDP = (GDP/hr) x (Total Hours).">` +
+        `<div class="es-card-head"><span class="es-card-lbl">GDP vs SQ</span><span class="es-card-tag">${gdpHeadTag}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${gdpCls}">${esc(formatSignedPct(gdpVsSq, 1))}</span><span class="es-spark-wrap">${gdpSpark}</span></div>` +
-        `<div class="es-card-sub">GDP/hr <b class="${deltaClass(prodVsSq, 0.001)}">${esc(formatSignedPct(prodVsSq, 1))}</b> \u00b7 Hours <b class="${deltaClass(hrsVsSq, 0.001)}">${esc(formatSignedPct(hrsVsSq, 1))}</b></div>` +
+        `<div class="es-card-sub" title="GDP/hr and Total Hours ${esc(sqTagShort)}">GDP/hr <b class="${deltaClass(prodVsSq, 0.001)}">${esc(formatSignedPct(prodVsSq, 1))}</b> \u00b7 Hours <b class="${deltaClass(hrsVsSq, 0.001)}">${esc(formatSignedPct(hrsVsSq, 1))}</b></div>` +
       `</div>` +
 
-      `<div class="es-card${showPaperSplit ? " es-card-warn" : ""}" data-card="today" title="Real Median & Bottom 20% cash purchasing power vs Same-Year Status Quo${showPaperSplit ? " (Paper vs Shortage-Adjusted)" : ""}">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Today</span><span class="es-card-tag">${todayB || (showPaperSplit ? "Paper vs Real" : "Median vs SQ")}</span></div>` +
+      `<div class="es-card${showPaperSplit ? " es-card-warn" : ""}" data-card="today" title="Real Median & Bottom 20% cash purchasing power ${esc(sqTagShort)}${showPaperSplit ? " (Paper vs Shortage-Adjusted)" : ""}">` +
+        `<div class="es-card-head"><span class="es-card-lbl">Today</span><span class="es-card-tag">${todayB || (showPaperSplit ? "Paper vs Real" : (hasShock ? "Median vs SQ (same shock)" : "Median vs SQ"))}</span></div>` +
         `<div class="es-card-main">${todayValHtml}<span class="es-spark-wrap">${todaySpark}</span></div>` +
         `<div class="es-card-sub">Bottom 20% Q1 <b class="${q1Cls}">${esc(formatSignedPct(todayQ1VsSq, 1))}</b></div>` +
       `</div>` +
 
       `<div class="es-card" data-card="tomorrow" title="${esc(tmrwTitle)}">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Tomorrow</span><span class="es-card-tag">${tmrwB || "Sustainability"}</span></div>` +
+        `<div class="es-card-head"><span class="es-card-lbl">Tomorrow</span><span class="es-card-tag">${tmrwB || (hasShock ? "vs SQ (same shock)" : "Sustainability")}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${tmrwCls}">${esc(formatSignedPct(tmrwVsSq, 1))}</span><span class="es-spark-wrap">${tmrwSpark}</span></div>` +
         `<div class="es-tmrw-parts">` +
-          `<span class="es-factor-chip" data-tmrw-pot title="Potential Output per capita vs SQ">Pot <b class="${potCls}">${esc(formatSignedPct(potVsSq, 0))}</b></span>` +
+          `<span class="es-factor-chip" data-tmrw-pot title="Potential Output per capita ${esc(sqTagShort)}">Pot <b class="${potCls}">${esc(formatSignedPct(potVsSq, 0))}</b></span>` +
           `<span class="es-factor-chip" data-tmrw-debt title="Debt overhang discount factor">Debt <b class="${debtFCls}">${debtF.toFixed(2)}\u00d7</b></span>` +
           `<span class="es-factor-chip" data-tmrw-stab title="Inflation & repressed-gap stability factor">Stab <b class="${stabFCls}">${stabF.toFixed(2)}\u00d7</b></span>` +
         `</div>` +
       `</div>` +
 
-      `<div class="es-card${inflCls === "danger" ? " es-card-danger" : inflCls === "warn" ? " es-card-warn" : ""}" data-card="inflation" title="Market-clearing annual inflation (4-quarter average) vs Status Quo">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Inflation</span><span class="es-card-tag">${inflB || (hasPriceGap ? "Market CPI" : "Annual")}</span></div>` +
+      `<div class="es-card${inflCls === "danger" ? " es-card-danger" : inflCls === "warn" ? " es-card-warn" : ""}" data-card="inflation" title="Market-clearing annual inflation (4-quarter average) ${esc(sqTagShort)}">` +
+        `<div class="es-card-head"><span class="es-card-lbl">Inflation</span><span class="es-card-tag">${inflHeadTag}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${inflCls}">${esc((inflMkt * 100).toFixed(1))}%</span><span class="es-spark-wrap">${inflSpark}</span></div>` +
         `<div class="es-card-sub">${inflSub}</div>` +
       `</div>` +
 
-      `<div class="es-card" data-card="debt" title="Public Debt to GDP and endogenous annual fiscal deficit">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Debt / GDP</span><span class="es-card-tag">${debtB || `SQ ${esc(fmtPp(debtDiff, 0))}`}</span></div>` +
+      `<div class="es-card${hasBondEvent ? " es-card-danger" : ""}" data-card="debt" title="Public Debt to GDP and endogenous annual fiscal deficit">` +
+        `<div class="es-card-head"><span class="es-card-lbl">Debt / GDP</span><span class="es-card-tag">${debtHeadTag}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${debtCls}">${Math.round(debtGdp * 100)}%</span><span class="es-spark-wrap">${debtSpark}</span></div>` +
         `<div class="es-card-sub">${defLabel}</div>` +
       `</div>` +
 
-      `<div class="es-card${shortCardCls}" data-card="shortage" title="Rationing & queue severity from administrative price ceilings">` +
-        `<div class="es-card-head"><span class="es-card-lbl">Shortages</span><span class="es-card-tag">${shortB || (shortDanger ? "ALERT" : shortWarn ? "ACTIVE" : "Clear")}</span></div>` +
+      `<div class="es-card${shortCardCls}" data-card="shortage" title="Rationing & queue severity from administrative price ceilings and rent freezes">` +
+        `<div class="es-card-head"><span class="es-card-lbl">Shortages</span><span class="es-card-tag">${shortHeadTag}</span></div>` +
         `<div class="es-card-main"><span class="es-card-val ${shortValCls}">${esc((shortage * 100).toFixed(1))}%</span><span class="es-spark-wrap">${shortSpark}</span></div>` +
         `<div class="es-card-sub">${esc(shortStatus)}</div>` +
       `</div>`;
   }
 
-  function renderPipeline(st) {
+  function renderPipeline(st, shockBaseDelta = null, showShockChipHere = false) {
     const items = Array.isArray(st?.pipeline) ? st.pipeline : [];
-    if (!items.length) {
+    const shockChipHtml = showShockChipHere && shockBaseDelta !== null
+      ? `<span class="es-pipe-chip mixed es-shock-base-chip" data-shock-baseline title="External shock impact on Status Quo baseline GDP">Shock on baseline: ${esc(formatSignedPct(shockBaseDelta, 1))}</span>`
+      : "";
+    if (!items.length && !shockChipHtml) {
       pipelineEl.innerHTML = `<span class="es-pipe-k">Pipeline</span><span class="es-pipe-empty">No delayed effects in transit</span>`;
       return;
     }
     pipelineEl.innerHTML =
       `<span class="es-pipe-k">Pipeline</span>` +
+      shockChipHtml +
       items
         .map((it) => {
           const tone = it.tone === "positive" || it.tone === "negative" || it.tone === "mixed" ? it.tone : "mixed";
@@ -584,16 +691,23 @@ export function createSimHud({
           };
           const role = item.role || meta.role;
           const svg = emblem(meta, 18);
+          const isEvent = item.isEvent === true;
+          const liCls = isEvent ? "es-council-line es-event-onset" : "es-council-line";
+          const evtAttr = isEvent && item.eventId ? ` data-event-id="${esc(item.eventId)}"` : "";
+          const evtPill = isEvent ? `<span class="es-event-pill" aria-hidden="true">EVENT</span>` : "";
+
           if (clickable) {
-            return `<li class="es-council-line" data-council-advisor="${esc(meta.id)}">` +
+            return `<li class="${liCls}" data-council-advisor="${esc(meta.id)}"${evtAttr}>` +
               `<button type="button" class="es-council-btn es-council-row-btn" data-advisor-id="${esc(meta.id)}" title="Open ${esc(role)} Advisor: ${esc(item.text)}" aria-label="Open ${esc(role)} Advisor: ${esc(item.text)}">` +
                 `<span class="es-council-emblem" aria-hidden="true">${svg}</span>` +
+                evtPill +
                 `<span class="es-council-text">${esc(item.text)}</span>` +
               `</button>` +
             `</li>`;
           }
-          return `<li class="es-council-line" data-council-advisor="${esc(meta.id)}" title="${esc(`${role}: ${item.text}`)}">` +
+          return `<li class="${liCls}" data-council-advisor="${esc(meta.id)}"${evtAttr} title="${esc(`${role}: ${item.text}`)}">` +
             `<span class="es-council-emblem" title="${esc(role)}" aria-hidden="true">${svg}</span>` +
+            evtPill +
             `<span class="es-council-text">${esc(item.text)}</span>` +
           `</li>`;
         })
@@ -618,7 +732,8 @@ export function createSimHud({
   }
 
   /**
-   * Update the HUD and Waterfall drawer from a Trajectory + turn + RegionalSnapshot + v0.2 metadata.
+   * Update the HUD and 4-mode Waterfall/Shapley/Events drawer from a Trajectory + turn +
+   * RegionalSnapshot + v0.5 Scenario Lab / Federalism / Events metadata.
    * Gracefully handles Turn 0, null/empty states, or partial snapshots.
    */
   function update(state = null) {
@@ -640,7 +755,31 @@ export function createSimHud({
     const scrubMax = Math.max(horizon, maxTurn, turnIdx);
     const rulesCount = Math.max(0, Math.trunc(Number(state?.rulesCount ?? state?.simView?.rulesCount ?? 0) || 0));
     const isV1Legacy = Boolean(state?.isV1Legacy ?? state?.simView?.isV1Legacy ?? false);
+    const isV2Legacy = Boolean(state?.isV2Legacy ?? state?.simView?.isV2Legacy ?? false);
     const compareView = state?.splitOpen === false ? null : (state?.compareView ?? null);
+
+    const activeParams = state?.params ?? state?.activeParams ?? PARAMS_V3;
+    const debtStressThresh = activeParams?.tmrw_debt_thresh2?.value ?? PARAMS_V3.tmrw_debt_thresh2.value;
+
+    const shockSpec = normalizeShock(state?.shock ?? traj?.shock ?? state?.simView?.shock ?? null);
+    const hasShock = shockSpec.id !== "none";
+    const shockProfile = hasShock ? SHOCK_PROFILES[shockSpec.id] : null;
+    const sqNoShockTurn = state?.sqNoShockTurn ?? traj?.sqNoShockTurns?.[turnIdx] ?? null;
+    const shockBaseDelta = hasShock && sqNoShockTurn && sq?.gdpHat > 0 && sqNoShockTurn.gdpHat > 0
+      ? relDelta(sq.gdpHat, sqNoShockTurn.gdpHat)
+      : null;
+
+    const stateOverrides = state?.stateOverrides ?? state?.simView?.stateOverrides ?? null;
+    const rawOvCount = state?.stateOverrideCount ?? state?.simView?.stateOverrideCount;
+    const stateOverrideCount = Number.isFinite(rawOvCount)
+      ? Math.max(0, Math.trunc(rawOvCount))
+      : (stateOverrides && typeof stateOverrides === "object" ? Object.keys(stateOverrides).length : 0);
+    const fedScenarioId = state?.federalismScenarioId
+      ?? state?.simView?.federalismScenarioId
+      ?? (stateOverrideCount > 0 ? detectFederalismScenario(stateOverrides) : "none");
+
+    const eventsSource = state?.events ?? traj?.events ?? state?.simView?.events ?? null;
+    const activeEventSet = resolveActiveEventSet(state, turnIdx);
 
     currentTurn = turnIdx;
     currentHorizon = horizon;
@@ -650,8 +789,29 @@ export function createSimHud({
       rulesBadgeEl.hidden = rulesCount === 0;
       rulesBadgeEl.textContent = `Custom Rules (${rulesCount})`;
     }
+    if (shockBadgeEl) {
+      shockBadgeEl.hidden = !hasShock;
+      if (hasShock && shockProfile) {
+        const txt = `${shockProfile.short} \u00b7 Y${shockSpec.onset}`;
+        shockBadgeEl.textContent = txt;
+        shockBadgeEl.setAttribute("title", `${shockProfile.label} starting Turn ${shockSpec.onset} (${year0 + shockSpec.onset}) \u2014 click to change`);
+      }
+    }
+    if (fedBadgeEl) {
+      fedBadgeEl.hidden = stateOverrideCount === 0;
+      if (stateOverrideCount > 0) {
+        const txt = formatFederalismChipLabel(stateOverrideCount, fedScenarioId, stateOverrides);
+        fedBadgeEl.textContent = txt;
+        const scLabel = fedScenarioId && FEDERALISM_SCENARIOS[fedScenarioId]?.label;
+        const tipPrefix = scLabel ? `${scLabel} (${stateOverrideCount} states)` : `${stateOverrideCount} ${stateOverrideCount === 1 ? "state" : "states"} with custom policy overrides`;
+        fedBadgeEl.setAttribute("title", `${tipPrefix} \u2014 click to edit States`);
+      }
+    }
     if (v1BadgeEl) {
       v1BadgeEl.hidden = !isV1Legacy;
+    }
+    if (v2BadgeEl) {
+      v2BadgeEl.hidden = !isV2Legacy || isV1Legacy;
     }
     if (yearBadgeEl) {
       const yearStr = turnIdx > 0 ? `${year0} \u2192 ${yearNow}` : `${yearNow}`;
@@ -671,31 +831,54 @@ export function createSimHud({
     if (scrubberMinEl) scrubberMinEl.textContent = String(year0);
     if (scrubberMaxEl) scrubberMaxEl.textContent = String(year0 + scrubMax);
 
+    if (drawerLabelEl) {
+      drawerLabelEl.textContent = activeEventSet.size > 0
+        ? `Waterfall & Events (${activeEventSet.size})`
+        : "Waterfall & Events";
+    }
+
     if (typeof state?.playing === "boolean") setPlaying(state.playing);
     if (typeof state?.splitOpen === "boolean") setSplitOpen(state.splitOpen);
     else if (state && "compareView" in state) setSplitOpen(Boolean(compareView));
     if (state && "activeLens" in state) setLens(state.activeLens);
     else syncSplitButton();
 
+    const hasCompare = Boolean(extractCompareStates(compareView, sq));
+
     renderMetrics(
       turns.length ? turns : (st ? [st] : []),
       sqTurns.length ? sqTurns : (sq ? [sq] : []),
       turns.length ? turnIdx : 0,
       compareView,
+      {
+        debtStressThresh,
+        hasShock,
+        shockBaseDelta,
+        activeEventSet,
+      },
     );
-    renderPipeline(st);
+    renderPipeline(st, shockBaseDelta, hasCompare);
     renderTurnReport(st, turnIdx, presetLabel, state?.councilLines ?? null);
+
+    const effIsStatusQuo = stateOverrideCount > 0 ? false : state?.isStatusQuo;
 
     lastDrawerPayload = {
       turnState: st,
       sqTurnState: sq,
       regional: state?.regional ?? null,
       year: yearNow,
+      turn: turnIdx,
       presetId,
       presetLabel,
-      isStatusQuo: state?.isStatusQuo,
+      isStatusQuo: effIsStatusQuo,
+      shock: shockSpec,
+      stateOverrides,
+      stateOverrideCount,
+      events: eventsSource,
+      activeEvents: [...activeEventSet],
       shapley: state?.shapley,
       onRequestShapley: state?.onRequestShapley,
+      onOpenBook: state?.onOpenBook ?? onOpenBook,
     };
     if (!drawer.el.hidden) {
       drawer.update(lastDrawerPayload);
@@ -738,8 +921,11 @@ export function createSimHud({
       case "civics":
         onOpenCivics?.();
         break;
+      case "states":
+        (lastState?.onOpenStatesTab || onOpenStatesTab || onOpenCivics)?.();
+        break;
       case "book":
-        onOpenBook?.();
+        (lastState?.onOpenBook || onOpenBook)?.();
         break;
       case "split":
         if (activeLens !== "trade_exposure") onToggleSplit?.();

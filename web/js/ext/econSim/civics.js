@@ -1,26 +1,54 @@
-// Civ IV-inspired 4-Column National Civics & Policy Modal + Interactive Model Book.
+// Civ IV-inspired 5-Column National Civics & Policy Modal, State Policy Lab (Federalism),
+// Scenario Lab External Shock Selector, and Interactive Model Book.
 // Uses a capture-phase window keydown listener to close on Escape, trap Tab focus inside
 // the open dialog, and swallow map hotkeys so core main.js never pans behind the modal.
 
 import {
-  PARAMS_V2,
+  PARAMS_V3,
   CIVICS,
   SLIDERS,
   PRESETS,
   MODEL_BOOK_DIALS,
+  SHOCK_PROFILES,
+  STATE_ARCHETYPES,
+  FEDERALISM_SCENARIOS,
+  STATE_TAX_DELTA_RANGE,
   withOverrides,
 } from "../../sim/params.js";
 import {
   clonePolicy as clonePolicyCore,
   detectPresetId,
   CIVIC_KEYS,
+  normalizeStateOverrides,
+  detectFederalismScenario,
 } from "../../sim/presets.js";
-import { MODEL_VERSION, BASELINE_YEAR } from "../../sim/types.js";
+import {
+  MODEL_VERSION,
+  BASELINE_YEAR,
+  DEFAULT_SHOCK_ID,
+  DEFAULT_SHOCK_ONSET,
+  STATE_ABBRS,
+} from "../../sim/types.js";
 import { esc } from "../../format.js";
 import { SIM_BRAND } from "./brand.js";
 import { createModelBookDials } from "./dials.js";
 
 const MINUS = "\u2212";
+const SHOCK_ONSET_MIN = 1;
+const SHOCK_ONSET_MAX = 9;
+
+const STATE_NAMES = Object.freeze({
+  AL: "Alabama", AR: "Arkansas", AZ: "Arizona", CA: "California", CO: "Colorado",
+  CT: "Connecticut", DC: "District of Columbia", DE: "Delaware", FL: "Florida", GA: "Georgia",
+  IA: "Iowa", ID: "Idaho", IL: "Illinois", IN: "Indiana", KS: "Kansas",
+  KY: "Kentucky", LA: "Louisiana", MA: "Massachusetts", MD: "Maryland", ME: "Maine",
+  MI: "Michigan", MN: "Minnesota", MO: "Missouri", MS: "Mississippi", MT: "Montana",
+  NC: "North Carolina", ND: "North Dakota", NE: "Nebraska", NH: "New Hampshire", NJ: "New Jersey",
+  NM: "New Mexico", NV: "Nevada", NY: "New York", OH: "Ohio", OK: "Oklahoma",
+  OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota",
+  TN: "Tennessee", TX: "Texas", UT: "Utah", VA: "Virginia", VT: "Vermont",
+  WA: "Washington", WI: "Wisconsin", WV: "West Virginia", WY: "Wyoming",
+});
 
 // 2025 baseline fiscal anchors matching web/data/macro_baseline.json & engine.js Turn-0 deficit.
 const PREVIEW_BASE = Object.freeze({
@@ -61,6 +89,10 @@ const BOOK_GROUP_META = Object.freeze({
   trade: { title: "Rest-of-World Tariffs, Retaliation & Onshoring", summary: "Import pass-through, Armington substitution ramp, export RER offset, and domestic onshoring lag." },
   tomorrow: { title: "Forward Sustainability ('Tomorrow') Factors", summary: "Potential output per capita discounted by debt-overhang and inflation/repressed-gap stability." },
   regional: { title: "Regional Migration, Housing & Micro Indicators", summary: "Zero-sum domestic mobility, housing rent pressure, interest-rate capitalization, and sub-national Okun responses." },
+  housing: { title: "Housing & Land-Use Civics and Geographic Supply Proxy", summary: "Permitting, zoning, and rent-freeze spatial TFP, shelter wedges, waitlist queues, and calibrated geographic supply constraints." },
+  federalism: { title: "State-by-State Federalism & Interstate Reallocation", summary: "Per-state relative tax deltas, state housing/labour overrides, interstate business capital mobility, and municipal spreads." },
+  shocks: { title: "Scenario Lab External Macro Shocks", summary: "Institutional interaction elasticities governing AI adoption, energy price-cap amplification, credit spreads, and supply-chain substitution." },
+  events: { title: "Deterministic Threshold Stress Events (Hysteresis)", summary: "Pure trajectory-observer onset and hysteresis exit thresholds for macro and state stress alerts." },
 });
 
 export const BALANCED_CHANNELS = Object.freeze([
@@ -158,14 +190,14 @@ function isParamRegistry(obj) {
 }
 
 function resolveParams(paramsOrOverrides) {
-  if (!paramsOrOverrides) return PARAMS_V2;
+  if (!paramsOrOverrides) return PARAMS_V3;
   if (isParamRegistry(paramsOrOverrides)) return paramsOrOverrides;
-  return withOverrides(paramsOrOverrides, PARAMS_V2);
+  return withOverrides(paramsOrOverrides, PARAMS_V3);
 }
 
 function extractOverridesFromParams(params) {
   const out = {};
-  if (!isParamRegistry(params) || params === PARAMS_V2) return out;
+  if (!isParamRegistry(params) || params === PARAMS_V3) return out;
   for (const dial of MODEL_BOOK_DIALS) {
     const spec = params[dial.key];
     if (spec && typeof spec.value === "number" && Math.abs(spec.value - dial.defaultValue) > 1e-12) {
@@ -173,6 +205,28 @@ function extractOverridesFromParams(params) {
     }
   }
   return out;
+}
+
+function normalizeShockDraft(shock) {
+  if (!shock) return { id: DEFAULT_SHOCK_ID, onsetTurn: 0, onset: 0 };
+  const rawId = typeof shock === "string" ? shock : shock.id;
+  if (!rawId || rawId === DEFAULT_SHOCK_ID || !Object.hasOwn(SHOCK_PROFILES, rawId)) {
+    return { id: DEFAULT_SHOCK_ID, onsetTurn: 0, onset: 0 };
+  }
+  const rawOnset = typeof shock === "object"
+    ? (shock.onsetTurn !== undefined ? shock.onsetTurn : shock.onset)
+    : undefined;
+  const fallback = SHOCK_PROFILES[rawId]?.defaultOnsetTurn || DEFAULT_SHOCK_ONSET;
+  const onsetTurn = typeof rawOnset === "number" && Number.isFinite(rawOnset) && rawOnset >= 1
+    ? Math.max(1, Math.min(20, Math.round(rawOnset)))
+    : fallback;
+  return { id: rawId, onsetTurn, onset: onsetTurn };
+}
+
+function normalizeTab(tab) {
+  if (tab === "book") return "book";
+  if (tab === "states") return "states";
+  return "civics";
 }
 
 function isVisibleInModal(el, modal) {
@@ -239,11 +293,29 @@ function fmtSignedPp(delta, digits = 1) {
   return `${sign}${Math.abs(pp).toFixed(digits)} pp`;
 }
 
-function civicParamVal(key, params = PARAMS_V2) {
-  return params?.[key]?.value ?? PARAMS_V2[key]?.value ?? 0;
+function fmtStateTaxPp(delta) {
+  const pp = Math.round((Number(delta) || 0) * 100);
+  if (pp === 0) return "0 pp (baseline)";
+  return `${pp > 0 ? "+" : MINUS}${Math.abs(pp)} pp`;
 }
 
-export function civicOptionEffectLine(colId, opt, params = PARAMS_V2) {
+function fmtStateTaxShort(delta) {
+  const pp = Math.round((Number(delta) || 0) * 100);
+  if (pp === 0) return "0 pp";
+  return `${pp > 0 ? "+" : MINUS}${Math.abs(pp)} pp`;
+}
+
+function civicParamVal(key, params = PARAMS_V3) {
+  return params?.[key]?.value ?? PARAMS_V3[key]?.value ?? 0;
+}
+
+function civicLabel(colId, val) {
+  if (!val) return "Follow national";
+  const opt = CIVICS[colId]?.options?.find((o) => o.id === val);
+  return opt ? opt.label : val;
+}
+
+export function civicOptionEffectLine(colId, opt, params = PARAMS_V3) {
   if (colId === "ownership") {
     const soe = Math.round(civicParamVal(opt.soeKey, params) * 100);
     const exprop = (civicParamVal(opt.expropKey, params) * 100).toFixed(1);
@@ -274,7 +346,29 @@ export function civicOptionEffectLine(colId, opt, params = PARAMS_V2) {
     const tfpStr = `TFP ${tfpDeltaPct < 0 ? MINUS : "+"}${Math.abs(tfpDeltaPct).toFixed(1)}%`;
     return `${nairuStr} \u00b7 ${tfpStr} \u00b7 Wage comp ${compPct}%`;
   }
+  if (colId === "housing") {
+    const omega = civicParamVal(opt.omegaKey, params);
+    const tfpDeltaPct = (omega - 1) * 100;
+    const shelterPct = civicParamVal(opt.shelterKey, params) * 100;
+    const supPct = Math.round(civicParamVal(opt.supplyKey, params) * 100);
+    if (Math.abs(tfpDeltaPct) < 0.05 && Math.abs(shelterPct) < 0.05 && supPct === 0) {
+      return "Baseline zoning \u00b7 0% TFP \u00b7 0% shelter";
+    }
+    const tfpStr = `TFP ${tfpDeltaPct < 0 ? MINUS : "+"}${Math.abs(tfpDeltaPct).toFixed(1)}%`;
+    const sheltStr = `Shelter ${shelterPct < 0 ? MINUS : "+"}${Math.abs(shelterPct).toFixed(1)}%`;
+    const supStr = `Supply ${supPct < 0 ? MINUS : "+"}${Math.abs(supPct)}%`;
+    return `${tfpStr} \u00b7 ${sheltStr} \u00b7 ${supStr}`;
+  }
   return "";
+}
+
+function renderEffectLinesHtml(fxText) {
+  const parts = String(fxText || "")
+    .split(" \u00b7 ")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!parts.length) return "";
+  return parts.map((part) => `<span class="es-civic-fx-line">${esc(part)}</span>`).join("");
 }
 
 /**
@@ -288,7 +382,7 @@ export function civicOptionEffectLine(colId, opt, params = PARAMS_V2) {
 export function estimateFiscalPreview(
   policy,
   baselineDeficitOrOpts = DEFAULT_TURN0_DEFICIT_GDP,
-  paramsOrOverrides = PARAMS_V2,
+  paramsOrOverrides = PARAMS_V3,
 ) {
   let baselineDeficitGdp = DEFAULT_TURN0_DEFICIT_GDP;
   let resolvedParamInput = paramsOrOverrides;
@@ -384,8 +478,74 @@ function summarizeDiffs(draft, reference) {
   return changes;
 }
 
-/** Build structured Model Book sections directly from `params` (default PARAMS_V2) as a fallback. */
-export function buildFallbackModelBook(params = PARAMS_V2) {
+function buildFallbackShockProfiles() {
+  return Object.values(SHOCK_PROFILES).map((pr) => {
+    const tilts = Object.entries(pr.sectorTilts || {})
+      .map(([sec, val]) => `${sec.replace(/_/g, " ")} ${val >= 0 ? "+" : MINUS}${Math.abs(Math.round(val * 100))}%`)
+      .join(", ");
+    return {
+      id: pr.id,
+      code: pr.code,
+      label: pr.label,
+      short: pr.short,
+      basis: pr.basis || "assumption",
+      years: pr.id === "none" ? "None (baseline)" : `Starts Yr ${pr.defaultOnsetTurn || 2} (${pr.rampQuarters}q/${pr.peakQuarters}q/${pr.tailQuarters}q)`,
+      magnitude: pr.summary,
+      sectorIncidenceText: tilts || "Uniform across all 20 sectors (0% tilt)",
+      summary: pr.summary,
+      note: pr.note,
+    };
+  });
+}
+
+function buildFallbackEventRules(P) {
+  const pct = (k, fb) => `${Math.round(civicParamVal(k, P) * 100)}%`;
+  const pct1 = (k, fb) => `${(civicParamVal(k, P) * 100).toFixed(1)}%`;
+  const spct1 = (k, fb) => {
+    const v = (P?.[k]?.value ?? fb) * 100;
+    return `${v < 0 ? MINUS : "+"}${Math.abs(v).toFixed(1)}%`;
+  };
+  return [
+    {
+      id: "bond_stress",
+      label: "Sovereign Bond Stress",
+      advisorId: "economy",
+      onsetCondition: `Debt/GDP >= ${pct("tmrw_debt_thresh2", 1.45)} and Deficit/GDP >= ${pct1("evt_bond_def_on", 0.08)}`,
+      exitCondition: `Debt/GDP <= ${pct("evt_bond_debt_off", 1.38)} or Deficit/GDP <= ${pct1("evt_bond_def_off", 0.06)}`,
+    },
+    {
+      id: "acute_rationing",
+      label: "Acute Rationing",
+      advisorId: "prosperity",
+      onsetCondition: `Shortage Index >= ${pct1("evt_ration_on", 0.20)}`,
+      exitCondition: `Shortage Index <= ${pct1("evt_ration_off", 0.14)}`,
+    },
+    {
+      id: "inflation_spiral",
+      label: "Unanchored Inflation",
+      advisorId: "economy",
+      onsetCondition: `Expected inflation >= ${pct1("evt_infl_on", 0.10)}`,
+      exitCondition: `Expected inflation <= ${pct1("evt_infl_off", 0.07)}`,
+    },
+    {
+      id: "housing_crunch",
+      label: "Housing Affordability Squeeze",
+      advisorId: "prosperity",
+      onsetCondition: `National rent burden >= ${pct1("evt_hous_burden_on", 0.31)} or waitlist >= ${pct1("evt_hous_short_on", 0.06)}`,
+      exitCondition: `National rent burden <= ${pct1("evt_hous_burden_off", 0.28)} and waitlist <= ${pct1("evt_hous_short_off", 0.03)}`,
+    },
+    {
+      id: "state_fiscal_squeeze",
+      label: "State Fiscal Squeeze",
+      advisorId: "commerce",
+      onsetCondition: `Overridden state relative GDP (vs national) <= ${spct1("evt_state_gdp_on", -0.06)} and annual net migration <= ${spct1("evt_state_mig_on", -0.004)}/yr`,
+      exitCondition: `Overridden state relative GDP (vs national) >= ${spct1("evt_state_gdp_off", -0.04)}`,
+    },
+  ];
+}
+
+/** Build structured Model Book sections directly from `params` (default PARAMS_V3) as a fallback. */
+export function buildFallbackModelBook(params = PARAMS_V3) {
   const P = resolveParams(params);
   const grouped = new Map();
   for (const [key, spec] of Object.entries(P)) {
@@ -393,41 +553,67 @@ export function buildFallbackModelBook(params = PARAMS_V2) {
     if (!grouped.has(grp)) grouped.set(grp, []);
     grouped.get(grp).push({ key, ...spec });
   }
+  const shockProfiles = buildFallbackShockProfiles();
+  const eventRules = buildFallbackEventRules(P);
   const sections = [];
   for (const [id, list] of grouped.entries()) {
     const meta = BOOK_GROUP_META[id] || { title: id, summary: "" };
-    sections.push({
+    const sec = {
       id,
       title: meta.title,
       summary: meta.summary,
       equations: [],
       params: list,
-    });
+    };
+    if (id === "shocks") sec.shockProfiles = shockProfiles;
+    if (id === "events") sec.eventRules = eventRules;
+    sections.push(sec);
   }
   sections.disclosures = [...DEFAULT_DISCLOSURES];
+  sections.shockProfiles = shockProfiles;
+  sections.eventRules = eventRules;
   return sections;
 }
 
-function normalizeBookPayload(raw, activeParams = PARAMS_V2) {
+function normalizeBookPayload(raw, activeParams = PARAMS_V3) {
+  const extractAux = (src, sections) => {
+    const shockSec = sections.find((s) => Array.isArray(s.shockProfiles));
+    const eventSec = sections.find((s) => Array.isArray(s.eventRules));
+    const shockProfiles = Array.isArray(src?.shockProfiles) && src.shockProfiles.length
+      ? src.shockProfiles
+      : (shockSec ? shockSec.shockProfiles : []);
+    const eventRules = Array.isArray(src?.eventRules) && src.eventRules.length
+      ? src.eventRules
+      : (eventSec ? eventSec.eventRules : []);
+    return { shockProfiles, eventRules };
+  };
+
   if (Array.isArray(raw) && raw.length) {
     const disclosures = Array.isArray(raw.disclosures) && raw.disclosures.length
       ? raw.disclosures
       : DEFAULT_DISCLOSURES;
-    return { sections: raw, channels: BALANCED_CHANNELS, disclosures };
+    const { shockProfiles, eventRules } = extractAux(raw, raw);
+    return { sections: raw, channels: BALANCED_CHANNELS, disclosures, shockProfiles, eventRules };
   }
   if (raw && typeof raw === "object" && Array.isArray(raw.sections) && raw.sections.length) {
+    const { shockProfiles, eventRules } = extractAux(raw, raw.sections);
     return {
       sections: raw.sections,
       channels: Array.isArray(raw.channels) && raw.channels.length ? raw.channels : BALANCED_CHANNELS,
       disclosures: Array.isArray(raw.disclosures) && raw.disclosures.length
         ? raw.disclosures
         : DEFAULT_DISCLOSURES,
+      shockProfiles,
+      eventRules,
     };
   }
+  const fb = buildFallbackModelBook(activeParams);
   return {
-    sections: buildFallbackModelBook(activeParams),
+    sections: fb,
     channels: BALANCED_CHANNELS,
     disclosures: DEFAULT_DISCLOSURES,
+    shockProfiles: fb.shockProfiles,
+    eventRules: fb.eventRules,
   };
 }
 
@@ -440,25 +626,47 @@ function fmtParamNumber(n) {
   return n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
 }
 
+function matchesArchetype(ed, ov) {
+  return (
+    Math.abs((ed.taxDelta || 0) - (ov.taxDelta || 0)) < 1e-6
+    && (ed.housing || null) === (ov.housing || null)
+    && (ed.labour || null) === (ov.labour || null)
+  );
+}
+
 /**
- * Create the 4-Column Civ IV Civics & Interactive Model Book modal.
+ * Create the 5-Column Civ IV Civics, State Policy Lab (Federalism), Scenario Lab Shock,
+ * and Interactive Model Book modal.
+ *
  * @param {{
- *   onApply?: (policy: object, meta: { mode: "enact"|"restart", resetTurn?: boolean, presetId: string }) => void,
- *   onCompare?: (policy: object, meta: { mode: "compare", resetTurn?: boolean, presetId: string }) => void,
+ *   shock?: { id: string, onsetTurn?: number, onset?: number }|string|null,
+ *   stateOverrides?: Record<string, import("../../sim/types.js").StatePolicyOverride>|null,
+ *   onApply?: (policy: object, meta: { mode: "enact"|"restart", resetTurn?: boolean, presetId: string, shock: object, stateOverrides: object }) => void,
+ *   onCompare?: (policy: object, meta: { mode: "compare", resetTurn?: boolean, presetId: string, shock: object, stateOverrides: object }) => void,
  *   onPreset?: (presetId: string, policy: object) => void,
  *   onClose?: () => void,
  *   onApplyRules?: (overrides: Record<string, number>, meta: { rulesSig: string, modifiedCount: number }) => void,
  *   onResetRules?: () => void,
+ *   onChangeShock?: (shock: { id: string, onsetTurn: number, onset: number }) => void,
+ *   onSetStateOverride?: (abbr: string, pkg: { taxDelta: number, housing: string|null, labour: string|null }|null) => void,
+ *   onApplyFederalismScenario?: (scenarioId: string, overrides: Record<string, object>) => void,
+ *   onClearStateOverrides?: () => void,
  *   getBookData?: (params?: object) => any,
  * }} [opts]
  */
 export function createCivicsModal({
+  shock: initialShock,
+  stateOverrides: initialStateOverrides,
   onApply,
   onCompare,
   onPreset,
   onClose,
   onApplyRules,
   onResetRules,
+  onChangeShock,
+  onSetStateOverride,
+  onApplyFederalismScenario,
+  onClearStateOverrides,
   getBookData,
 } = {}) {
   const modal = document.createElement("div");
@@ -469,13 +677,26 @@ export function createCivicsModal({
   let activeTab = "civics";
   let draft = clonePolicy(PRESETS.status_quo.policy);
   let committed = clonePolicy(PRESETS.status_quo.policy);
+  let draftShock = normalizeShockDraft(initialShock);
+  let activeStateOverrides = normalizeStateOverrides(initialStateOverrides);
+  let selectedState = "CA";
+  let stateEditor = { taxDelta: 0, housing: null, labour: null };
   let activeOverrides = {};
-  let activeParams = PARAMS_V2;
+  let activeParams = PARAMS_V3;
   let currentTurn = 0;
   let currentYear = BASELINE_YEAR;
   let baselineDeficitGdp = DEFAULT_TURN0_DEFICIT_GDP;
   let isOpen = false;
   let restoreFocus = null;
+
+  function loadStateEditorFor(abbr) {
+    selectedState = STATE_ABBRS.includes(abbr) ? abbr : "CA";
+    const cur = activeStateOverrides[selectedState];
+    stateEditor = cur
+      ? { taxDelta: cur.taxDelta, housing: cur.housing, labour: cur.labour }
+      : { taxDelta: 0, housing: null, labour: null };
+  }
+  loadStateEditorFor(selectedState);
 
   modal.innerHTML = `
     <div class="es-modal-card panel" role="dialog" aria-modal="true" aria-labelledby="es-modal-title">
@@ -490,6 +711,7 @@ export function createCivicsModal({
         <span class="es-rules-badge es-modal-rules-badge" data-modal-rules-badge hidden>Custom Rules (0)</span>
         <div class="es-modal-tabs" role="tablist" aria-label="Simulator Reference">
           <button type="button" class="es-modal-tab" role="tab" data-tab="civics" aria-selected="true">Civics &amp; Policies</button>
+          <button type="button" class="es-modal-tab" role="tab" data-tab="states" aria-selected="false">States<span class="es-tab-count" data-states-tab-count hidden></span></button>
           <button type="button" class="es-modal-tab" role="tab" data-tab="book" aria-selected="false">Model Book</button>
         </div>
         <span class="es-disclaimer-pill">${esc(SIM_BRAND.disclaimer)}</span>
@@ -504,29 +726,44 @@ export function createCivicsModal({
   const footEl = modal.querySelector("[data-modal-foot]");
   const titleEl = modal.querySelector("#es-modal-title");
   const modalRulesBadgeEl = modal.querySelector("[data-modal-rules-badge]");
+  const statesTabCountEl = modal.querySelector("[data-states-tab-count]");
 
   const dials = createModelBookDials({
     onApplyRules: (nextOverrides, meta) => {
       activeOverrides = { ...nextOverrides };
-      activeParams = withOverrides(activeOverrides, PARAMS_V2);
-      syncHeaderRulesBadge();
+      activeParams = withOverrides(activeOverrides, PARAMS_V3);
+      syncHeaderBadges();
       onApplyRules?.(activeOverrides, meta);
       if (isOpen) render();
     },
     onResetRules: () => {
       activeOverrides = {};
-      activeParams = PARAMS_V2;
-      syncHeaderRulesBadge();
+      activeParams = PARAMS_V3;
+      syncHeaderBadges();
       onResetRules?.();
       if (isOpen) render();
     },
   });
 
-  function syncHeaderRulesBadge() {
-    if (!modalRulesBadgeEl) return;
-    const count = Object.keys(activeOverrides).length;
-    modalRulesBadgeEl.hidden = count === 0;
-    modalRulesBadgeEl.textContent = `Custom Rules (${count})`;
+  function getDraftShock() {
+    return { id: draftShock.id, onsetTurn: draftShock.onsetTurn, onset: draftShock.onsetTurn };
+  }
+
+  function getStateOverrides() {
+    return normalizeStateOverrides(activeStateOverrides);
+  }
+
+  function syncHeaderBadges() {
+    if (modalRulesBadgeEl) {
+      const count = Object.keys(activeOverrides).length;
+      modalRulesBadgeEl.hidden = count === 0;
+      modalRulesBadgeEl.textContent = `Custom Rules (${count})`;
+    }
+    if (statesTabCountEl) {
+      const stCount = Object.keys(activeStateOverrides).length;
+      statesTabCountEl.hidden = stCount === 0;
+      statesTabCountEl.textContent = stCount > 0 ? String(stCount) : "";
+    }
   }
 
   function syncTabButtons() {
@@ -535,17 +772,71 @@ export function createCivicsModal({
       btn.setAttribute("aria-selected", String(on));
     });
     if (titleEl) {
-      titleEl.textContent = activeTab === "book"
-        ? "Model Book \u2014 Rules & Sources"
-        : "National Civics & Policies";
+      if (activeTab === "book") {
+        titleEl.textContent = "Model Book \u2014 Rules & Sources";
+      } else if (activeTab === "states") {
+        titleEl.textContent = "State Policy Lab \u2014 Federalism";
+      } else {
+        titleEl.textContent = "National Civics & Policies";
+      }
     }
-    syncHeaderRulesBadge();
+    syncHeaderBadges();
   }
 
   function detachDialsBeforeInnerHtml() {
     if (dials.el.parentNode && bodyEl.contains?.(dials.el)) {
       dials.el.remove?.();
     }
+  }
+
+  function buildShockPickerHtml() {
+    const isActive = draftShock.id !== DEFAULT_SHOCK_ID;
+    const shockOptionsHtml = Object.values(SHOCK_PROFILES)
+      .map((pr) => {
+        const label = pr.id === DEFAULT_SHOCK_ID ? pr.short : pr.label;
+        const sel = pr.id === draftShock.id ? " selected" : "";
+        return `<option value="${esc(pr.id)}"${sel}>${esc(label)}</option>`;
+      })
+      .join("");
+
+    const onsetVal = isActive ? draftShock.onsetTurn : DEFAULT_SHOCK_ONSET;
+    const onsetValues = [];
+    for (let t = SHOCK_ONSET_MIN; t <= SHOCK_ONSET_MAX; t++) onsetValues.push(t);
+    if (isActive && onsetVal > SHOCK_ONSET_MAX) onsetValues.push(onsetVal);
+
+    const onsetOptionsHtml = onsetValues
+      .map((t) => {
+        const yr = BASELINE_YEAR + t;
+        const sel = t === onsetVal ? " selected" : "";
+        return `<option value="${t}"${sel}>${yr} (Y${t})</option>`;
+      })
+      .join("");
+
+    return `<div class="es-shock-picker" data-shock-picker>` +
+      `<label class="es-shock-lbl" for="es-shock-select">External shock</label>` +
+      `<select id="es-shock-select" class="es-shock-select${isActive ? " active" : ""}" data-shock-select aria-label="External shock">${shockOptionsHtml}</select>` +
+      `<span class="es-shock-onset-wrap" data-shock-onset-wrap${isActive ? "" : " hidden"}>` +
+        `<label class="es-shock-lbl" for="es-shock-onset">Starts</label>` +
+        `<select id="es-shock-onset" class="es-shock-select es-shock-onset-select" data-shock-onset aria-label="Shock start year"${isActive ? "" : " disabled"}>${onsetOptionsHtml}</select>` +
+      `</span>` +
+    `</div>`;
+  }
+
+  function buildFederalismInlineSummaryHtml() {
+    const abbrs = Object.keys(activeStateOverrides);
+    const count = abbrs.length;
+    if (count === 0) {
+      return `<div class="es-fed-inline-summary" data-fed-inline-summary hidden></div>`;
+    }
+    const scId = detectFederalismScenario(activeStateOverrides);
+    const scName = scId !== "none" && scId !== "custom" && FEDERALISM_SCENARIOS[scId]
+      ? ` \u2014 ${FEDERALISM_SCENARIOS[scId].label}`
+      : ` (${abbrs.slice(0, 5).join(", ")}${count > 5 ? ` +${count - 5}` : ""})`;
+    return `<div class="es-fed-inline-summary" data-fed-inline-summary>` +
+      `<span class="es-fed-inline-dot" aria-hidden="true"></span>` +
+      `<span><b>${count} ${count === 1 ? "state" : "states"} with own policy</b>${esc(scName)}</span>` +
+      `<button type="button" class="es-inline-link" data-tab="states">Edit in States tab</button>` +
+    `</div>`;
   }
 
   function renderCivicsTab() {
@@ -568,9 +859,9 @@ export function createCivicsModal({
             const sel = draft[col.id] === opt.id;
             const fx = civicOptionEffectLine(col.id, opt, activeParams);
             return `<button type="button" class="es-civic-card${sel ? " selected" : ""}" role="radio" aria-checked="${sel}" data-civic-col="${esc(col.id)}" data-civic-val="${esc(opt.id)}">` +
-              `<span class="es-civic-card-top"><span class="es-civic-name">${esc(opt.label)}</span><span class="es-civic-radio" aria-hidden="true"></span></span>` +
-              `<span class="es-civic-desc">${esc(opt.summary)}</span>` +
-              `<span class="es-civic-fx">${esc(fx)}</span>` +
+              `<span class="es-civic-card-top"><span class="es-civic-name" title="${esc(opt.label)}">${esc(opt.label)}</span><span class="es-civic-radio" aria-hidden="true"></span></span>` +
+              `<span class="es-civic-desc" title="${esc(opt.summary)}">${esc(opt.summary)}</span>` +
+              `<span class="es-civic-fx">${renderEffectLinesHtml(fx)}</span>` +
               `</button>`;
           })
           .join("");
@@ -606,12 +897,154 @@ export function createCivicsModal({
     bodyEl.innerHTML =
       `<div class="es-scope-banner"><b>Scope &amp; Definitions:</b> ${esc(SIM_BRAND.scopeBanner)}</div>` +
       `<div class="es-presets-bar" role="group" aria-label="Policy Presets">` +
-        `<span class="es-presets-lbl">Presets</span>${presetsHtml}` +
+        `<div class="es-presets-pills"><span class="es-presets-lbl">Presets</span>${presetsHtml}</div>` +
+        buildShockPickerHtml() +
       `</div>` +
       `<p class="es-preset-summary" data-preset-summary>${esc(presetObj ? presetObj.summary : "Custom national policy mix \u2014 inspect fiscal balance preview below before committing.")}</p>` +
+      buildFederalismInlineSummaryHtml() +
       `<div class="es-civics-grid">${civicsHtml}</div>` +
       `<h3 class="es-sec-heading">Combined Effective Fiscal &amp; Trade Rates</h3>` +
       `<div class="es-sliders-grid">${slidersHtml}</div>`;
+
+    renderFooter();
+  }
+
+  function renderStatesTab() {
+    detachDialsBeforeInnerHtml();
+    const abbrs = Object.keys(activeStateOverrides);
+    const count = abbrs.length;
+    const matchedScenario = detectFederalismScenario(activeStateOverrides);
+
+    const allScenarios = Object.values(FEDERALISM_SCENARIOS);
+    const seenSc = new Set();
+    const scenarioGroupsHtml = [];
+    const renderScenarioBtn = (sc) => {
+      const on = matchedScenario === sc.id;
+      return `<button type="button" class="es-preset-pill es-fed-scenario-pill${on ? " active" : ""}" data-fed-scenario="${esc(sc.id)}" aria-pressed="${on}" title="${esc(sc.summary)}">${esc(sc.label)}</button>`;
+    };
+    for (const sc of allScenarios) {
+      if (seenSc.has(sc.id)) continue;
+      seenSc.add(sc.id);
+      const mirror = sc.pairId
+        ? FEDERALISM_SCENARIOS[sc.pairId]
+        : FEDERALISM_SCENARIOS[`${sc.id}_mirror`];
+      if (mirror && !seenSc.has(mirror.id)) {
+        seenSc.add(mirror.id);
+        scenarioGroupsHtml.push(`<span class="es-fed-pair">${renderScenarioBtn(sc)}${renderScenarioBtn(mirror)}</span>`);
+      } else {
+        scenarioGroupsHtml.push(renderScenarioBtn(sc));
+      }
+    }
+    const scenarioBtnsHtml =
+      `<div class="es-fed-scenarios-list">${scenarioGroupsHtml.join("")}</div>` +
+      `<button type="button" class="es-btn es-btn-ghost es-states-clear-btn" data-fed-clear${count === 0 ? " disabled" : ""}>Uniform (Clear All)</button>`;
+
+    const stateOptionsHtml = STATE_ABBRS.map((abbr) => {
+      const hasOv = Object.hasOwn(activeStateOverrides, abbr);
+      const name = STATE_NAMES[abbr] || abbr;
+      const sel = abbr === selectedState ? " selected" : "";
+      return `<option value="${esc(abbr)}"${sel}>${esc(abbr)} \u2014 ${esc(name)}${hasOv ? " \u2022" : ""}</option>`;
+    }).join("");
+
+    const archBtnsHtml = Object.values(STATE_ARCHETYPES)
+      .map((arch) => {
+        const on = matchesArchetype(stateEditor, arch.override);
+        return `<button type="button" class="es-state-arch-pill${on ? " active" : ""}" data-state-arch="${esc(arch.id)}" aria-pressed="${on}" title="${esc(arch.summary)}">${esc(arch.label)}</button>`;
+      })
+      .join("");
+
+    const housingOptionsHtml = `<option value=""${stateEditor.housing === null ? " selected" : ""}>Follow national (${esc(civicLabel("housing", draft.housing))})</option>` +
+      CIVICS.housing.options
+        .map((opt) => `<option value="${esc(opt.id)}"${stateEditor.housing === opt.id ? " selected" : ""}>${esc(opt.label)}</option>`)
+        .join("");
+
+    const labourOptionsHtml = `<option value=""${stateEditor.labour === null ? " selected" : ""}>Follow national (${esc(civicLabel("labour", draft.labour))})</option>` +
+      CIVICS.labour.options
+        .map((opt) => `<option value="${esc(opt.id)}"${stateEditor.labour === opt.id ? " selected" : ""}>${esc(opt.label)}</option>`)
+        .join("");
+
+    const taxTickPct = ((STATE_TAX_DELTA_RANGE.default - STATE_TAX_DELTA_RANGE.min) / (STATE_TAX_DELTA_RANGE.max - STATE_TAX_DELTA_RANGE.min)) * 100;
+    const isEditorNeutral = Math.abs(stateEditor.taxDelta || 0) < 1e-6 && stateEditor.housing === null && stateEditor.labour === null;
+    const stateIsOverridden = Object.hasOwn(activeStateOverrides, selectedState);
+
+    let tableBodyHtml;
+    if (count === 0) {
+      tableBodyHtml = `<div class="es-states-empty" data-states-empty>All 49 mapped states follow national policy. Pick a curated scenario above or configure any state on the left.</div>`;
+    } else {
+      const rows = abbrs
+        .map((abbr) => {
+          const ov = activeStateOverrides[abbr];
+          const isSel = abbr === selectedState;
+          return `<tr data-state-row="${esc(abbr)}"${isSel ? ` class="es-book-row-modified"` : ""}>` +
+            `<td><button type="button" class="es-state-chip-btn" data-state-pick="${esc(abbr)}" title="Edit ${esc(STATE_NAMES[abbr] || abbr)}"><b>${esc(abbr)}</b> <span class="muted">${esc(STATE_NAMES[abbr] || "")}</span></button></td>` +
+            `<td class="num">${esc(fmtStateTaxShort(ov.taxDelta))}</td>` +
+            `<td>${esc(civicLabel("housing", ov.housing))}</td>` +
+            `<td>${esc(civicLabel("labour", ov.labour))}</td>` +
+            `<td class="num"><button type="button" class="es-state-rm-btn" data-state-remove="${esc(abbr)}" aria-label="Remove override for ${esc(abbr)}" title="Reset ${esc(abbr)} to national policy">\u2715</button></td>` +
+          `</tr>`;
+        })
+        .join("");
+      tableBodyHtml =
+        `<table class="es-book-table es-states-table" data-states-table>` +
+          `<thead><tr><th>State</th><th class="num">Tax \u0394</th><th>Housing</th><th>Labour</th><th class="num"></th></tr></thead>` +
+          `<tbody>${rows}</tbody>` +
+        `</table>`;
+    }
+
+    const scenarioBadgeHtml = matchedScenario !== "none"
+      ? `<span class="es-dials-count-badge">${esc(matchedScenario === "custom" ? "Custom Lab" : FEDERALISM_SCENARIOS[matchedScenario].label)}</span>`
+      : "";
+
+    bodyEl.innerHTML =
+      `<div class="es-scope-banner"><b>State Policy Lab:</b> Overrides apply relative changes from each state's 2025 baseline (auto-balanced state operating budgets) and stay run-constant across all years. Monetary policy, tariffs, ownership, and Federal Treasury accounts remain national. Alaska &amp; Hawaii are simulated jointly off-map (read-only).</div>` +
+      `<div class="es-presets-bar es-states-scenarios" role="group" aria-label="Curated Federalism Scenarios">` +
+        `<span class="es-presets-lbl">Scenarios</span>${scenarioBtnsHtml}` +
+      `</div>` +
+      `<div class="es-states-layout">` +
+        `<section class="es-state-editor" data-state-editor aria-label="Edit single state policy">` +
+          `<h3 class="es-sec-heading">Configure State</h3>` +
+          `<div class="es-state-form-row">` +
+            `<label for="es-state-select">State (48 CONUS + DC)</label>` +
+            `<select id="es-state-select" class="es-state-select" data-state-select>${stateOptionsHtml}</select>` +
+          `</div>` +
+          `<div class="es-state-form-row">` +
+            `<span class="es-state-sub-lbl">Quick Archetypes</span>` +
+            `<div class="es-state-arch-bar" role="group" aria-label="State policy archetypes">${archBtnsHtml}</div>` +
+          `</div>` +
+          `<div class="es-state-form-row">` +
+            `<div class="es-slider-top">` +
+              `<label for="es-state-tax">State Tax \u0394 (vs. state 2025 baseline)</label>` +
+              `<span class="es-slider-val" data-state-tax-val>${esc(fmtStateTaxPp(stateEditor.taxDelta))}</span>` +
+            `</div>` +
+            `<div class="es-slider-track-wrap es-state-tax-track">` +
+              `<span class="es-baseline-tick es-state-tax-tick" style="left:${taxTickPct.toFixed(2)}%" title="State 2025 baseline (0 pp)"></span>` +
+              `<input id="es-state-tax" type="range" data-state-tax min="${STATE_TAX_DELTA_RANGE.min}" max="${STATE_TAX_DELTA_RANGE.max}" step="${STATE_TAX_DELTA_RANGE.step}" value="${stateEditor.taxDelta}">` +
+            `</div>` +
+            `<div class="es-slider-bounds"><span>${MINUS}6 pp</span><span>0 pp</span><span>+8 pp</span></div>` +
+          `</div>` +
+          `<div class="es-state-form-grid">` +
+            `<div class="es-state-form-row">` +
+              `<label for="es-state-housing">Housing Civic</label>` +
+              `<select id="es-state-housing" class="es-state-select" data-state-housing>${housingOptionsHtml}</select>` +
+            `</div>` +
+            `<div class="es-state-form-row">` +
+              `<label for="es-state-labour">Labour Civic</label>` +
+              `<select id="es-state-labour" class="es-state-select" data-state-labour>${labourOptionsHtml}</select>` +
+            `</div>` +
+          `</div>` +
+          `<div class="es-state-editor-actions">` +
+            `<button type="button" class="es-btn es-btn-primary" data-state-apply>Set State (${esc(selectedState)})</button>` +
+            `<button type="button" class="es-btn es-btn-ghost" data-state-reset${!stateIsOverridden && isEditorNeutral ? " disabled" : ""}>Reset ${esc(selectedState)}</button>` +
+          `</div>` +
+        `</section>` +
+        `<section class="es-states-table-wrap" aria-label="Active state overrides">` +
+          `<div class="es-states-table-head">` +
+            `<h3 class="es-sec-heading">Overridden States (${count})</h3>` +
+            scenarioBadgeHtml +
+          `</div>` +
+          tableBodyHtml +
+        `</section>` +
+      `</div>`;
 
     renderFooter();
   }
@@ -623,6 +1056,20 @@ export function createCivicsModal({
         `<div class="es-modal-actions">` +
           `<button type="button" class="es-btn" data-tab="civics">Back to Civics</button>` +
           `<button type="button" class="es-btn es-btn-ghost" data-close>Close</button>` +
+        `</div>`;
+      return;
+    }
+
+    if (activeTab === "states") {
+      const count = Object.keys(activeStateOverrides).length;
+      const summary = count > 0
+        ? `${count} ${count === 1 ? "state" : "states"} with own policy \u00b7 Run-constant overrides recompute immediately at ${currentYear}.`
+        : "All 49 mapped states currently follow national policy.";
+      footEl.innerHTML =
+        `<div class="es-preview-changes es-book-foot-credit">${esc(summary)}</div>` +
+        `<div class="es-modal-actions">` +
+          `<button type="button" class="es-btn" data-tab="civics">Back to Civics</button>` +
+          `<button type="button" class="es-btn es-btn-primary" data-close>Done</button>` +
         `</div>`;
       return;
     }
@@ -656,6 +1103,35 @@ export function createCivicsModal({
         `<div class="es-preview-changes" data-preview-changes title="${esc(changesText)}">${esc(changesText)}</div>` +
       `</div>` +
       `<div class="es-modal-actions">${actionsHtml}</div>`;
+  }
+
+  function syncShockPickerInPlace() {
+    const shockSel = bodyEl.querySelector("[data-shock-select]");
+    const onsetWrap = bodyEl.querySelector("[data-shock-onset-wrap]");
+    const onsetSel = bodyEl.querySelector("[data-shock-onset]");
+    const isActive = draftShock.id !== DEFAULT_SHOCK_ID;
+    if (shockSel) {
+      if (shockSel.value !== draftShock.id) shockSel.value = draftShock.id;
+      shockSel.classList.toggle("active", isActive);
+    }
+    if (onsetWrap) onsetWrap.hidden = !isActive;
+    if (onsetSel) {
+      onsetSel.disabled = !isActive;
+      if (isActive) onsetSel.removeAttribute?.("disabled");
+      else onsetSel.setAttribute?.("disabled", "");
+      if (isActive) {
+        const targetVal = String(draftShock.onsetTurn);
+        if (!onsetSel.querySelector(`option[value="${targetVal}"]`)) {
+          const optEl = document.createElement("option");
+          optEl.setAttribute("value", targetVal);
+          optEl.textContent = `${BASELINE_YEAR + draftShock.onsetTurn} (Y${draftShock.onsetTurn})`;
+          onsetSel.appendChild(optEl);
+        }
+        if (String(onsetSel.value) !== targetVal) {
+          onsetSel.value = targetVal;
+        }
+      }
+    }
   }
 
   function updateCivicsControlsInPlace() {
@@ -696,7 +1172,35 @@ export function createCivicsModal({
       }
     }
 
+    syncShockPickerInPlace();
     renderFooter();
+  }
+
+  function syncStateEditorInPlace() {
+    const taxInp = bodyEl.querySelector("[data-state-tax]");
+    const taxVal = bodyEl.querySelector("[data-state-tax-val]");
+    const hSel = bodyEl.querySelector("[data-state-housing]");
+    const lSel = bodyEl.querySelector("[data-state-labour]");
+    if (taxInp && Math.abs(Number(taxInp.value) - stateEditor.taxDelta) > 1e-6) {
+      taxInp.value = String(stateEditor.taxDelta);
+    }
+    if (taxVal) taxVal.textContent = fmtStateTaxPp(stateEditor.taxDelta);
+    if (hSel) hSel.value = stateEditor.housing || "";
+    if (lSel) lSel.value = stateEditor.labour || "";
+    bodyEl.querySelectorAll("[data-state-arch]").forEach((btn) => {
+      const arch = STATE_ARCHETYPES[btn.dataset.stateArch];
+      const on = Boolean(arch && matchesArchetype(stateEditor, arch.override));
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    });
+    const resetBtn = bodyEl.querySelector("[data-state-reset]");
+    if (resetBtn) {
+      const isNeutral = Math.abs(stateEditor.taxDelta || 0) < 1e-6 && stateEditor.housing === null && stateEditor.labour === null;
+      const disabled = !Object.hasOwn(activeStateOverrides, selectedState) && isNeutral;
+      resetBtn.disabled = disabled;
+      if (disabled) resetBtn.setAttribute?.("disabled", "");
+      else resetBtn.removeAttribute?.("disabled");
+    }
   }
 
   function renderDisclosuresHtml(disclosures) {
@@ -715,6 +1219,49 @@ export function createCivicsModal({
     `</section>`;
   }
 
+  function renderShockProfilesTableHtml(profiles) {
+    if (!Array.isArray(profiles) || !profiles.length) return "";
+    const rows = profiles
+      .map((pr) =>
+        `<tr data-shock-profile="${esc(pr.id || "")}">` +
+          `<td><b>${esc(pr.label || pr.id)}</b><span class="es-book-key">${esc(pr.code || pr.id)}</span></td>` +
+          `<td>${esc(pr.years || "")}</td>` +
+          `<td>${esc(pr.magnitude || pr.summary || "")}</td>` +
+          `<td>${esc(pr.sectorIncidenceText || "")}</td>` +
+          `<td><span class="es-basis-badge ${esc(pr.basis || "assumption")}">${esc(pr.basis || "assumption")}</span></td>` +
+        `</tr>`,
+      )
+      .join("");
+    return `<div class="es-book-subtable-wrap" data-book-shocks>` +
+      `<h4 class="es-book-subhead">Frozen External Shock Profiles (SHOCK_PROFILES)</h4>` +
+      `<table class="es-book-table es-book-subtable">` +
+        `<thead><tr><th>Shock</th><th>Timing</th><th>Magnitude &amp; Interactions</th><th>Sector Incidence</th><th>Basis</th></tr></thead>` +
+        `<tbody>${rows}</tbody>` +
+      `</table>` +
+    `</div>`;
+  }
+
+  function renderEventRulesTableHtml(rules) {
+    if (!Array.isArray(rules) || !rules.length) return "";
+    const rows = rules
+      .map((ev) =>
+        `<tr data-event-rule="${esc(ev.id || "")}">` +
+          `<td><b>${esc(ev.label || ev.id)}</b><span class="es-book-key">${esc(ev.id || "")}</span></td>` +
+          `<td>${esc(ev.onsetCondition || "")}</td>` +
+          `<td>${esc(ev.exitCondition || "")}</td>` +
+          `<td><span class="es-basis-badge calibrated">${esc(ev.advisorId || "")}</span></td>` +
+        `</tr>`,
+      )
+      .join("");
+    return `<div class="es-book-subtable-wrap" data-book-events>` +
+      `<h4 class="es-book-subhead">Live Threshold Event Rules (Hysteresis On/Off)</h4>` +
+      `<table class="es-book-table es-book-subtable">` +
+        `<thead><tr><th>Event</th><th>Onset Trigger</th><th>Hysteresis Exit</th><th>Advisor</th></tr></thead>` +
+        `<tbody>${rows}</tbody>` +
+      `</table>` +
+    `</div>`;
+  }
+
   function renderBookTab() {
     detachDialsBeforeInnerHtml();
 
@@ -724,10 +1271,10 @@ export function createCivicsModal({
     } catch {
       raw = null;
     }
-    const { sections, channels, disclosures } = normalizeBookPayload(raw, activeParams);
+    const { sections, channels, disclosures, shockProfiles, eventRules } = normalizeBookPayload(raw, activeParams);
 
     function resolveParamDisplay(p) {
-      const baseSpec = p.key ? PARAMS_V2[p.key] : null;
+      const baseSpec = p.key ? PARAMS_V3[p.key] : null;
       const liveVal = p.key && activeParams[p.key] ? activeParams[p.key].value : p.value;
       const isModified = Boolean(
         baseSpec && typeof liveVal === "number" && Math.abs(liveVal - baseSpec.value) > 1e-12,
@@ -738,12 +1285,14 @@ export function createCivicsModal({
 
     let citedParams = 0;
     let calibratedParams = 0;
+    let assumptionParams = 0;
     let customParams = 0;
     for (const sec of sections) {
       for (const p of sec.params || []) {
         const { effectiveBasis } = resolveParamDisplay(p);
         if (effectiveBasis === "cited") citedParams++;
         else if (effectiveBasis === "custom") customParams++;
+        else if (effectiveBasis === "assumption") assumptionParams++;
         else calibratedParams++;
       }
     }
@@ -758,11 +1307,29 @@ export function createCivicsModal({
       )
       .join("");
 
+    let renderedShockProfiles = false;
+    let renderedEventRules = false;
+
     const sectionsHtml = sections
       .map((sec) => {
         const eqsHtml = Array.isArray(sec.equations) && sec.equations.length
           ? sec.equations.map((eq) => `<code class="es-channel-eq">${esc(eq)}</code>`).join("")
           : "";
+        let extraHtml = "";
+        if (sec.id === "shocks" || Array.isArray(sec.shockProfiles)) {
+          const list = Array.isArray(sec.shockProfiles) ? sec.shockProfiles : shockProfiles;
+          if (list.length) {
+            extraHtml += renderShockProfilesTableHtml(list);
+            renderedShockProfiles = true;
+          }
+        }
+        if (sec.id === "events" || Array.isArray(sec.eventRules)) {
+          const list = Array.isArray(sec.eventRules) ? sec.eventRules : eventRules;
+          if (list.length) {
+            extraHtml += renderEventRulesTableHtml(list);
+            renderedEventRules = true;
+          }
+        }
         const rowsHtml = (sec.params || [])
           .map((p) => {
             const { liveVal, isModified, effectiveBasis } = resolveParamDisplay(p);
@@ -783,6 +1350,7 @@ export function createCivicsModal({
           `<h3 class="es-sec-heading">${esc(sec.title)}</h3>` +
           (sec.summary ? `<p class="es-book-sec-desc">${esc(sec.summary)}</p>` : "") +
           eqsHtml +
+          extraHtml +
           `<table class="es-book-table">` +
             `<thead><tr><th>Parameter</th><th class="num">Value</th><th class="num">Range</th><th>Basis</th><th>Source / Calibration Note</th></tr></thead>` +
             `<tbody>${rowsHtml}</tbody>` +
@@ -791,6 +1359,23 @@ export function createCivicsModal({
       })
       .join("");
 
+    let trailingAuxHtml = "";
+    if (!renderedShockProfiles && shockProfiles.length) {
+      trailingAuxHtml += `<section class="es-book-sec" data-book-sec="shock-profiles">` +
+        `<h3 class="es-sec-heading">Scenario Lab External Macro Shocks</h3>` +
+        renderShockProfilesTableHtml(shockProfiles) +
+      `</section>`;
+    }
+    if (!renderedEventRules && eventRules.length) {
+      trailingAuxHtml += `<section class="es-book-sec" data-book-sec="event-rules">` +
+        `<h3 class="es-sec-heading">Deterministic Threshold Stress Events</h3>` +
+        renderEventRulesTableHtml(eventRules) +
+      `</section>`;
+    }
+
+    const assumptionLegendHtml = (assumptionParams > 0 || shockProfiles.length > 0)
+      ? `<span><span class="es-basis-badge assumption">assumption</span> Stylized assumption (${assumptionParams > 0 ? `${assumptionParams} scalars${shockProfiles.length > 0 ? ` + ${shockProfiles.length} shock profiles` : ""}` : `${shockProfiles.length} shock profiles`})</span>`
+      : "";
     const customLegendHtml = customParams > 0
       ? `<span><span class="es-basis-badge custom">custom</span> User-overridden dial value (${customParams})</span>`
       : "";
@@ -798,19 +1383,21 @@ export function createCivicsModal({
     bodyEl.innerHTML =
       `<div data-dials-host></div>` +
       `<div class="es-book-intro">` +
-        `<p><b>Dynamic 20-Sector U.S. Macroeconomic Model with Shift-Share Regional Incidence</b> (${esc(MODEL_VERSION)}). ` +
-        `All structural parameters used by the simulation engine are exposed below (20-sector &amp; quintile baseline tables live in <code>web/data/macro_baseline.json</code>). Every trajectory is 100% deterministic.</p>` +
+        `<p><b>Dynamic 20-Sector U.S. Macroeconomic Model with Shift-Share Regional Incidence &amp; Federalism</b> (${esc(MODEL_VERSION)}). ` +
+        `All structural parameters used by the simulation engine are exposed below (20-sector, quintile, and AK/HI split baseline tables live in <code>web/data/macro_baseline.json</code>). Every trajectory is 100% deterministic.</p>` +
         `<p class="muted">${esc(SIM_BRAND.creditLine)}</p>` +
         `<div class="es-book-legend">` +
           `<span><span class="es-basis-badge cited">cited</span> Direct published parameter value (${citedParams})</span>` +
           `<span><span class="es-basis-badge calibrated">calibrated</span> Structural calibration / literature-anchored (${calibratedParams})</span>` +
+          assumptionLegendHtml +
           customLegendHtml +
         `</div>` +
       `</div>` +
       renderDisclosuresHtml(disclosures) +
       `<h3 class="es-sec-heading">Eight Balanced Economic Channels</h3>` +
       `<div class="es-channels-grid">${channelsHtml}</div>` +
-      sectionsHtml;
+      sectionsHtml +
+      trailingAuxHtml;
 
     const dialsHost = bodyEl.querySelector("[data-dials-host]");
     if (dialsHost) dialsHost.appendChild(dials.el);
@@ -821,11 +1408,12 @@ export function createCivicsModal({
   function render() {
     syncTabButtons();
     if (activeTab === "book") renderBookTab();
+    else if (activeTab === "states") renderStatesTab();
     else renderCivicsTab();
   }
 
   function setTab(tab) {
-    activeTab = tab === "book" ? "book" : "civics";
+    activeTab = normalizeTab(tab);
     render();
   }
 
@@ -833,13 +1421,13 @@ export function createCivicsModal({
     if (overrides !== undefined) {
       dials.setOverrides(overrides);
       activeOverrides = dials.getCommittedOverrides();
-      activeParams = isParamRegistry(params) ? params : withOverrides(activeOverrides, PARAMS_V2);
+      activeParams = isParamRegistry(params) ? params : withOverrides(activeOverrides, PARAMS_V3);
     } else if (isParamRegistry(params)) {
       activeParams = params;
       activeOverrides = extractOverridesFromParams(params);
       dials.setOverrides(activeOverrides);
     }
-    syncHeaderRulesBadge();
+    syncHeaderBadges();
   }
 
   function setOverrides(overrides = null) {
@@ -847,8 +1435,20 @@ export function createCivicsModal({
     if (isOpen) render();
   }
 
-  function setParams(params = PARAMS_V2) {
+  function setParams(params = PARAMS_V3) {
     applyRulesState({ params: resolveParams(params) });
+    if (isOpen) render();
+  }
+
+  function setShock(shock) {
+    draftShock = normalizeShockDraft(shock);
+    if (isOpen && activeTab === "civics") syncShockPickerInPlace();
+  }
+
+  function setStateOverrides(stateOverrides) {
+    activeStateOverrides = normalizeStateOverrides(stateOverrides);
+    loadStateEditorFor(selectedState);
+    syncHeaderBadges();
     if (isOpen) render();
   }
 
@@ -858,6 +1458,14 @@ export function createCivicsModal({
     if (Number.isFinite(opts?.baselineDeficitGdp)) {
       baselineDeficitGdp = opts.baselineDeficitGdp;
     }
+    if (opts?.shock !== undefined) {
+      draftShock = normalizeShockDraft(opts.shock);
+    }
+    if (opts?.stateOverrides !== undefined) {
+      activeStateOverrides = normalizeStateOverrides(opts.stateOverrides);
+      loadStateEditorFor(selectedState);
+      syncHeaderBadges();
+    }
     if (opts?.overrides !== undefined || opts?.ruleOverrides !== undefined || opts?.params !== undefined) {
       applyRulesState({
         overrides: opts.overrides ?? opts.ruleOverrides,
@@ -865,6 +1473,7 @@ export function createCivicsModal({
       });
     }
     if (isOpen && activeTab === "civics") updateCivicsControlsInPlace();
+    else if (isOpen && activeTab === "states") renderStatesTab();
   }
 
   function focusInitialElement() {
@@ -888,6 +1497,17 @@ export function createCivicsModal({
     if (Number.isFinite(normalized.baselineDeficitGdp)) {
       baselineDeficitGdp = normalized.baselineDeficitGdp;
     }
+    if (normalized.shock !== undefined) {
+      draftShock = normalizeShockDraft(normalized.shock);
+    }
+    if (normalized.stateOverrides !== undefined) {
+      activeStateOverrides = normalizeStateOverrides(normalized.stateOverrides);
+    }
+    if (typeof normalized.stateAbbr === "string" && STATE_ABBRS.includes(normalized.stateAbbr)) {
+      loadStateEditorFor(normalized.stateAbbr);
+    } else {
+      loadStateEditorFor(selectedState);
+    }
     if (
       normalized.overrides !== undefined
       || normalized.ruleOverrides !== undefined
@@ -902,7 +1522,7 @@ export function createCivicsModal({
       dials.setOverrides(activeOverrides);
     }
 
-    activeTab = normalized.tab === "book" ? "book" : "civics";
+    activeTab = normalizeTab(normalized.initialTab ?? normalized.tab);
 
     if (!isOpen && typeof document !== "undefined") {
       restoreFocus = document.activeElement || null;
@@ -972,7 +1592,7 @@ export function createCivicsModal({
     const inModal = Boolean(e.target && modal.contains?.(e.target));
     const onForm = inModal && isFormControl(e.target);
 
-    // Let focused sliders/inputs inside the modal process navigation/slider keys natively;
+    // Let focused sliders/selects/inputs inside the modal process navigation keys natively;
     // onModalKeyDown will stop them in bubble phase before window/main.js sees them.
     if (onForm && (NAV_KEYS.has(rawKey) || rawKey === "Enter")) {
       return;
@@ -998,7 +1618,7 @@ export function createCivicsModal({
     }
   };
 
-  // Bubble-phase guard on modal stops form-control keys (e.g. Arrow keys on sliders)
+  // Bubble-phase guard on modal stops form-control keys (e.g. Arrow keys on sliders/selects)
   // after the control handles them, before they reach window/main.js.
   const onModalKeyDown = (e) => {
     if (!isOpen) return;
@@ -1042,40 +1662,182 @@ export function createCivicsModal({
       }
       return;
     }
+    const fedScenarioBtn = e.target?.closest?.("[data-fed-scenario]");
+    if (fedScenarioBtn) {
+      const scId = fedScenarioBtn.dataset.fedScenario;
+      const sc = FEDERALISM_SCENARIOS[scId];
+      if (sc) {
+        activeStateOverrides = normalizeStateOverrides(sc.overrides);
+        loadStateEditorFor(selectedState);
+        syncHeaderBadges();
+        renderStatesTab();
+        onApplyFederalismScenario?.(scId, getStateOverrides());
+      }
+      return;
+    }
+    const fedClearBtn = e.target?.closest?.("[data-fed-clear]");
+    if (fedClearBtn) {
+      if (fedClearBtn.disabled) return;
+      activeStateOverrides = {};
+      loadStateEditorFor(selectedState);
+      syncHeaderBadges();
+      renderStatesTab();
+      onClearStateOverrides?.();
+      return;
+    }
+    const archBtn = e.target?.closest?.("[data-state-arch]");
+    if (archBtn) {
+      const arch = STATE_ARCHETYPES[archBtn.dataset.stateArch];
+      if (arch) {
+        stateEditor = {
+          taxDelta: arch.override.taxDelta,
+          housing: arch.override.housing,
+          labour: arch.override.labour,
+        };
+        syncStateEditorInPlace();
+      }
+      return;
+    }
+    const statePickBtn = e.target?.closest?.("[data-state-pick]");
+    if (statePickBtn) {
+      loadStateEditorFor(statePickBtn.dataset.statePick);
+      renderStatesTab();
+      return;
+    }
+    const stateRemoveBtn = e.target?.closest?.("[data-state-remove]");
+    if (stateRemoveBtn) {
+      const abbr = stateRemoveBtn.dataset.stateRemove;
+      if (abbr && Object.hasOwn(activeStateOverrides, abbr)) {
+        const next = { ...activeStateOverrides };
+        delete next[abbr];
+        activeStateOverrides = normalizeStateOverrides(next);
+        if (abbr === selectedState) loadStateEditorFor(selectedState);
+        syncHeaderBadges();
+        renderStatesTab();
+        onSetStateOverride?.(abbr, null);
+      }
+      return;
+    }
+    const stateApplyBtn = e.target?.closest?.("[data-state-apply]");
+    if (stateApplyBtn) {
+      const nextMap = { ...activeStateOverrides, [selectedState]: { ...stateEditor } };
+      activeStateOverrides = normalizeStateOverrides(nextMap);
+      const committedPkg = activeStateOverrides[selectedState]
+        ? { ...activeStateOverrides[selectedState] }
+        : null;
+      loadStateEditorFor(selectedState);
+      syncHeaderBadges();
+      renderStatesTab();
+      onSetStateOverride?.(selectedState, committedPkg);
+      return;
+    }
+    const stateResetBtn = e.target?.closest?.("[data-state-reset]");
+    if (stateResetBtn) {
+      if (stateResetBtn.disabled) return;
+      const had = Object.hasOwn(activeStateOverrides, selectedState);
+      const next = { ...activeStateOverrides };
+      delete next[selectedState];
+      activeStateOverrides = normalizeStateOverrides(next);
+      loadStateEditorFor(selectedState);
+      syncHeaderBadges();
+      renderStatesTab();
+      if (had) onSetStateOverride?.(selectedState, null);
+      return;
+    }
     const actBtn = e.target?.closest?.("[data-act]");
     if (actBtn) {
       const act = actBtn.dataset.act;
       const applied = clonePolicy(draft);
       const presetId = detectMatchingPreset(applied);
+      const shockPayload = getDraftShock();
+      const fedPayload = getStateOverrides();
       committed = clonePolicy(applied);
       close();
       if (act === "enact") {
-        onApply?.(applied, { mode: "enact", presetId });
+        onApply?.(applied, { mode: "enact", presetId, shock: shockPayload, stateOverrides: fedPayload });
       } else if (act === "compare") {
         if (typeof onCompare === "function") {
-          onCompare(applied, { mode: "compare", resetTurn: false, presetId });
+          onCompare(applied, { mode: "compare", resetTurn: false, presetId, shock: shockPayload, stateOverrides: fedPayload });
         } else {
-          onApply?.(applied, { mode: "restart", resetTurn: false, presetId });
+          onApply?.(applied, { mode: "restart", resetTurn: false, presetId, shock: shockPayload, stateOverrides: fedPayload });
         }
       } else {
-        onApply?.(applied, { mode: "restart", resetTurn: true, presetId });
+        onApply?.(applied, { mode: "restart", resetTurn: true, presetId, shock: shockPayload, stateOverrides: fedPayload });
       }
     }
   };
 
   const onModalInput = (e) => {
     const inp = e.target?.closest?.("input[data-slider]");
-    if (!inp) return;
-    const key = inp.dataset.slider;
-    const num = Number(inp.value);
-    if (key && Number.isFinite(num)) {
-      draft[key] = Number(num.toFixed(6));
-      updateCivicsControlsInPlace();
+    if (inp) {
+      const key = inp.dataset.slider;
+      const num = Number(inp.value);
+      if (key && Number.isFinite(num)) {
+        draft[key] = Number(num.toFixed(6));
+        updateCivicsControlsInPlace();
+      }
+      return;
+    }
+    const stTax = e.target?.closest?.("input[data-state-tax]");
+    if (stTax) {
+      const num = Number(stTax.value);
+      if (Number.isFinite(num)) {
+        const clamped = Math.min(STATE_TAX_DELTA_RANGE.max, Math.max(STATE_TAX_DELTA_RANGE.min, num));
+        const snapped = Math.round(clamped * 100) / 100;
+        stateEditor.taxDelta = snapped === 0 ? 0 : snapped;
+        syncStateEditorInPlace();
+      }
+    }
+  };
+
+  const onModalChange = (e) => {
+    const shockSel = e.target?.closest?.("[data-shock-select]");
+    if (shockSel) {
+      const nextId = shockSel.value;
+      if (nextId === DEFAULT_SHOCK_ID || !Object.hasOwn(SHOCK_PROFILES, nextId)) {
+        draftShock = { id: DEFAULT_SHOCK_ID, onsetTurn: 0, onset: 0 };
+      } else {
+        const prevOnset = draftShock.onsetTurn >= 1
+          ? draftShock.onsetTurn
+          : (SHOCK_PROFILES[nextId]?.defaultOnsetTurn || DEFAULT_SHOCK_ONSET);
+        draftShock = { id: nextId, onsetTurn: prevOnset, onset: prevOnset };
+      }
+      syncShockPickerInPlace();
+      onChangeShock?.(getDraftShock());
+      return;
+    }
+    const onsetSel = e.target?.closest?.("[data-shock-onset]");
+    if (onsetSel) {
+      const parsed = Math.round(Number(onsetSel.value));
+      if (draftShock.id !== DEFAULT_SHOCK_ID && Number.isFinite(parsed) && parsed >= 1 && parsed <= 20) {
+        draftShock = { id: draftShock.id, onsetTurn: parsed, onset: parsed };
+        syncShockPickerInPlace();
+        onChangeShock?.(getDraftShock());
+      }
+      return;
+    }
+    const stateSel = e.target?.closest?.("[data-state-select]");
+    if (stateSel) {
+      loadStateEditorFor(stateSel.value);
+      renderStatesTab();
+      return;
+    }
+    const hSel = e.target?.closest?.("[data-state-housing]");
+    if (hSel) {
+      stateEditor.housing = hSel.value || null;
+      syncStateEditorInPlace();
+      return;
+    }
+    const lSel = e.target?.closest?.("[data-state-labour]");
+    if (lSel) {
+      stateEditor.labour = lSel.value || null;
+      syncStateEditorInPlace();
     }
   };
 
   modal.addEventListener("click", onModalClick);
   modal.addEventListener("input", onModalInput);
+  modal.addEventListener("change", onModalChange);
 
   function destroy() {
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
@@ -1084,6 +1846,7 @@ export function createCivicsModal({
     modal.removeEventListener("keydown", onModalKeyDown);
     modal.removeEventListener("click", onModalClick);
     modal.removeEventListener("input", onModalInput);
+    modal.removeEventListener("change", onModalChange);
     dials.destroy();
     modal.remove?.();
   }
@@ -1097,7 +1860,11 @@ export function createCivicsModal({
     setPolicy,
     setOverrides,
     setParams,
+    setShock,
+    setStateOverrides,
     getDraftPolicy: () => clonePolicy(draft),
+    getDraftShock,
+    getStateOverrides,
     getDraftOverrides: () => dials.getDraftOverrides(),
     getActiveParams: () => activeParams,
     get activeTab() { return activeTab; },

@@ -1,12 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { installPlaceCard, resolveStateIndexByFips } from "../../web/js/ext/econSim/placeCard.js";
+import { MODEL_VERSION } from "../../web/js/sim/types.js";
+import { CIVICS, STATE_ARCHETYPES } from "../../web/js/sim/params.js";
+import {
+  installPlaceCard,
+  resolveStateIndexByFips,
+  formatCrossStateMixLine,
+} from "../../web/js/ext/econSim/placeCard.js";
+import { installAkHiInset, readAkHiLensReadout } from "../../web/js/ext/econSim/akhiInset.js";
 import { registerMapCues, prosperityBucketColor, portThroughputRatio } from "../../web/js/ext/econSim/mapCues.js";
 import { buildCityModel, applySimToModel, placeDistricts } from "../../web/js/ext/cityView/model.js";
 import { edgePath, fillPath, districtSectorDelta, plaqueText } from "../../web/js/ext/cityView/mapLayer.js";
 import { render, updateSim } from "../../web/js/ext/cityView/screen.js";
 import { prepareWorld } from "../../web/js/world.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..", "..");
 
 // --- minimal DOM & Canvas2D test harnesses (zero npm, Node ESM) ----------------------------------------------------
 
@@ -464,8 +477,8 @@ test("mapCues.js: pure helpers, zero draws when simView==null, all 4 cues draw &
     };
 
     const cleanup = registerMapCues(app);
-    assert.equal(registered.length, 4);
-    assert.deepEqual(registered.map((l) => l.z), [59, 61, 65.5, 66]);
+    assert.equal(registered.length, 5);
+    assert.deepEqual(registered.map((l) => l.z), [59, 61, 65.5, 66, 52]);
 
     const vp = { x0: -50, y0: -50, x1: 200, y1: 200, s: 1.8, dpr: 1 };
     const mkOpts = (sv) => ({
@@ -535,7 +548,7 @@ test("mapCues.js: pure helpers, zero draws when simView==null, all 4 cues draw &
     assert.ok(recMigB.ops.some((o) => o.op === "fill" && o.style === "#f28b74"), "outflow migration draws coral chevron");
 
     cleanup();
-    assert.equal(registered.length, 0, "cleanup must unregister all 4 static layers");
+    assert.equal(registered.length, 0, "cleanup must unregister all 5 static layers");
   } finally {
     globalThis.Path2D = prevPath2D;
   }
@@ -854,4 +867,554 @@ test("cityView/screen.js: updateSim patches live slots preserving scrollTop and 
   assert.ok(wfSource.innerHTML.includes("ACS 2025, table C24030"), "Workforce source note must restore baseline ACS note on exit");
   assert.ok(!wfSource.innerHTML.includes("Simulated"), "Workforce source note must clear Simulated text on exit");
   assert.equal(dock.scrollTop, 310);
+});
+
+// --- 4. v0.5 Wave 2E tests: State Policy expander, Cross-State Mix, City View chips & AK/HI Inset -----------------
+
+test("v0.5 placeCard.js: State Policy expander (6 archetypes + 3 controls + Apply/Reset), Fiscal Squeeze, muni spread, dynamic MODEL_VERSION, scrollTop preservation", () => {
+  const doc = makeMiniDoc();
+  const panel = doc._register("city-panel", doc.createElement("aside"));
+  panel.dataset.kind = "state";
+  const head = doc.createElement("div");
+  head.className = "cp-head";
+  panel.appendChild(head);
+
+  const calls = [];
+  let openedStatesTab = 0;
+  const emitter = makeEmitter();
+  const baseMicro = {
+    idx: 0,
+    fips: "06",
+    abbr: "CA",
+    name: "California",
+    gdp: 4.1e12,
+    gdpVsSq: -0.082,
+    population: 38_500_000,
+    employed: 18_200_000,
+    unemployment: 0.056,
+    median_income: 94000,
+    median_rent: 2350,
+    home_value: 780000,
+    rent_burden: 0.30,
+    shortage: 0.09,
+    net_migration: -240_000,
+    net_migration_rate: -0.006,
+    muniSpread: 0,
+    vsSq: { gdp: -0.082, unemploymentPp: 0.008 },
+    sectors: [],
+  };
+
+  const app = {
+    ...emitter,
+    panels: { element: panel },
+    w: { raw: { states: [{ fips: "06", abbr: "CA", name: "California" }] } },
+    data: { states: [{ fips: "06", abbr: "CA", name: "California" }] },
+    state: {
+      selectedCity: null,
+      selectedState: 0,
+      compare: null,
+      simView: {
+        rev: 1,
+        year: 2030,
+        presetId: "status_quo",
+        presetLabel: "Status Quo 2025",
+        isV1Legacy: true,
+        modelVersion: MODEL_VERSION,
+        stateOverrides: {},
+        events: [],
+        regional: { states: [{ idx: 0, fips: "06", abbr: "CA" }] },
+        stateMicro: () => baseMicro,
+      },
+    },
+  };
+
+  const dispose = installPlaceCard(app, {
+    onSetStateOverride: (abbr, pkg) => calls.push({ abbr, pkg }),
+    onOpenStatesTab: () => { openedStatesTab += 1; },
+  });
+
+  try {
+    panel.dispatchEvent({ type: "panel:render", detail: { type: "state", data: { fips: "06", abbr: "CA", sub: "CA · FIPS 06" }, el: panel } });
+    const card = panel.querySelector(".es-place");
+    assert.ok(card);
+    const refs = card._esRefs;
+
+    // Dynamic MODEL_VERSION (PARAMS_V3), never hardcoded PARAMS_V2
+    assert.ok(refs.sub.textContent.includes(`v1 link \u00b7 ${MODEL_VERSION}`), `expected dynamic ${MODEL_VERSION} in "${refs.sub.textContent}"`);
+    assert.equal(refs.sub.textContent.includes("PARAMS_V2"), false);
+
+    // State Policy row visible, following national policy initially, expander collapsed
+    assert.equal(refs.statePolicyWrap.hidden, false);
+    assert.equal(refs.cityMixWrap.hidden, true);
+    assert.equal(refs.spFollowText.hidden, false);
+    assert.equal(refs.spFollowText.textContent, "Following national policy");
+    assert.equal(refs.spExpander.hidden, true);
+    assert.equal(refs.chipSqueeze.hidden, true);
+    assert.equal(refs.chipMuni.hidden, true);
+    assert.equal(refs.spArchBtns.length, Object.keys(STATE_ARCHETYPES).length);
+    assert.equal(refs.spArchBtns.length, 6);
+
+    // "All states ›" callback works
+    refs.allStatesBtn.dispatchEvent({ type: "click" });
+    assert.equal(openedStatesTab, 1);
+
+    // Toggle expander open
+    refs.spToggleBtn.dispatchEvent({ type: "click" });
+    assert.equal(refs.spExpander.hidden, false);
+    assert.equal(refs.spToggleBtn.getAttribute("aria-expanded"), "true");
+
+    // Pick "Higher State Taxes" archetype, then choose Rent Freeze + Strict Job Protection and click Apply
+    const higherBtn = refs.spArchBtns.find((a) => a.id === "higher_taxes").btn;
+    const expectedHigherTax = STATE_ARCHETYPES.higher_taxes.override.taxDelta;
+    const expectedHigherPp = Math.round(expectedHigherTax * 100);
+    higherBtn.dispatchEvent({ type: "click" });
+    assert.equal(refs.spTaxInput.value, String(expectedHigherPp));
+    assert.equal(refs.spTaxVal.textContent, `+${expectedHigherPp} pp`);
+
+    refs.spHousingSel.value = "rent_freeze_alloc";
+    refs.spHousingSel.dispatchEvent({ type: "change" });
+    refs.spLabourSel.value = "rigid_mandates";
+    refs.spLabourSel.dispatchEvent({ type: "change" });
+
+    refs.spApplyBtn.dispatchEvent({ type: "click" });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], {
+      abbr: "CA",
+      pkg: { taxDelta: expectedHigherTax, housing: "rent_freeze_alloc", labour: "rigid_mandates" },
+    });
+
+    // Simulate updated simView with CA override + State Fiscal Squeeze + 344 bps muni spread -> patches IN PLACE!
+    panel.scrollTop = 260;
+    app.state.simView = {
+      ...app.state.simView,
+      rev: 2,
+      year: 2035,
+      isV1Legacy: false,
+      isV2Legacy: true,
+      stateOverrides: {
+        CA: { taxDelta: expectedHigherTax, housing: "rent_freeze_alloc", labour: "rigid_mandates" },
+      },
+      events: [
+        { id: "state_fiscal_squeeze", stateAbbr: "CA", status: "active", onsetTurn: 3, onsetYear: 2028 },
+      ],
+      stateMicro: () => ({ ...baseMicro, muniSpread: 0.0344 }),
+    };
+    app.emit("sim", app.state.simView);
+
+    const rentFreezeLabel = CIVICS.housing.options.find((o) => o.id === "rent_freeze_alloc").label;
+    assert.equal(panel.querySelector(".es-place"), card, "in-place state policy patch must reuse exact .es-place node");
+    assert.equal(panel.scrollTop, 260, "state policy patch must NEVER reset panel.scrollTop");
+    assert.ok(refs.sub.textContent.includes(`v2 link \u00b7 ${MODEL_VERSION}`));
+    assert.equal(refs.spFollowText.hidden, true);
+    assert.equal(refs.spChipTax.hidden, false);
+    assert.equal(refs.spChipTax.textContent, `Tax +${expectedHigherPp} pp`);
+    assert.equal(refs.spChipHousing.hidden, false);
+    assert.equal(refs.spChipHousing.textContent, rentFreezeLabel);
+    assert.equal(refs.spChipLabour.hidden, false);
+    assert.equal(refs.spChipLabour.textContent, "Strict Job Protection");
+    assert.equal(refs.chipSqueeze.hidden, false);
+    assert.equal(refs.chipSqueeze.textContent, "State Fiscal Squeeze");
+    assert.equal(refs.chipMuni.hidden, false);
+    assert.equal(refs.chipMuni.textContent, "Muni spread +344 bps");
+
+    // Reset clears draft controls and emits null override
+    refs.spResetBtn.dispatchEvent({ type: "click" });
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], { abbr: "CA", pkg: null });
+    assert.equal(refs.spTaxInput.value, "0");
+    assert.equal(refs.spHousingSel.value, "");
+    assert.equal(refs.spLabourSel.value, "");
+  } finally {
+    dispose();
+  }
+});
+
+test("v0.5 placeCard.js & cityView/screen.js: cross-state metro area-share disclosure and overridden state chips", () => {
+  assert.equal(
+    formatCrossStateMixLine([{ abbr: "NJ", share: 6 / 11 }, { abbr: "NY", share: 5 / 11 }]),
+    "State policy mix: NJ 55% \u00b7 NY 45% (by mapped area)",
+  );
+  assert.equal(formatCrossStateMixLine([{ abbr: "TX", share: 1 }]), "");
+
+  // 1. Place Card on cross-state NYC metro
+  const doc = makeMiniDoc();
+  const panel = doc._register("city-panel", doc.createElement("aside"));
+  panel.dataset.kind = "city";
+  const head = doc.createElement("div");
+  head.className = "cp-head";
+  panel.appendChild(head);
+
+  const nyc = { id: "35620", name: "New York", population: 19_000_000, states: ["NY", "NJ"] };
+  const emitter = makeEmitter();
+  const app = {
+    ...emitter,
+    panels: { element: panel },
+    data: { states: [], cities: [nyc] },
+    w: { raw: { states: [] } },
+    state: {
+      selectedCity: nyc,
+      selectedState: null,
+      compare: null,
+      simView: {
+        rev: 1,
+        year: 2035,
+        presetId: "status_quo",
+        presetLabel: "Status Quo 2025",
+        stateOverrides: {
+          NJ: { taxDelta: 0.03, housing: "exclusionary_zoning", labour: null },
+        },
+        cityMicro: () => ({
+          idx: 0,
+          id: "35620",
+          name: "New York",
+          states: ["NY", "NJ"],
+          stateShares: [{ stateIdx: 29, abbr: "NJ", share: 6 / 11 }, { stateIdx: 32, abbr: "NY", share: 5 / 11 }],
+          gdp: 2.3e12,
+          gdpVsSq: -0.024,
+          population: 19_050_000,
+          employed: 9_100_000,
+          unemployment: 0.045,
+          median_income: 95000,
+          median_rent: 2100,
+          home_value: 670000,
+          rent_burden: 0.27,
+          shortage: 0,
+          net_migration: -12000,
+          net_migration_rate: -0.0006,
+          vsSq: { gdp: -0.024 },
+          sectors: [],
+        }),
+      },
+    },
+  };
+
+  const dispose = installPlaceCard(app);
+  try {
+    panel.dispatchEvent({ type: "panel:render", detail: { type: "city", data: { kind: "city" }, el: panel } });
+    const card = panel.querySelector(".es-place");
+    const refs = card._esRefs;
+    assert.equal(refs.statePolicyWrap.hidden, true, "city card must never show state policy editor");
+    assert.equal(refs.cityMixWrap.hidden, false);
+    assert.equal(refs.cityMixLine.textContent, "State policy mix: NJ 55% \u00b7 NY 45% (by mapped area)");
+    assert.equal(refs.cityMixChipsWrap.hidden, false);
+    assert.equal(refs.cityMixChips[0].hidden, false);
+    assert.equal(refs.cityMixChips[0].textContent, "NJ: +3 pp \u00b7 Restrictive Zoning");
+    assert.equal(refs.cityMixChips[1].hidden, true);
+  } finally {
+    dispose();
+  }
+
+  // 2. City View screen.js banner renders matching cross-state mix + chips and clears on exit
+  const dock = doc.createElement("aside");
+  const bannerSlot = doc.createElement("div"); bannerSlot.setAttribute("data-cv-sim-banner", "");
+  const headSlot = doc.createElement("div"); headSlot.setAttribute("data-cv-headline", "");
+  const statsSlot = doc.createElement("div"); statsSlot.setAttribute("data-cv-stats", "");
+  const econSlot = doc.createElement("div"); econSlot.setAttribute("data-cv-economy-live", "");
+  const econSource = doc.createElement("p"); econSource.setAttribute("data-cv-economy-source", "");
+  const wfSlot = doc.createElement("div"); wfSlot.setAttribute("data-cv-workforce-live", "");
+  const wfSource = doc.createElement("p"); wfSource.setAttribute("data-cv-workforce-source", "");
+  for (const n of [bannerSlot, headSlot, statsSlot, econSlot, econSource, wfSlot, wfSource]) dock.appendChild(n);
+
+  const baseNation = {
+    vintage: "ACS 2025",
+    gdp_vintage: "BEA 2023",
+    yields: [{ key: "gold", label: "Gold", unit: "usd", color: "#f2c94c" }],
+    nation: { population: 340e6, employed: 160e6, unemployment: 0.04, median_income: 80000, median_rent: 1500, home_value: 360000, rent_burden: 0.23, gdp: 30e12 },
+  };
+  const m = {
+    city: { ...nyc, employed: 9e6, unemployment: 0.04, median_income: 95000, median_rent: 2100, home_value: 670000, rent_burden: 0.27, gdp: 2.3e12, yields: { gold: 2.3e12 }, ranks: { gdp: 1 } },
+    liveCity: { ...nyc, employed: 9e6, unemployment: 0.04, median_income: 95000, median_rent: 2100, home_value: 670000, rent_burden: 0.27, gdp: 2.24e12, yields: { gold: 2.24e12 }, ranks: { gdp: 1 } },
+    nation: baseNation,
+    liveNation: baseNation,
+    cityList: [nyc],
+    inds: [],
+    gdpInds: [],
+    sim: {
+      year: 2035,
+      presetLabel: "Status Quo 2025",
+      gdpVsSq: -0.024,
+      shortage: 0,
+      netMigration: -12000,
+      netMigrationRate: -0.0006,
+      vsSq: { gdp: -0.024 },
+      micro: {
+        states: ["NY", "NJ"],
+        stateShares: [{ abbr: "NJ", share: 6 / 11 }, { abbr: "NY", share: 5 / 11 }],
+        stateOverrides: {
+          NJ: { taxDelta: 0.03, housing: "exclusionary_zoning", labour: null },
+        },
+      },
+    },
+  };
+
+  updateSim(dock, m);
+  assert.ok(bannerSlot.innerHTML.includes("State policy mix: NJ 55% \u00b7 NY 45% (by mapped area)"));
+  assert.ok(bannerSlot.innerHTML.includes("NJ: +3 pp \u00b7 Restrictive Zoning"));
+  assert.ok(bannerSlot.innerHTML.includes("data-cv-sim-mix"));
+
+  // Exit sim -> banner cleared completely
+  m.sim = null;
+  m.liveCity = m.city;
+  updateSim(dock, m);
+  assert.equal(bannerSlot.innerHTML, "");
+});
+
+test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on sim/lens, opens detail popover, and cleans up", () => {
+  const doc = makeMiniDoc();
+  const wrap = doc._register("minimap-wrap", doc.createElement("div"));
+  const canvas = doc.createElement("canvas");
+  canvas.id = "minimap";
+  wrap.appendChild(canvas);
+
+  const emitter = makeEmitter();
+  const prosperityLens = {
+    id: "sim-prosperity",
+    metric: "prosperity",
+    isSim: true,
+    domain: [-0.45, 0.15],
+    ramp: ["#4a0e17", "#7a1f2b", "#a83236", "#cf5946", "#e48c69", "#f0bfa0", "#efe6d2", "#7fc4b5", "#2c8c80"],
+  };
+  const tradeLens = {
+    id: "sim-trade-exposure",
+    metric: "trade_exposure",
+    isSim: true,
+    domain: [0, 0.60],
+    ramp: ["#efe6d2", "#b8dce4", "#5ea4c4", "#286b99", "#143766"],
+  };
+  const migrationLens = {
+    id: "sim-migration",
+    metric: "migration",
+    isSim: true,
+    domain: [-0.10, 0.10],
+    ramp: ["#6b3d0c", "#a5651c", "#d09a4c", "#ead3a2", "#efe6d2", "#bcd0e6", "#7fa3d1", "#4672b5", "#24478a"],
+  };
+
+  const akHiSplit = {
+    source: "BEA 2023 + ACS 2024",
+    AK: {
+      abbr: "AK",
+      name: "Alaska",
+      gdp: 72e9,
+      gdpHat: 1.18,
+      gdpVsSq: 0.04,
+      growth: 0.18,
+      population: 745_000,
+      median_income: 91_200,
+      median_rent: 1_510,
+      unemployment: 0.044,
+      shortage: 0.03,
+      cum_migration_rate: 0.015,
+      vsSq: { gdp: 0.04, population: 0.012, median_income: 0.035, median_rent: -0.01, unemploymentPp: -0.003 },
+    },
+    HI: {
+      abbr: "HI",
+      name: "Hawaii",
+      gdp: 112e9,
+      gdpHat: 1.12,
+      gdpVsSq: -0.012,
+      growth: 0.12,
+      population: 1_450_000,
+      median_income: 98_400,
+      median_rent: 2_190,
+      unemployment: 0.032,
+      shortage: 0.03,
+      cum_migration_rate: 0.015,
+      vsSq: { gdp: -0.012, population: -0.004, median_income: -0.01, median_rent: 0.018, unemploymentPp: 0.002 },
+    },
+  };
+
+  const app = {
+    ...emitter,
+    minimapWrap: wrap,
+    state: {
+      lens: prosperityLens,
+      simView: {
+        rev: 1,
+        year: 2035,
+        presetId: "free_market",
+        presetLabel: "Free Market",
+        akHiSplit,
+      },
+    },
+  };
+
+  // Pure helper check on Trade Exposure -> "–"
+  assert.equal(readAkHiLensReadout(akHiSplit.AK, tradeLens).text, "\u2013");
+
+  const dispose = installAkHiInset(app);
+  try {
+    // Prepended directly BEFORE #minimap canvas inside #minimap-wrap
+    assert.equal(wrap.children.length, 2);
+    const row = wrap.children[0];
+    assert.equal(row.id, "econsim-akhi-row");
+    assert.equal(wrap.children[1], canvas);
+
+    const refs = row._esRefs;
+    assert.equal(refs.tiles.AK.val.textContent, "+4.0%");
+    assert.equal(refs.tiles.HI.val.textContent, "\u22121.2%");
+    assert.equal(refs.tiles.AK.sub.textContent, "off-map");
+    assert.ok(refs.tiles.AK.hex.style.backgroundColor.startsWith("rgb("));
+    assert.equal(refs.pop.hidden, true);
+
+    // Clicking AK opens detail popover with all 6 stats & honest joint-unit note
+    refs.tiles.AK.btn.dispatchEvent({ type: "click" });
+    assert.equal(refs.pop.hidden, false);
+    assert.equal(refs.popTitle.textContent, "Alaska (AK) \u00b7 Off-map");
+    assert.equal(refs.stats.gdp.b.textContent, "$72.0B");
+    assert.equal(refs.stats.population.b.textContent, "745,000");
+    assert.equal(refs.stats.median_income.b.textContent, "$91,200");
+    assert.equal(refs.stats.median_rent.b.textContent, "$1,510");
+    assert.equal(refs.stats.unemployment.b.textContent, "4.4%");
+    assert.equal(refs.stats.shortage.b.textContent, "3%");
+    assert.equal(
+      refs.note.textContent,
+      "Simulated jointly as off-map AK+HI unit \u00b7 Per-state overrides unavailable in v0.5",
+    );
+    assert.ok(
+      refs.overseasNote.textContent.includes("$159.3B") && /overseas federal/i.test(refs.overseasNote.textContent),
+      `N7: $159.3B overseas federal residual must appear visibly in popover body, got "${refs.overseasNote.textContent}"`,
+    );
+    assert.ok(refs.pop.textContent.includes("$159.3B"), "popover body text must visibly include $159.3B");
+
+    // Clicking HI switches popover in place; clicking HI again closes it
+    refs.tiles.HI.btn.dispatchEvent({ type: "click" });
+    assert.equal(refs.pop.hidden, false);
+    assert.equal(refs.popTitle.textContent, "Hawaii (HI) \u00b7 Off-map");
+    assert.equal(refs.stats.gdp.b.textContent, "$112B");
+    refs.tiles.HI.btn.dispatchEvent({ type: "click" });
+    assert.equal(refs.pop.hidden, true);
+
+    // Switching to Trade Exposure shows "–" on both tiles
+    app.state.lens = tradeLens;
+    app.emit("lens", tradeLens);
+    assert.equal(refs.tiles.AK.val.textContent, "\u2013");
+    assert.equal(refs.tiles.HI.val.textContent, "\u2013");
+    assert.equal(refs.tiles.AK.hex.style.backgroundColor, "#526273");
+
+    // Switching to Net Migration shows cumulative migration readout & blue tint
+    app.state.lens = migrationLens;
+    app.emit("lens", migrationLens);
+    assert.equal(refs.tiles.AK.val.textContent, "+1.5%");
+    assert.equal(refs.tiles.HI.val.textContent, "+1.5%");
+    assert.ok(refs.tiles.AK.hex.style.backgroundColor.startsWith("rgb("));
+
+    // Closing sim hides row and popover
+    app.state.simView = null;
+    app.emit("sim", null);
+    assert.equal(row.hidden, true);
+    assert.equal(refs.pop.hidden, true);
+  } finally {
+    dispose();
+  }
+  assert.equal(wrap.children.length, 1, "cleanup must remove #econsim-akhi-row cleanly");
+  assert.equal(wrap.children[0], canvas);
+});
+
+test("v0.5 Wave 3C B1 & N7 regression: akhiInset.js mounts cleanly on real HTMLCollection-like wrap.children (NO .find method) and discloses $159.3B overseas residual", () => {
+  const doc = makeMiniDoc();
+  const canvas = doc.createElement("canvas");
+  canvas.id = "minimap";
+
+  // Build an HTMLCollection-like wrapper whose `.children` is iterable with `length` & numeric indices
+  // but strictly lacks Array.prototype methods like `.find` (matching real browser DOM HTMLCollection).
+  const backing = [canvas];
+  function makeHtmlCollection(arr) {
+    const col = {
+      get length() { return arr.length; },
+      item(i) { return arr[i] ?? null; },
+      [Symbol.iterator]() { return arr[Symbol.iterator](); },
+    };
+    return new Proxy(col, {
+      get(target, prop) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) return arr[Number(prop)];
+        return target[prop];
+      },
+    });
+  }
+
+  const wrap = {
+    ownerDocument: doc,
+    children: makeHtmlCollection(backing),
+    get firstChild() { return backing[0] ?? null; },
+    querySelector(sel) {
+      if (sel === "#econsim-akhi-row") return backing.find((c) => c?.id === "econsim-akhi-row") || null;
+      return null;
+    },
+    insertBefore(child, ref) {
+      child.parentNode = wrap;
+      const idx = ref ? backing.indexOf(ref) : -1;
+      if (idx >= 0) backing.splice(idx, 0, child);
+      else backing.push(child);
+      child.remove = () => {
+        const i = backing.indexOf(child);
+        if (i >= 0) backing.splice(i, 1);
+        child.parentNode = null;
+      };
+      return child;
+    },
+    appendChild(child) {
+      return this.insertBefore(child, null);
+    },
+  };
+
+  assert.equal(typeof wrap.children.find, "undefined", "test fixture wrap.children must NOT have .find");
+  assert.equal(Array.isArray(wrap.children), false, "test fixture wrap.children must NOT be an Array");
+
+  const emitter = makeEmitter();
+  const app = {
+    ...emitter,
+    minimapWrap: wrap,
+    state: {
+      lens: {
+        id: "sim-prosperity",
+        metric: "prosperity",
+        isSim: true,
+        domain: [-0.45, 0.15],
+        ramp: ["#4a0e17", "#efe6d2", "#2c8c80"],
+      },
+      simView: {
+        rev: 1,
+        year: 2035,
+        presetId: "status_quo",
+        presetLabel: "Status Quo 2025",
+        akHiSplit: {
+          overseasGovGdp: 174.2e9,
+          source: "BEA 2024 + ACS 2025",
+          AK: { abbr: "AK", name: "Alaska", gdp: 75e9, gdpVsSq: 0.01, population: 742000, median_income: 96000, median_rent: 1520, unemployment: 0.046, shortage: 0, vsSq: { gdp: 0.01 } },
+          HI: { abbr: "HI", name: "Hawaii", gdp: 120e9, gdpVsSq: -0.005, population: 1435000, median_income: 101000, median_rent: 2010, unemployment: 0.031, shortage: 0, vsSq: { gdp: -0.005 } },
+        },
+      },
+    },
+  };
+
+  const dispose = installAkHiInset(app);
+  try {
+    assert.equal(wrap.children.length, 2, "must mount #econsim-akhi-row without throwing on HTMLCollection");
+    assert.equal(wrap.children[0].id, "econsim-akhi-row");
+    assert.equal(wrap.children[1], canvas);
+
+    const refs = wrap.children[0]._esRefs;
+    refs.tiles.AK.btn.dispatchEvent({ type: "click" });
+    assert.equal(refs.pop.hidden, false);
+    assert.ok(refs.overseasNote.textContent.includes("$159.3B"), "popover body must visibly cite $159.3B baseline residual");
+    assert.ok(refs.overseasNote.textContent.includes("$174.2B"), "popover body must visibly reflect simulated overseas residual");
+    assert.ok(/overseas federal military\/diplomatic residual/i.test(refs.overseasNote.textContent));
+  } finally {
+    dispose();
+  }
+  assert.equal(wrap.children.length, 1);
+  assert.equal(wrap.children[0], canvas);
+});
+
+test("v0.5 Wave 2E place/city/inset files use pure LF line endings (0 CRLF)", () => {
+  for (const rel of [
+    "web/js/ext/econSim/placeCard.js",
+    "web/js/ext/econSim/akhiInset.js",
+    "web/css/econsim-place.css",
+    "web/js/ext/cityView/screen.js",
+    "tests/js/city_places.test.js",
+  ]) {
+    const raw = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    assert.equal(raw.includes("\r\n"), false, `${rel} must use pure LF (0 CRLF)`);
+  }
 });

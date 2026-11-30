@@ -12,19 +12,32 @@ import {
   SECTOR_INDEX,
   WORKER_YIELD_SECTORS,
   SIM_LENS_METRICS,
+  STATE_ABBRS,
+  DT,
 } from "../../web/js/sim/types.js";
 import {
+  PARAMS_V3,
   PARAMS_V2,
   CIVICS,
   SLIDERS,
   PRESETS,
   PRESETS_V1_FROZEN,
+  PRESETS_V2_FROZEN,
   PRESET_CODES,
+  FEDERALISM_SCENARIOS,
+  STATE_TAX_DELTA_RANGE,
   withOverrides,
 } from "../../web/js/sim/params.js";
 import { buildBaseline } from "../../web/js/sim/baseline.js";
 import { run } from "../../web/js/sim/engine.js";
 import { projectTurn, projectTrajectory, projectCells } from "../../web/js/sim/regional.js";
+import {
+  normalizeStateOverrides,
+  aggregateStateOverrides,
+  resolveEffectiveStatePolicy,
+  stepStateCompetitiveness,
+  blendMetroStateOverride,
+} from "../../web/js/sim/federalism.js";
 import { createSimView } from "../../web/js/ext/econSim/projection.js";
 import { encodeSimHash, decodeSimHash, packPolicy, unpackPolicy } from "../../web/js/sim/codec.js";
 
@@ -435,7 +448,7 @@ test("Regional shortage under synthetic Command Economy (S_t = 0.30) is heteroge
   for (const ct of snap.cities) assert.ok(ct.shortage > 0.05 && ct.shortage <= 1.0);
 });
 
-test("projectCells maps all 10,530 hexes across all 4 lenses (incl. growth) in < 2 ms with exact null on non-US cells", () => {
+test("projectCells maps all 10,530 hexes across all 5 lenses (incl. growth & migration) in < 2 ms with exact null on non-US cells", () => {
   const sqTurn = makeTurnState(BASELINE, { turn: 10, sectorYHat: new Float64Array(20).fill(1.15) });
   const polTurn = makeTurnState(BASELINE, {
     turn: 10,
@@ -446,7 +459,7 @@ test("projectCells maps all 10,530 hexes across all 4 lenses (incl. growth) in <
   const snap = projectTurn(BASELINE, polTurn, sqTurn);
   const owner = DATA.world.owner;
 
-  assert.deepEqual([...SIM_LENS_METRICS], ["prosperity", "shortage", "trade_exposure", "growth"]);
+  assert.deepEqual([...SIM_LENS_METRICS], ["prosperity", "shortage", "trade_exposure", "growth", "migration"]);
   for (const metric of SIM_LENS_METRICS) {
     const cells = projectCells(BASELINE, metric === "trade_exposure" ? null : snap, metric);
     assert.equal(cells.length, 10530);
@@ -596,6 +609,422 @@ test("codec.js v2 round-trips all 6 presets, all 4 lenses, custom 10-control sch
     const tp = { ...basePol, labour: lab.id };
     assert.deepEqual(unpackPolicy(packPolicy(tp)), tp);
   }
-  assert.equal(decodeSimHash("3.nd.10"), null);
+  assert.equal(decodeSimHash("4.nd.10"), null);
   assert.equal(decodeSimHash("2.nd.10!zz0"), null);
+});
+
+/** Strip JS comments and string/template literals, returning all standalone numeric literals. */
+function extractNumericLiterals(source) {
+  const cleaned = [];
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < n && source[i] !== "\n") i++;
+      cleaned.push(" ");
+    } else if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < n && !(source[i] === "*" && source[i + 1] === "/")) i++;
+      i += 2;
+      cleaned.push(" ");
+    } else if (ch === "\"" || ch === "'" || ch === "`") {
+      const quote = ch;
+      i++;
+      while (i < n && source[i] !== quote) {
+        if (source[i] === "\\") i++;
+        i++;
+      }
+      i++;
+      cleaned.push(" ");
+    } else {
+      cleaned.push(ch);
+      i++;
+    }
+  }
+  const code = cleaned.join("");
+  const found = [];
+  const re = /(?<![A-Za-z0-9_$])(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?![A-Za-z0-9_$])/g;
+  let m;
+  while ((m = re.exec(code)) !== null) found.push(Number(m[1]));
+  return found;
+}
+
+test("v0.5 golden identity: exact (< 1e-12) match against tests/js/v02_golden.json regional checksums across all 6 presets", () => {
+  const goldenV02 = readJson("tests/js/v02_golden.json");
+  let maxRelDiff = 0;
+
+  for (const [presetId, frozenPolicy] of Object.entries(PRESETS_V2_FROZEN)) {
+    assert.equal(frozenPolicy.housing, "status_quo_zoning");
+    const traj = run(BASELINE, frozenPolicy, { horizon: 10 });
+    const proj = projectTrajectory(BASELINE, traj);
+
+    for (const t of goldenV02.sampleTurns) {
+      const snap = proj.turns[t];
+      const expected = goldenV02.presets[presetId].regional[String(t)];
+      const actual = {
+        stateGdpSum: snap.states.reduce((a, s) => a + s.gdp, 0),
+        akHiGdp: snap.akHi.gdp,
+        cityGdpSum: snap.cities.reduce((a, c) => a + c.gdp, 0),
+        txPop: snap.states.find((s) => s.abbr === "TX").population,
+        caPop: snap.states.find((s) => s.abbr === "CA").population,
+        houstonGdp: snap.cityById.get("26420").gdp,
+      };
+      for (const field of goldenV02.regionalFields) {
+        const relDiff = Math.abs(actual[field] - expected[field]) / Math.max(1, Math.abs(expected[field]));
+        if (relDiff > maxRelDiff) maxRelDiff = relDiff;
+        assert.ok(
+          relDiff < 1e-12,
+          `v02_golden regional mismatch ${presetId} T${t}.${field}: got=${actual[field]} exp=${expected[field]} rel=${relDiff}`,
+        );
+      }
+      // Zero overrides means zero municipal spreads across all 50 units
+      for (let u = 0; u < snap.stateMuniSpread.length; u++) {
+        assert.equal(snap.stateMuniSpread[u], 0);
+      }
+      assert.equal(snap.statePolicySummary.overriddenCount, 0);
+    }
+  }
+  assert.ok(maxRelDiff < 1e-12, `max regional golden relDiff=${maxRelDiff}`);
+});
+
+test("v0.5 federalism.js: strict normalization (49 CONUS+DC, rejects AK/HI), zero-literal & DOM-free guard, and StateAgg", () => {
+  // Zero magic numeric literals and DOM-free sim-only imports in federalism.js
+  const fedSrc = fs.readFileSync(path.join(ROOT, "web/js/sim/federalism.js"), "utf8");
+  const allowed = new Set([0, 1, 2, DT, 1e-12]);
+  const illegal = extractNumericLiterals(fedSrc).filter((x) => !allowed.has(x));
+  assert.deepEqual(illegal, [], `federalism.js contains unregistered numeric literals: ${illegal.join(", ")}`);
+  assert.ok(!/\b(document|window)\s*\./.test(fedSrc), "federalism.js must be DOM-free");
+  for (const m of fedSrc.matchAll(/from\s+["']([^"']+)["']/g)) {
+    assert.ok(m[1].startsWith("./"), `federalism.js imports outside web/js/sim/: ${m[1]}`);
+  }
+
+  // normalizeStateOverrides rejects AK/HI/bogus, clamps/snaps taxDelta, and drops neutral entries
+  const norm = normalizeStateOverrides({
+    CA: { taxDelta: 0.99, housing: "rent_freeze_alloc", labour: "rigid_mandates" },
+    TX: { taxDelta: -0.026, housing: "by_right_abundance", labour: null },
+    FL: { taxDelta: 0, housing: null, labour: null },
+    NY: { taxDelta: 0.004, housing: "invalid_housing", labour: "invalid_labour" },
+    AK: { taxDelta: -0.04, housing: "by_right_abundance", labour: null },
+    HI: { taxDelta: 0.04, housing: "exclusionary_zoning", labour: null },
+    ZZ: { taxDelta: 0.02, housing: null, labour: null },
+  });
+  assert.deepEqual(Object.keys(norm), ["CA", "TX"]);
+  assert.equal(norm.CA.taxDelta, STATE_TAX_DELTA_RANGE.max);
+  assert.equal(norm.TX.taxDelta, -0.03);
+  assert.equal(norm.AK, undefined);
+  assert.equal(norm.HI, undefined);
+
+  // Empty overrides produce strictly zero StateAgg
+  const emptyAgg = aggregateStateOverrides(BASELINE, {}, PRESETS.status_quo.policy);
+  assert.equal(emptyAgg.overriddenCount, 0);
+  assert.equal(emptyAgg.isEmpty, true);
+  for (const k of [
+    "dTaxLabor", "dTaxCorp", "dTaxCons",
+    "dHousingOmega", "dHousingShelter", "dHousingSup", "dHousingShortage", "dHousingLock",
+    "dLabourOmega", "dNairu", "dWageComp", "overriddenGdpShare",
+  ]) {
+    assert.equal(emptyAgg[k], 0, `empty StateAgg.${k} must be strictly 0`);
+  }
+
+  // Active CA-only override produces exact GDP-weighted deltas
+  const caIdx = BASELINE.regional.stateByAbbr.get("CA");
+  const wCa = BASELINE.regional.stateGdp0[caIdx] / BASELINE.gdp0;
+  const caOv = { CA: { taxDelta: 0.04, housing: "rent_freeze_alloc", labour: "rigid_mandates" } };
+  const caAgg = aggregateStateOverrides(BASELINE, caOv, PRESETS.status_quo.policy);
+  assert.equal(caAgg.overriddenCount, 1);
+  assert.equal(caAgg.isEmpty, false);
+  assert.ok(Math.abs(caAgg.dTaxLabor - wCa * 0.04 * PARAMS_V3.fed_tax_wt_labor.value) < 1e-12);
+  assert.ok(Math.abs(caAgg.dTaxCorp - wCa * 0.04 * PARAMS_V3.fed_tax_wt_corp.value) < 1e-12);
+  assert.ok(Math.abs(caAgg.dTaxCons - wCa * 0.04 * PARAMS_V3.fed_tax_wt_cons.value) < 1e-12);
+  assert.ok(caAgg.dHousingOmega < 0 && caAgg.dLabourOmega < 0 && caAgg.dNairu > 0 && caAgg.dHousingShortage > 0);
+
+  // resolveEffectiveStatePolicy rejects AK/HI back to national defaults
+  const effAk = resolveEffectiveStatePolicy("AK", { AK: { taxDelta: -0.05 } }, PRESETS.status_quo.policy);
+  assert.equal(effAk.hasOverride, false);
+  assert.equal(effAk.taxDelta, 0);
+  assert.equal(STATE_ABBRS.includes("AK"), false);
+  assert.equal(STATE_ABBRS.includes("HI"), false);
+
+  // stepStateCompetitiveness centers kCentered to zero GDP-weighted mean
+  const fedStep = stepStateCompetitiveness(BASELINE, FEDERALISM_SCENARIOS.ca_tx_fl.overrides, null, PRESETS.status_quo.policy);
+  let kWeightedMean = 0;
+  for (let u = 0; u < BASELINE.regional.nStateUnits; u++) {
+    kWeightedMean += (BASELINE.regional.stateGdp0[u] / BASELINE.gdp0) * fedStep.kCentered[u];
+  }
+  assert.ok(Math.abs(kWeightedMean) < 1e-12, `centered k weighted mean=${kWeightedMean}`);
+});
+
+test("v0.5 Federalism scenarios (ca_tx_fl, ca_tx_fl_mirror, divergent_regions, divergent_regions_mirror): symmetric comparative statics, state rent-freeze shortage, & 20-turn conservation", () => {
+  const checkConservation = (scenarioId, traj, proj) => {
+    assert.equal(proj.turns.length, 21);
+    for (let t = 0; t <= 20; t++) {
+      const snap = proj.turns[t];
+      const nat = traj.turns[t];
+
+      // Zero-sum domestic migration & population conservation (< 1e-6) on BOTH ledgers
+      const stateMigSum = snap.states.reduce((a, s) => a + s.net_migration, 0) + snap.akHi.net_migration;
+      assert.ok(Math.abs(stateMigSum) < 1e-6, `${scenarioId} T${t} state+AK_HI net_migration sum=${stateMigSum}`);
+
+      const statePopSum = snap.states.reduce((a, s) => a + s.population, 0) + snap.akHi.population;
+      assert.ok(
+        Math.abs(statePopSum - nat.population) < 1e-6,
+        `${scenarioId} T${t} state+AK_HI pop conservation err=${Math.abs(statePopSum - nat.population)}`,
+      );
+
+      const cityMigSum = snap.cities.reduce((a, c) => a + c.net_migration, 0) + snap.rural.net_migration;
+      assert.ok(Math.abs(cityMigSum) < 1e-6, `${scenarioId} T${t} city+rural net_migration sum=${cityMigSum}`);
+
+      const cityPopSum = snap.cities.reduce((a, c) => a + c.population, 0) + snap.rural.population;
+      assert.ok(
+        Math.abs(cityPopSum - nat.population) < 1e-6,
+        `${scenarioId} T${t} city+rural pop conservation err=${Math.abs(cityPopSum - nat.population)}`,
+      );
+
+      // Exact GDP conservation (< 1e-12)
+      const stateGdpSum = snap.states.reduce((a, s) => a + s.gdp, 0) + snap.akHi.gdp;
+      assert.ok(
+        Math.abs(stateGdpSum - nat.gdp) / nat.gdp < 1e-12,
+        `${scenarioId} T${t} GDP conservation err=${Math.abs(stateGdpSum - nat.gdp) / nat.gdp}`,
+      );
+    }
+  };
+
+  // Forward symmetric scenarios: CA (+3 pp, restrictive zoning) vs TX/FL (-3 pp, by-right permitting)
+  for (const scenarioId of ["ca_tx_fl", "divergent_regions"]) {
+    const overrides = FEDERALISM_SCENARIOS[scenarioId].overrides;
+    const traj = run(BASELINE, "status_quo", { horizon: 20, stateOverrides: overrides });
+    const proj = projectTrajectory(BASELINE, traj, { stateOverrides: overrides });
+    checkConservation(scenarioId, traj, proj);
+
+    const snap10 = proj.turns[10];
+    const byAbbr = new Map(snap10.states.map((s) => [s.abbr, s]));
+    const ca = byAbbr.get("CA");
+    const tx = byAbbr.get("TX");
+    const fl = byAbbr.get("FL");
+
+    assert.ok(ca.net_migration < 0 && ca.cum_migration_rate < -0.04, `${scenarioId} CA must see sustained net outflow, got ${ca.cum_migration_rate}`);
+    assert.ok(ca.gdpVsSq < -0.04, `${scenarioId} CA GDP vs SQ (${ca.gdpVsSq}) must trail baseline significantly`);
+    assert.ok(ca.vsSq.median_rent > 0.10, `${scenarioId} CA restrictive zoning should raise median rent vs SQ, got ${ca.vsSq.median_rent}`);
+    assert.ok(ca.hasOverride === true);
+
+    assert.ok(tx.net_migration > 0 && tx.cum_migration_rate > 0.04, `${scenarioId} TX must gain net domestic migrants, got ${tx.cum_migration_rate}`);
+    assert.ok(tx.gdpVsSq > 0.04, `${scenarioId} TX GDP vs SQ (${tx.gdpVsSq}) must beat baseline`);
+    assert.equal(tx.muniSpread, 0);
+
+    assert.ok(fl.net_migration > 0 && fl.cum_migration_rate > 0.03, `${scenarioId} FL must gain net domestic migrants, got ${fl.cum_migration_rate}`);
+    assert.ok(fl.gdpVsSq > 0.04, `${scenarioId} FL GDP vs SQ (${fl.gdpVsSq}) must beat baseline`);
+    assert.ok(fl.vsSq.median_rent < -0.08, `${scenarioId} FL by-right permitting should reduce median rent vs SQ, got ${fl.vsSq.median_rent}`);
+    assert.equal(fl.muniSpread, 0);
+
+    if (scenarioId === "ca_tx_fl") {
+      assert.ok(ca.muniSpread > 0, `ca_tx_fl CA should incur smooth municipal credit spread, got ${ca.muniSpread}`);
+      assert.equal(ca.shortage, 0, "symmetric exclusionary_zoning package must have 0 rationing shortage");
+      assert.equal(tx.shortage, 0);
+      assert.equal(snap10.statePolicySummary.overriddenCount, 3);
+      assert.deepEqual(snap10.statePolicySummary.overriddenAbbrs, ["CA", "FL", "TX"]);
+    } else {
+      assert.equal(snap10.statePolicySummary.overriddenCount, 15);
+    }
+  }
+
+  // Mirror symmetry test: ca_tx_fl_mirror & divergent_regions_mirror flip CA to net inflow/GDP gain
+  // and TX/FL to net outflow/GDP loss while preserving exact < 1e-6 pop & < 1e-12 GDP conservation!
+  for (const mirrorId of ["ca_tx_fl_mirror", "divergent_regions_mirror"]) {
+    const overrides = FEDERALISM_SCENARIOS[mirrorId].overrides;
+    const traj = run(BASELINE, "status_quo", { horizon: 20, stateOverrides: overrides });
+    const proj = projectTrajectory(BASELINE, traj, { stateOverrides: overrides });
+    checkConservation(mirrorId, traj, proj);
+
+    const snap10 = proj.turns[10];
+    const byAbbr = new Map(snap10.states.map((s) => [s.abbr, s]));
+    const ca = byAbbr.get("CA");
+    const tx = byAbbr.get("TX");
+    const fl = byAbbr.get("FL");
+
+    assert.ok(ca.net_migration > 0 && ca.cum_migration_rate > 0.04, `${mirrorId} CA must flip to net inflow, got ${ca.cum_migration_rate}`);
+    assert.ok(ca.gdpVsSq > 0.04, `${mirrorId} CA must flip to GDP gain vs SQ, got ${ca.gdpVsSq}`);
+    assert.ok(ca.vsSq.median_rent < -0.08, `${mirrorId} CA by-right permitting should ease rent vs SQ, got ${ca.vsSq.median_rent}`);
+    assert.equal(ca.muniSpread, 0, `${mirrorId} CA must have 0 muni spread under lower taxes/by-right`);
+
+    assert.ok(tx.net_migration < 0 && tx.cum_migration_rate < -0.04, `${mirrorId} TX must flip to net outflow, got ${tx.cum_migration_rate}`);
+    assert.ok(tx.gdpVsSq < -0.04, `${mirrorId} TX must flip to GDP loss vs SQ, got ${tx.gdpVsSq}`);
+    assert.ok(tx.muniSpread > 0, `${mirrorId} TX should incur smooth municipal credit spread, got ${tx.muniSpread}`);
+
+    assert.ok(fl.net_migration < 0 && fl.cum_migration_rate < -0.04, `${mirrorId} FL must flip to net outflow, got ${fl.cum_migration_rate}`);
+    assert.ok(fl.gdpVsSq < -0.04, `${mirrorId} FL must flip to GDP loss vs SQ, got ${fl.gdpVsSq}`);
+    assert.ok(fl.vsSq.median_rent > 0.10, `${mirrorId} FL restrictive zoning should raise rent vs SQ, got ${fl.vsSq.median_rent}`);
+    assert.ok(fl.muniSpread > 0, `${mirrorId} FL should incur smooth municipal credit spread, got ${fl.muniSpread}`);
+  }
+
+  // State-level rent_freeze_alloc override produces local housing waitlist shortage on overridden state only
+  const rfOv = { CA: { taxDelta: 0, housing: "rent_freeze_alloc", labour: null } };
+  const rfProj = projectTrajectory(BASELINE, run(BASELINE, "status_quo", { horizon: 10, stateOverrides: rfOv }), { stateOverrides: rfOv });
+  const rfBy = new Map(rfProj.turns[10].states.map((s) => [s.abbr, s]));
+  assert.ok(rfBy.get("CA").shortage > 0.05, `CA rent_freeze_alloc must generate waitlist shortage, got ${rfBy.get("CA").shortage}`);
+  assert.equal(rfBy.get("TX").shortage, 0);
+});
+
+test("v0.5 Cross-state metro footprint-area blending: NYC (35620 NY/NJ) and DC (47900 VA/MD) respond proportionally to secondary states", () => {
+  const reg = BASELINE.regional;
+  assert.equal(reg.cityStateShares.length, 524);
+  for (let c = 0; c < reg.nCities; c++) {
+    const shares = reg.cityStateShares[c];
+    assert.ok(Array.isArray(shares) && shares.length >= 1, `city ${c} missing cityStateShares`);
+    const sum = shares.reduce((a, e) => a + e.share, 0);
+    assert.ok(Math.abs(sum - 1) < 1e-12, `city ${c} state shares sum=${sum}`);
+  }
+
+  const nycIdx = reg.cityById.get("35620");
+  const dcIdx = reg.cityById.get("47900");
+  const nycShares = reg.cityStateShares[nycIdx];
+  const dcShares = reg.cityStateShares[dcIdx];
+
+  const njShareNyc = nycShares.find((e) => e.abbr === "NJ")?.share ?? 0;
+  const nyShareNyc = nycShares.find((e) => e.abbr === "NY")?.share ?? 0;
+  assert.ok(njShareNyc > 0.3 && nyShareNyc > 0.3, `NYC must span NY & NJ, got ${JSON.stringify(nycShares)}`);
+
+  const vaShareDc = dcShares.find((e) => e.abbr === "VA")?.share ?? 0;
+  const mdShareDc = dcShares.find((e) => e.abbr === "MD")?.share ?? 0;
+  assert.ok(vaShareDc > 0.4 && mdShareDc > 0.2, `DC metro must span VA & MD by mapped area, got ${JSON.stringify(dcShares)}`);
+
+  // Direct blendMetroStateOverride exactness check
+  const probe = new Float64Array(reg.nStateUnits);
+  probe[reg.stateByAbbr.get("NJ")] = 1;
+  assert.ok(Math.abs(blendMetroStateOverride(BASELINE, nycIdx, probe) - njShareNyc) < 1e-12);
+
+  // Overriding NJ alone moves NYC proportionally between 0 and overriding both NY + NJ
+  const pkg = { taxDelta: -0.04, housing: "by_right_abundance", labour: null };
+  const njOnlyOv = { NJ: pkg };
+  const nyNjOv = { NY: pkg, NJ: pkg };
+  const projNj = projectTrajectory(BASELINE, run(BASELINE, "status_quo", { horizon: 10, stateOverrides: njOnlyOv }), { stateOverrides: njOnlyOv });
+  const projNyNj = projectTrajectory(BASELINE, run(BASELINE, "status_quo", { horizon: 10, stateOverrides: nyNjOv }), { stateOverrides: nyNjOv });
+  const nycNj = projNj.turns[10].cityById.get("35620");
+  const nycBoth = projNyNj.turns[10].cityById.get("35620");
+  assert.ok(nycNj.gdpVsSq > 0.02, `NJ-only override must lift NYC GDP vs SQ, got ${nycNj.gdpVsSq}`);
+  assert.ok(nycNj.gdpVsSq < nycBoth.gdpVsSq, `NJ-only NYC gain (${nycNj.gdpVsSq}) must be strictly below NY+NJ gain (${nycBoth.gdpVsSq})`);
+  assert.ok(nycNj.cum_migration_rate > 0.02 && nycNj.cum_migration_rate < nycBoth.cum_migration_rate);
+
+  // Overriding VA alone moves DC metro (47900) proportionally between 0 and overriding VA + MD
+  const vaOnlyOv = { VA: pkg };
+  const vaMdOv = { VA: pkg, MD: pkg };
+  const projVa = projectTrajectory(BASELINE, run(BASELINE, "status_quo", { horizon: 10, stateOverrides: vaOnlyOv }), { stateOverrides: vaOnlyOv });
+  const projVaMd = projectTrajectory(BASELINE, run(BASELINE, "status_quo", { horizon: 10, stateOverrides: vaMdOv }), { stateOverrides: vaMdOv });
+  const dcVa = projVa.turns[10].cityById.get("47900");
+  const dcBoth = projVaMd.turns[10].cityById.get("47900");
+  assert.ok(dcVa.gdpVsSq > 0.03, `VA-only override must lift DC metro GDP vs SQ, got ${dcVa.gdpVsSq}`);
+  assert.ok(dcVa.gdpVsSq < dcBoth.gdpVsSq, `VA-only DC gain (${dcVa.gdpVsSq}) must be strictly below VA+MD gain (${dcBoth.gdpVsSq})`);
+  assert.ok(dcVa.vsSq.median_rent < -0.02, `VA-only by-right permitting must ease DC metro rent vs SQ`);
+});
+
+test("v0.5 Geographic housing supply proxy & Housing civic comparative statics across constrained vs unconstrained metros", () => {
+  const reg = BASELINE.regional;
+  const geoBase = PARAMS_V3.housing_geo_base.value;
+
+  for (let c = 0; c < reg.nCities; c++) {
+    assert.ok(reg.cityGeoConstraint[c] >= 0.05 - 1e-12 && reg.cityGeoConstraint[c] <= 0.95 + 1e-12);
+    assert.ok(Math.abs(reg.cityGeoElasticity[c] - (geoBase + reg.cityGeoConstraint[c])) < 1e-12);
+  }
+  for (let u = 0; u < reg.nStateUnits; u++) {
+    assert.ok(reg.stateGeoConstraint[u] >= 0.05 - 1e-12 && reg.stateGeoConstraint[u] <= 0.95 + 1e-12);
+    assert.ok(Math.abs(reg.stateGeoElasticity[u] - (geoBase + reg.stateGeoConstraint[u])) < 1e-12);
+  }
+
+  // Coastal/water/steep/wetland constrained metros rank above flat inland metros
+  const geoOf = (id) => reg.cityGeoConstraint[reg.cityById.get(id)];
+  const miamiGeo = geoOf("33100");
+  const laGeo = geoOf("31080");
+  const sfGeo = geoOf("41860");
+  const dallasGeo = geoOf("19100");
+  const columbusGeo = geoOf("18140");
+  assert.ok(miamiGeo > laGeo && laGeo > dallasGeo && dallasGeo > columbusGeo, `geo ordering failed: mia=${miamiGeo} la=${laGeo} dal=${dallasGeo} cmh=${columbusGeo}`);
+  assert.ok(sfGeo > dallasGeo + 0.30, `SF (${sfGeo}) must be much more constrained than Dallas (${dallasGeo})`);
+
+  // By-right permitting relieves rents more in constrained Miami/SF than flat Columbus; rent_freeze creates waitlists
+  const sqPol = PRESETS.status_quo.policy;
+  const brProj = projectTrajectory(BASELINE, run(BASELINE, { ...sqPol, housing: "by_right_abundance" }, { horizon: 10 }));
+  const exProj = projectTrajectory(BASELINE, run(BASELINE, { ...sqPol, housing: "exclusionary_zoning" }, { horizon: 10 }));
+  const frProj = projectTrajectory(BASELINE, run(BASELINE, { ...sqPol, housing: "rent_freeze_alloc" }, { horizon: 10 }));
+
+  const miaBr = brProj.turns[10].cityById.get("33100");
+  const cmhBr = brProj.turns[10].cityById.get("18140");
+  const miaEx = exProj.turns[10].cityById.get("33100");
+  const miaFr = frProj.turns[10].cityById.get("33100");
+  const cmhFr = frProj.turns[10].cityById.get("18140");
+
+  assert.ok(miaBr.vsSq.median_rent < cmhBr.vsSq.median_rent, `by-right rent drop in Miami (${miaBr.vsSq.median_rent}) should exceed Columbus (${cmhBr.vsSq.median_rent})`);
+  assert.ok(miaEx.vsSq.median_rent > 0.10, `exclusionary_zoning must raise Miami rents, got ${miaEx.vsSq.median_rent}`);
+  assert.ok(miaFr.shortage > cmhFr.shortage && miaFr.shortage > 0.08, `rent_freeze_alloc waitlist in Miami (${miaFr.shortage}) > Columbus (${cmhFr.shortage})`);
+  assert.ok(miaFr.vsSq.median_rent < 0, `rent_freeze_alloc caps statutory headline rent (${miaFr.vsSq.median_rent})`);
+});
+
+test("v0.5 Migration lens (projectCells 'migration') < 2 ms & finite bounds + AK/HI display split conservation (< 1e-12)", () => {
+  const ov = FEDERALISM_SCENARIOS.ca_tx_fl.overrides;
+  const traj = run(BASELINE, "status_quo", { horizon: 10, stateOverrides: ov });
+  const proj = projectTrajectory(BASELINE, traj, { stateOverrides: ov });
+  const snap10 = proj.turns[10];
+  const owner = DATA.world.owner;
+
+  const migCells = projectCells(BASELINE, snap10, "migration");
+  assert.equal(migCells.length, 10530);
+
+  let usCount = 0;
+  let minVal = Infinity;
+  let maxVal = -Infinity;
+  for (let i = 0; i < migCells.length; i++) {
+    if (owner[i] < 0) {
+      assert.equal(migCells[i], null);
+    } else {
+      const v = migCells[i];
+      assert.equal(typeof v, "number");
+      assert.ok(Number.isFinite(v), `migration cell ${i} must be finite`);
+      assert.ok(v > -0.5 && v < 0.5, `migration cell ${i}=${v} out of sane bounds`);
+      if (v < minVal) minVal = v;
+      if (v > maxVal) maxVal = v;
+      const ci = BASELINE.regional.cellToCity[i];
+      const st = BASELINE.regional.cellToState[i];
+      assert.equal(v, ci >= 0 ? snap10.cityCumMigRate[ci] : snap10.stateCumMigRate[st]);
+      usCount++;
+    }
+  }
+  assert.equal(usCount, 4807);
+  assert.ok(minVal < -0.05 && maxVal > 0.05, `ca_tx_fl migration lens should span negative and positive movers: [${minVal}, ${maxVal}]`);
+
+  const N_RUNS = 20;
+  const t0 = performance.now();
+  for (let r = 0; r < N_RUNS; r++) projectCells(BASELINE, snap10, "migration");
+  const avgMs = (performance.now() - t0) / N_RUNS;
+  assert.ok(avgMs < 2.0, `projectCells("migration") took ${avgMs.toFixed(3)} ms (budget < 2 ms)`);
+
+  // AK/HI display split conservation (< 1e-12) across all turns 0..10
+  for (let t = 0; t <= 10; t++) {
+    const snap = proj.turns[t];
+    const sp = snap.akHiSplit;
+    assert.ok(sp && sp.AK && sp.HI, `T${t} missing akHiSplit`);
+    assert.equal(sp.AK.isOffMap, true);
+    assert.equal(sp.HI.isOffMap, true);
+    assert.equal(sp.AK.simulatedJointlyWith, "HI");
+    assert.equal(sp.HI.simulatedJointlyWith, "AK");
+
+    const popErr = Math.abs(sp.AK.population + sp.HI.population - snap.akHi.population);
+    assert.ok(popErr / Math.max(1, snap.akHi.population) < 1e-12 && popErr < 1e-8, `T${t} AK+HI pop conservation err=${popErr}`);
+
+    const empErr = Math.abs(sp.AK.employed + sp.HI.employed - snap.akHi.employed);
+    assert.ok(empErr / Math.max(1, snap.akHi.employed) < 1e-12 && empErr < 1e-8, `T${t} AK+HI emp conservation err=${empErr}`);
+
+    const migErr = Math.abs(sp.AK.net_migration + sp.HI.net_migration - snap.akHi.net_migration);
+    assert.ok(migErr < 1e-8, `T${t} AK+HI net_migration conservation err=${migErr}`);
+
+    const gdpErr = Math.abs(sp.AK.gdp + sp.HI.gdp + sp.overseasGovGdp - snap.akHi.gdp) / Math.max(1, snap.akHi.gdp);
+    assert.ok(gdpErr < 1e-12, `T${t} AK+HI+overseas GDP conservation err=${gdpErr}`);
+  }
+
+  // Turn-0 AK/HI sourced baseline sanity (AK mining dominance, HI higher home value & pop)
+  const sp0 = proj.turns[0].akHiSplit;
+  assert.ok(Math.abs(sp0.AK.population - 740133) < 1e-6);
+  assert.ok(Math.abs(sp0.HI.population - 1429957) < 1e-6);
+  assert.ok(sp0.AK.gdp_by_industry.mining > sp0.HI.gdp_by_industry.mining * 10);
+  assert.ok(sp0.HI.home_value > sp0.AK.home_value * 2);
 });

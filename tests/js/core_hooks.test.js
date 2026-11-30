@@ -20,7 +20,7 @@ import { Camera } from "../../web/js/camera.js";
 import { showPanel } from "../../web/js/ui/infoPanel.js";
 
 const { CIVICS, SLIDERS, PRESETS, PRESET_CODES, CODE_TO_PRESET, paramValues } = simParams;
-const ACTIVE_PARAMS = simParams.PARAMS_V2 ?? simParams.PARAMS_V1;
+const ACTIVE_PARAMS = simParams.PARAMS_V3 ?? simParams.PARAMS_V2 ?? simParams.PARAMS_V1;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -51,8 +51,11 @@ test("macro_baseline.json matches nation.json 20 BEA sectors, 5 quintiles, and t
 });
 
 test("PARAMS registry is deeply frozen, strictly scalar, complete, and all 6 presets are valid", () => {
-  assert.ok(SIM_VERSION === 1 || SIM_VERSION === 2, `unexpected SIM_VERSION=${SIM_VERSION}`);
-  assert.ok(MODEL_VERSION === "PARAMS_V1" || MODEL_VERSION === "PARAMS_V2", `unexpected MODEL_VERSION=${MODEL_VERSION}`);
+  assert.ok(SIM_VERSION === 1 || SIM_VERSION === 2 || SIM_VERSION === 3, `unexpected SIM_VERSION=${SIM_VERSION}`);
+  assert.ok(
+    MODEL_VERSION === "PARAMS_V1" || MODEL_VERSION === "PARAMS_V2" || MODEL_VERSION === "PARAMS_V3",
+    `unexpected MODEL_VERSION=${MODEL_VERSION}`,
+  );
   assert.ok(Object.isFrozen(ACTIVE_PARAMS));
 
   const keys = Object.keys(ACTIVE_PARAMS);

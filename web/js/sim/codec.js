@@ -1,69 +1,110 @@
-// Deterministic URL hash codec for `#sim=` replay links (v2 primary + v1 backward replay).
+// Deterministic RFC-3986 URL hash codec for `#sim=` replay links (v3 primary + v2/v1 backward replay).
 // Pure DOM-free ES module (imports nothing outside web/js/sim/).
 //
-// Single-key v2 grammar (100% URL-safe; zero percent-encoding; no commas/spaces):
-//   sim2     = "2." head [ "." lens ] *( "~" turn "." pol ) [ "!" rules ] [ "*" comparePreset ]
-//   head     = preset "." turn  |  "c." packed10 "." turn
-//   pol      = packed10 | preset
-//   packed10 = ownership prices money labour + 6 slider steps     (10 base-62 chars)
-//   rules    = dialTok *( "." dialTok )                           (<2-char-code><base36-step>, strictly ascending)
-//   compare  = sq | fm | nd | tw | ss | cm
+// Single-key v3 grammar (RFC-3986 fragment-safe: unreserved + sub-delims ! ~ *; zero percent-encoding; no commas/spaces):
+//   sim3     = "3." head [ "." lens ] *( "~" turn "." pol ) [ "!" rules ] [ "-" shock ] *( "_" group ) [ "*" compare ]
+//   head     = preset "." turn  |  "c." packed11 "." turn
+//   pol      = packed11 | preset
+//   packed11 = ownership prices money labour housing + 6 slider steps (11 base-62 chars)
+//   lens     = pr | sh | tr | gr | mg
+//   rules    = dialTok *( "." dialTok )                               (<2-char-code><base36-step>, strictly ascending)
+//   shock    = ( en | ai | cc | sc ) onsetTurn                        (onsetTurn = 1 base-36 char, 1..20)
+//   group    = pkg3 1*stateCode                                       (pkg3 = taxStep[0..14] housing+1[0..4] labour+1[0..3]; 0 = follow national)
+//   stateCode= 2 uppercase postal letters from STATE_ABBRS (49 entries; AK/HI rejected)
+//   compare  = sq | fm | nd | tw | ss | cm | u                        ("u" = Uniform baseline; valid ONLY when >= 1 state group exists)
 //
 // Examples:
-//   "2.nd.10"                             (v2, nordic_model, turn 10, default prosperity lens)
-//   "2.nd.10.gr"                          (v2, nordic_model, turn 10, growth lens)
-//   "2.tw.10.sh~4.0102abcdef!as5.ls0*sq"  (v2, mid-run reform + custom Model Book rules + Split View B=sq)
+//   "3.nd.10"                                (v3, nordic_model, turn 10, default prosperity lens)
+//   "3.sq.10.mg-en2_310FLTX_930CA*u"         (v3, migration lens, Energy Shock Y2, CA vs FL/TX, Split View B=Uniform)
 //
-// Backward-compatible v1 grammar (decode-only; encoder always writes v2):
-//   sim1     = "1." ( preset "." turn | "c." packed9 "." turn ) [ "." lensV1 ] *( "~" turn "." ( packed9 | preset ) )
-//   Resolves preset codes through PRESETS_V1_FROZEN (with neutral labour: "flexible_market") and sets isV1Legacy: true.
+// Backward-compatible decode-only grammars (encoder always writes v3 `3.…`):
+//   sim2 = "2." head10 [ "." lensV2 ] *( "~" turn "." pol10 ) [ "!" rules ] [ "*" comparePreset ]
+//          Resolves presets via PRESETS_V2_FROZEN (neutral housing: "status_quo_zoning"), sets isV2Legacy: true.
+//          Rejects mg, -, _, *u, and v3-only dial codes (hz, ft, fp, ai).
+//   sim1 = "1." head9  [ "." lensV1 ] *( "~" turn "." pol9 )
+//          Resolves presets via PRESETS_V1_FROZEN (neutral labour & housing), sets isV1Legacy: true.
+//          Rejects gr, mg, !, -, _, *.
 
 import {
   SIM_VERSION,
-  DEFAULT_LABOUR_CIVIC,
+  CIVIC_DEFAULTS,
+  LABOUR_OPTIONS,
+  HOUSING_OPTIONS,
   SIM_LENS_CODES,
   CODE_TO_SIM_LENS,
   SIM_LENS_ID_TO_CODE,
+  DEFAULT_SHOCK_ID,
+  DEFAULT_SHOCK_ONSET,
+  SHOCK_CODES,
+  CODE_TO_SHOCK,
+  STATE_ABBRS,
 } from "./types.js";
 import {
   CIVICS,
   SLIDERS,
   PRESETS,
   PRESETS_V1_FROZEN,
+  PRESETS_V2_FROZEN,
   PRESET_CODES,
   CODE_TO_PRESET,
+  SHOCK_PROFILES,
+  STATE_TAX_DELTA_RANGE,
   formatRulesSig,
   parseRulesSig,
 } from "./params.js";
-import { clonePolicy } from "./presets.js";
+import { clonePolicy, normalizeStateOverrides, MAX_HORIZON } from "./presets.js";
 
 const BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const BASE62_MAP = new Map([...BASE62].map((ch, idx) => [ch, idx]));
 
 const CIVIC_COLS_V1 = Object.freeze(["ownership", "prices", "money"]);
 const CIVIC_COLS_V2 = Object.freeze(["ownership", "prices", "money", "labour"]);
+const CIVIC_COLS_V3 = Object.freeze(Object.keys(CIVICS));
 const CIVIC_OPTIONS_V1 = Object.freeze(
   CIVIC_COLS_V1.map((col) => Object.freeze(CIVICS[col].options.map((o) => o.id))),
 );
 const CIVIC_OPTIONS_V2 = Object.freeze(
   CIVIC_COLS_V2.map((col) => Object.freeze(CIVICS[col].options.map((o) => o.id))),
 );
+const CIVIC_OPTIONS_V3 = Object.freeze(
+  CIVIC_COLS_V3.map((col) => Object.freeze(CIVICS[col].options.map((o) => o.id))),
+);
 const SLIDER_MAX_STEPS = Object.freeze(
   SLIDERS.map((s) => Math.round((s.max - s.min) / s.step)),
 );
 const PACKED_LEN_V1 = CIVIC_COLS_V1.length + SLIDERS.length; // 9
 const PACKED_LEN_V2 = CIVIC_COLS_V2.length + SLIDERS.length; // 10
+const PACKED_LEN_V3 = CIVIC_COLS_V3.length + SLIDERS.length; // 11
 
 const V1_CODE_TO_SIM_LENS = Object.freeze({
   pr: "prosperity",
   sh: "shortage",
   tr: "trade_exposure",
 });
+const V2_CODE_TO_SIM_LENS = Object.freeze({
+  pr: "prosperity",
+  sh: "shortage",
+  tr: "trade_exposure",
+  gr: "growth",
+});
+
+const V2_RULE_CODES = Object.freeze(new Set([
+  "ls", "el", "iu", "pc", "rd", "fm", "sq", "ps", "dy", "as",
+]));
+
+const STATE_ABBR_SET = new Set(STATE_ABBRS);
 
 const DEFAULT_LENS = "prosperity";
-const MAX_TURN = 50;
-const STRICT_INT_RE = /^(?:0|[1-9][0-9]*)$/;
+const MAX_TURN = MAX_HORIZON;
+const MIN_SHOCK_ONSET = 1;
+const MAX_SHOCK_ONSET = MAX_HORIZON;
+export const MAX_FED_GROUPS = 8;
 const MAX_RAW_LEN = 2048;
+
+const STRICT_INT_RE = /^(?:0|[1-9][0-9]*)$/;
+const SHOCK_SIG_RE = /^([a-z]{2})([1-9a-k])$/;
+const STATE_CODE_RE = /^[A-Z]{2}$/;
+const VALID_HASH_CHARS_RE = /^[0-9a-zA-Z.~!*_-]+$/;
 
 function sliderValueFromStep(slider, stepIdx) {
   // All slider mins and steps are exact multiples of 0.005 (thousandths);
@@ -97,14 +138,183 @@ function resolveComparePresetCode(compareInput) {
   if (typeof compareInput !== "string") {
     throw new Error(`encodeSimHash: invalid comparePreset "${compareInput}"`);
   }
+  if (compareInput === "uniform" || compareInput === "u") return "u";
   if (Object.hasOwn(PRESET_CODES, compareInput)) return PRESET_CODES[compareInput];
   if (Object.hasOwn(CODE_TO_PRESET, compareInput)) return compareInput;
   throw new Error(`encodeSimHash: invalid comparePreset "${compareInput}"`);
 }
 
+function encodeStatePkg3(ov) {
+  const rawStep = Math.round((ov.taxDelta - STATE_TAX_DELTA_RANGE.min) / STATE_TAX_DELTA_RANGE.step);
+  const taxStep = Math.max(0, Math.min(STATE_TAX_DELTA_RANGE.maxStep, rawStep));
+  const hCode = ov.housing === null ? 0 : HOUSING_OPTIONS.indexOf(ov.housing) + 1;
+  const lCode = ov.labour === null ? 0 : LABOUR_OPTIONS.indexOf(ov.labour) + 1;
+  return `${BASE62[taxStep]}${BASE62[hCode]}${BASE62[lCode]}`;
+}
+
 /**
- * Pack a PolicyPackage into a deterministic 10-char base-62 integer-step string (v2).
- * Missing `policy.labour` defaults safely to "flexible_market".
+ * Format state overrides into a canonical provenance/URL signature:
+ * `""` when empty, otherwise `_`-joined groups sorted strictly ascending by `pkg3`
+ * with state codes sorted strictly ascending within each group (e.g. `"311FLTX_a43CA"`).
+ *
+ * @param {Record<string, import("./types.js").StatePolicyOverride>|Map<string, import("./types.js").StatePolicyOverride>|null|undefined} stateOverrides
+ * @returns {string}
+ */
+export function formatFedSig(stateOverrides) {
+  const norm = normalizeStateOverrides(stateOverrides);
+  const abbrs = Object.keys(norm);
+  if (abbrs.length === 0) return "";
+  const groups = new Map();
+  for (const abbr of abbrs) {
+    const pkg3 = encodeStatePkg3(norm[abbr]);
+    if (!groups.has(pkg3)) groups.set(pkg3, []);
+    groups.get(pkg3).push(abbr);
+  }
+  const sortedPkgs = [...groups.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return sortedPkgs.map((pkg3) => `${pkg3}${groups.get(pkg3).join("")}`).join("_");
+}
+
+/**
+ * Strictly parse a canonical `_`-joined state override signature (without leading `_`).
+ * Rejects unsorted groups, duplicate `pkg3`, unsorted or duplicate state codes, `AK`/`HI`,
+ * neutral groups (`600`), malformed tokens, or > 8 distinct groups. Returns `null` on error.
+ *
+ * @param {string} sig
+ * @returns {Record<string, { taxDelta: number, housing: import("./types.js").HousingCivic|null, labour: import("./types.js").LabourCivic|null }>|null}
+ */
+export function parseFedSig(sig) {
+  if (typeof sig !== "string") return null;
+  if (sig.length === 0) return {};
+  const groupTokens = sig.split("_");
+  if (groupTokens.length > MAX_FED_GROUPS) return null;
+
+  const seenStates = new Set();
+  const collected = [];
+  let prevPkg3 = "";
+
+  for (const g of groupTokens) {
+    if (g.length < 5 || (g.length - 3) % 2 !== 0) return null;
+    const pkg3 = g.slice(0, 3);
+    const taxStep = BASE62_MAP.get(pkg3[0]);
+    const hCode = BASE62_MAP.get(pkg3[1]);
+    const lCode = BASE62_MAP.get(pkg3[2]);
+    if (taxStep === undefined || taxStep > STATE_TAX_DELTA_RANGE.maxStep) return null;
+    if (hCode === undefined || hCode > HOUSING_OPTIONS.length) return null;
+    if (lCode === undefined || lCode > LABOUR_OPTIONS.length) return null;
+    if (taxStep === STATE_TAX_DELTA_RANGE.defaultStep && hCode === 0 && lCode === 0) return null;
+    if (pkg3 <= prevPkg3) return null;
+    prevPkg3 = pkg3;
+
+    const rawTax = Math.round((STATE_TAX_DELTA_RANGE.min + taxStep * STATE_TAX_DELTA_RANGE.step) * 1e6) / 1e6;
+    const taxDelta = rawTax === 0 ? 0 : rawTax;
+    const housing = hCode === 0 ? null : HOUSING_OPTIONS[hCode - 1];
+    const labour = lCode === 0 ? null : LABOUR_OPTIONS[lCode - 1];
+
+    let prevAbbr = "";
+    for (let i = 3; i < g.length; i += 2) {
+      const abbr = g.slice(i, i + 2);
+      if (!STATE_CODE_RE.test(abbr) || !STATE_ABBR_SET.has(abbr)) return null;
+      if (abbr <= prevAbbr) return null;
+      if (seenStates.has(abbr)) return null;
+      prevAbbr = abbr;
+      seenStates.add(abbr);
+      collected.push([abbr, { taxDelta, housing, labour }]);
+    }
+  }
+
+  collected.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const out = {};
+  for (const [abbr, ov] of collected) {
+    out[abbr] = ov;
+  }
+  return out;
+}
+
+/**
+ * Format an external macro shock spec into a canonical provenance/URL token:
+ * `""` when inactive (`"none"` / null), otherwise `<2-char-code><base36-onset>` (e.g. `"en2"`).
+ *
+ * @param {import("./types.js").ShockSpec|{ id?: string, onsetTurn?: number, onset?: number }|string|null|undefined} shock
+ * @returns {string}
+ */
+export function formatShockSig(shock) {
+  if (shock == null || shock === "") return "";
+  let rawId;
+  let rawOnset;
+  if (typeof shock === "string") {
+    rawId = shock;
+    rawOnset = undefined;
+  } else if (typeof shock === "object") {
+    rawId = shock.id;
+    rawOnset = shock.onsetTurn !== undefined ? shock.onsetTurn : shock.onset;
+  } else {
+    return "";
+  }
+  if (!rawId || rawId === DEFAULT_SHOCK_ID || rawId === "no") return "";
+  const id = Object.hasOwn(SHOCK_CODES, rawId)
+    ? rawId
+    : Object.hasOwn(CODE_TO_SHOCK, rawId)
+      ? CODE_TO_SHOCK[rawId]
+      : null;
+  if (!id) return "";
+  const fallbackOnset = SHOCK_PROFILES[id]?.defaultOnsetTurn || DEFAULT_SHOCK_ONSET;
+  const onset = typeof rawOnset === "number" && Number.isFinite(rawOnset)
+    ? Math.max(MIN_SHOCK_ONSET, Math.min(MAX_SHOCK_ONSET, Math.round(rawOnset)))
+    : fallbackOnset;
+  return `${SHOCK_CODES[id]}${onset.toString(36)}`;
+}
+
+/**
+ * Strictly parse a canonical shock token (`(en|ai|cc|sc)<base36 1..20>`, without leading `-`).
+ * Empty string parses to `{ id: "none", onsetTurn: 0 }`. Any invalid token returns `null`.
+ *
+ * @param {string} sig
+ * @returns {import("./types.js").ShockSpec|null}
+ */
+export function parseShockSig(sig) {
+  if (typeof sig !== "string") return null;
+  if (sig.length === 0) return { id: DEFAULT_SHOCK_ID, onsetTurn: 0 };
+  const m = SHOCK_SIG_RE.exec(sig);
+  if (!m) return null;
+  const code = m[1];
+  if (!Object.hasOwn(CODE_TO_SHOCK, code)) return null;
+  const onsetTurn = parseInt(m[2], 36);
+  if (!Number.isSafeInteger(onsetTurn) || onsetTurn < MIN_SHOCK_ONSET || onsetTurn > MAX_SHOCK_ONSET) {
+    return null;
+  }
+  return { id: CODE_TO_SHOCK[code], onsetTurn };
+}
+
+function resolveShockSigForEncode(shockInput) {
+  if (shockInput == null || shockInput === "") return "";
+  if (typeof shockInput === "string") {
+    if (shockInput === DEFAULT_SHOCK_ID || shockInput === "no") return "";
+    if (!Object.hasOwn(SHOCK_CODES, shockInput) && !Object.hasOwn(CODE_TO_SHOCK, shockInput)) {
+      throw new Error(`encodeSimHash: invalid shock "${shockInput}"`);
+    }
+    return formatShockSig(shockInput);
+  }
+  if (typeof shockInput !== "object") {
+    throw new Error(`encodeSimHash: invalid shock "${shockInput}"`);
+  }
+  const rawId = shockInput.id;
+  if (rawId == null || rawId === "" || rawId === DEFAULT_SHOCK_ID || rawId === "no") return "";
+  if (typeof rawId !== "string" || (!Object.hasOwn(SHOCK_CODES, rawId) && !Object.hasOwn(CODE_TO_SHOCK, rawId))) {
+    throw new Error(`encodeSimHash: invalid shock "${rawId}"`);
+  }
+  const hasOnset = shockInput.onsetTurn !== undefined || shockInput.onset !== undefined;
+  if (hasOnset) {
+    const onset = shockInput.onsetTurn !== undefined ? shockInput.onsetTurn : shockInput.onset;
+    if (!Number.isInteger(onset) || onset < MIN_SHOCK_ONSET || onset > MAX_SHOCK_ONSET) {
+      throw new Error(`encodeSimHash: shock onsetTurn must be an integer in [${MIN_SHOCK_ONSET}, ${MAX_SHOCK_ONSET}], got ${onset}`);
+    }
+  }
+  return formatShockSig(shockInput);
+}
+
+/**
+ * Pack a PolicyPackage into a deterministic 11-char base-62 integer-step string (v3).
+ * Any omitted civic defaults cleanly via CIVIC_DEFAULTS.
  * @param {import("./types.js").PolicyPackage} policy
  * @returns {string}
  */
@@ -113,10 +323,12 @@ export function packPolicy(policy) {
     throw new Error("codec: policy must be an object");
   }
   let out = "";
-  for (let c = 0; c < CIVIC_COLS_V2.length; c++) {
-    const col = CIVIC_COLS_V2[c];
-    const val = col === "labour" && policy[col] === undefined ? DEFAULT_LABOUR_CIVIC : policy[col];
-    const idx = CIVIC_OPTIONS_V2[c].indexOf(val);
+  for (let c = 0; c < CIVIC_COLS_V3.length; c++) {
+    const col = CIVIC_COLS_V3[c];
+    const val = policy[col] === undefined && Object.hasOwn(CIVIC_DEFAULTS, col)
+      ? CIVIC_DEFAULTS[col]
+      : policy[col];
+    const idx = CIVIC_OPTIONS_V3[c].indexOf(val);
     if (idx < 0) throw new Error(`codec: invalid civic ${col}="${val}"`);
     out += BASE62[idx];
   }
@@ -128,9 +340,10 @@ export function packPolicy(policy) {
 }
 
 /**
- * Unpack a base-62 integer-step string into a canonical 10-field PolicyPackage, or null if invalid.
- * Version 2 expects 10 chars (4 civics + 6 sliders); version 1 expects 9 chars (3 civics + 6 sliders,
- * filling `labour: "flexible_market"`).
+ * Unpack a base-62 integer-step string into a canonical 11-field PolicyPackage, or null if invalid.
+ * - Version 3 expects 11 chars (5 civics + 6 sliders).
+ * - Version 2 expects 10 chars (4 civics + 6 sliders; fills omitted civics via CIVIC_DEFAULTS).
+ * - Version 1 expects 9 chars (3 civics + 6 sliders; fills omitted civics via CIVIC_DEFAULTS).
  *
  * @param {string} packed
  * @param {number} [version=SIM_VERSION]
@@ -138,19 +351,36 @@ export function packPolicy(policy) {
  */
 export function unpackPolicy(packed, version = SIM_VERSION) {
   if (typeof packed !== "string") return null;
-  const cols = version === 1 ? CIVIC_COLS_V1 : version === 2 ? CIVIC_COLS_V2 : null;
-  const opts = version === 1 ? CIVIC_OPTIONS_V1 : version === 2 ? CIVIC_OPTIONS_V2 : null;
-  const expectedLen = version === 1 ? PACKED_LEN_V1 : version === 2 ? PACKED_LEN_V2 : -1;
-  if (!cols || packed.length !== expectedLen) return null;
+  let cols;
+  let opts;
+  let expectedLen;
+  if (version === 3) {
+    cols = CIVIC_COLS_V3;
+    opts = CIVIC_OPTIONS_V3;
+    expectedLen = PACKED_LEN_V3;
+  } else if (version === 2) {
+    cols = CIVIC_COLS_V2;
+    opts = CIVIC_OPTIONS_V2;
+    expectedLen = PACKED_LEN_V2;
+  } else if (version === 1) {
+    cols = CIVIC_COLS_V1;
+    opts = CIVIC_OPTIONS_V1;
+    expectedLen = PACKED_LEN_V1;
+  } else {
+    return null;
+  }
+  if (packed.length !== expectedLen) return null;
 
   const policy = {};
-  for (let c = 0; c < cols.length; c++) {
-    const idx = BASE62_MAP.get(packed[c]);
-    if (idx === undefined || idx >= opts[c].length) return null;
-    policy[cols[c]] = opts[c][idx];
-  }
-  if (version === 1) {
-    policy.labour = DEFAULT_LABOUR_CIVIC;
+  for (let c = 0; c < CIVIC_COLS_V3.length; c++) {
+    const col = CIVIC_COLS_V3[c];
+    if (c < cols.length) {
+      const idx = BASE62_MAP.get(packed[c]);
+      if (idx === undefined || idx >= opts[c].length) return null;
+      policy[col] = opts[c][idx];
+    } else {
+      policy[col] = CIVIC_DEFAULTS[col];
+    }
   }
   for (let s = 0; s < SLIDERS.length; s++) {
     const stepIdx = BASE62_MAP.get(packed[cols.length + s]);
@@ -175,8 +405,8 @@ function parseStrictTurn(token) {
 }
 
 /**
- * Encode simulation state into a deterministic v2 `#sim=` value string (without `#sim=` prefix).
- * Always writes version 2 (`2.…`).
+ * Encode simulation state into a deterministic RFC-3986 v3 `#sim=` value string (without `#sim=` prefix).
+ * Always writes version 3 (`3.…`).
  *
  * @param {object} state
  * @param {string} [state.presetId]
@@ -186,7 +416,9 @@ function parseStrictTurn(token) {
  * @param {import("./types.js").SimLensMetric|string} [state.lens]
  * @param {Record<string, number>|Map<string, number>|null} [state.rules]
  * @param {Record<string, number>|Map<string, number>|null} [state.overrides]
- * @param {import("./types.js").PresetId|import("./types.js").PresetCode|null} [state.comparePreset]
+ * @param {import("./types.js").ShockSpec|string|null} [state.shock]
+ * @param {Record<string, import("./types.js").StatePolicyOverride>|Map<string, import("./types.js").StatePolicyOverride>|null} [state.stateOverrides]
+ * @param {import("./types.js").PresetId|import("./types.js").PresetCode|"uniform"|"u"|null} [state.comparePreset]
  * @returns {string}
  */
 export function encodeSimHash(state) {
@@ -237,7 +469,7 @@ export function encodeSimHash(state) {
   }
   const t0Packed = packPolicy(t0Policy);
 
-  // Use short preset code unless explicitly custom or turn-0 policy doesn't match any v2 preset.
+  // Use short preset code unless explicitly custom or turn-0 policy doesn't match any v3 preset.
   let head;
   if (
     state.presetId
@@ -272,8 +504,25 @@ export function encodeSimHash(state) {
     out += `!${rulesSig}`;
   }
 
+  const shockSig = resolveShockSigForEncode(state.shock);
+  if (shockSig.length > 0) {
+    out += `-${shockSig}`;
+  }
+
+  const fedSig = formatFedSig(state.stateOverrides);
+  if (fedSig.length > 0) {
+    const groupCount = fedSig.split("_").length;
+    if (groupCount > MAX_FED_GROUPS) {
+      throw new Error(`encodeSimHash: at most ${MAX_FED_GROUPS} distinct state override groups supported, got ${groupCount}`);
+    }
+    out += `_${fedSig}`;
+  }
+
   const compareCode = resolveComparePresetCode(state.comparePreset);
   if (compareCode) {
+    if (compareCode === "u" && fedSig.length === 0) {
+      throw new Error('encodeSimHash: comparePreset "uniform" requires at least one state override');
+    }
     out += `*${compareCode}`;
   }
 
@@ -281,81 +530,140 @@ export function encodeSimHash(state) {
 }
 
 /**
- * Strictly decode a v2 (`2.…`) or legacy v1 (`1.…`) `#sim=` value string.
- * Never throws; returns `null` on any invalid, malformed, or corrupt input (including corrupt `!rules`).
+ * Strictly decode a v3 (`3.…`), legacy v2 (`2.…`), or legacy v1 (`1.…`) `#sim=` value string.
+ * Enforces canonical group/state sorting, uniqueness, neutral-group exclusion, max 8 groups,
+ * AK/HI rejection, and per-version feature gating. Never throws; returns `null` on any invalid input.
  *
  * @param {string} raw
  * @returns {{
  *   version: number,
  *   isV1Legacy: boolean,
+ *   isV2Legacy: boolean,
  *   presetId: string,
  *   schedule: import("./types.js").PolicySchedule,
  *   turn: number,
  *   lens: import("./types.js").SimLensMetric,
  *   rules: Record<string, number>,
  *   rulesSig: string,
- *   comparePreset: import("./types.js").PresetId|null,
+ *   shock: import("./types.js").ShockSpec,
+ *   shockSig: string,
+ *   stateOverrides: Record<string, { taxDelta: number, housing: import("./types.js").HousingCivic|null, labour: import("./types.js").LabourCivic|null }>,
+ *   fedSig: string,
+ *   comparePreset: import("./types.js").PresetId|"uniform"|null,
  * } | null}
  */
 export function decodeSimHash(raw) {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_RAW_LEN) return null;
-  if (/[\s#&=?/%]/.test(raw)) return null;
+  if (!VALID_HASH_CHARS_RE.test(raw)) return null;
 
-  // 1. Peel optional `*comparePreset` suffix (v2 only; at most one `*`).
-  let beforeStar = raw;
+  let rest = raw;
+
+  // 1. Peel optional `*compare` suffix (v2/v3; `*u` strictly v3 + >= 1 state group).
   let comparePreset = null;
-  const starIdx = raw.indexOf("*");
+  const starIdx = rest.indexOf("*");
   if (starIdx >= 0) {
-    if (raw.indexOf("*", starIdx + 1) >= 0) return null;
-    const compareCode = raw.slice(starIdx + 1);
-    if (!compareCode || !Object.hasOwn(CODE_TO_PRESET, compareCode)) return null;
-    comparePreset = CODE_TO_PRESET[compareCode];
-    beforeStar = raw.slice(0, starIdx);
+    if (rest.indexOf("*", starIdx + 1) >= 0) return null;
+    const compareCode = rest.slice(starIdx + 1);
+    if (!compareCode) return null;
+    if (compareCode === "u") {
+      comparePreset = "uniform";
+    } else if (Object.hasOwn(CODE_TO_PRESET, compareCode)) {
+      comparePreset = CODE_TO_PRESET[compareCode];
+    } else {
+      return null;
+    }
+    rest = rest.slice(0, starIdx);
   }
 
-  // 2. Peel optional `!rules` suffix (v2 only; at most one `!`; fails whole decode on corrupt rules).
-  let mainPart = beforeStar;
+  // 2. Peel optional `*( "_" group )` federalism state overrides (v3 only).
+  let stateOverrides = {};
+  let fedSig = "";
+  let hasFed = false;
+  const underIdx = rest.indexOf("_");
+  if (underIdx >= 0) {
+    hasFed = true;
+    const rawFed = rest.slice(underIdx + 1);
+    if (!rawFed) return null;
+    const parsedFed = parseFedSig(rawFed);
+    if (parsedFed === null) return null;
+    stateOverrides = parsedFed;
+    fedSig = rawFed;
+    rest = rest.slice(0, underIdx);
+  }
+
+  // 3. Peel optional `-shock` external macro shock (v3 only; at most one `-`).
+  let shock = { id: DEFAULT_SHOCK_ID, onsetTurn: 0 };
+  let shockSig = "";
+  let hasShock = false;
+  const dashIdx = rest.indexOf("-");
+  if (dashIdx >= 0) {
+    hasShock = true;
+    if (rest.indexOf("-", dashIdx + 1) >= 0) return null;
+    const rawShock = rest.slice(dashIdx + 1);
+    if (!rawShock) return null;
+    const parsedShock = parseShockSig(rawShock);
+    if (parsedShock === null) return null;
+    shock = parsedShock;
+    shockSig = rawShock;
+    rest = rest.slice(0, dashIdx);
+  }
+
+  // 4. Peel optional `!rules` Model Book dial overrides (v2/v3; at most one `!`).
   let rules = {};
   let rulesSig = "";
+  let rawRules = "";
   let hasBang = false;
-  const bangIdx = beforeStar.indexOf("!");
+  const bangIdx = rest.indexOf("!");
   if (bangIdx >= 0) {
     hasBang = true;
-    if (beforeStar.indexOf("!", bangIdx + 1) >= 0) return null;
-    const rawRules = beforeStar.slice(bangIdx + 1);
+    if (rest.indexOf("!", bangIdx + 1) >= 0) return null;
+    rawRules = rest.slice(bangIdx + 1);
     if (!rawRules) return null;
-    const parsed = parseRulesSig(rawRules);
-    if (parsed === null) return null;
-    rules = parsed;
-    rulesSig = formatRulesSig(parsed);
-    mainPart = beforeStar.slice(0, bangIdx);
+    const parsedRules = parseRulesSig(rawRules);
+    if (parsedRules === null) return null;
+    rules = parsedRules;
+    rulesSig = formatRulesSig(parsedRules);
+    rest = rest.slice(0, bangIdx);
   }
 
-  const segments = mainPart.split("~");
+  const segments = rest.split("~");
   const head = segments[0];
   if (!head) return null;
 
   const parts = head.split(".");
   if (parts.length < 3 || parts.length > 5) return null;
 
-  // 3. Version field ("1" legacy or "2" current).
+  // 5. Version field ("3" current, "2" legacy, "1" legacy).
   let version;
-  if (parts[0] === "2") version = 2;
+  if (parts[0] === "3") version = 3;
+  else if (parts[0] === "2") version = 2;
   else if (parts[0] === "1") version = 1;
   else return null;
 
   const isV1Legacy = version === 1;
-  // v1 hashes cannot carry v2 `!rules` or `*comparePreset` suffixes.
-  if (isV1Legacy && (hasBang || comparePreset !== null)) return null;
+  const isV2Legacy = version === 2;
 
-  const expectedPackedLen = isV1Legacy ? PACKED_LEN_V1 : PACKED_LEN_V2;
-  const lensMap = isV1Legacy ? V1_CODE_TO_SIM_LENS : CODE_TO_SIM_LENS;
+  // Enforce strict per-version feature gating (incl. rejecting v3-only dial codes on v2).
+  if (isV1Legacy && (hasBang || hasShock || hasFed || comparePreset !== null)) return null;
+  if (isV2Legacy && (hasShock || hasFed || comparePreset === "uniform")) return null;
+  if (isV2Legacy && hasBang) {
+    for (const tok of rawRules.split(".")) {
+      if (!V2_RULE_CODES.has(tok.slice(0, 2))) return null;
+    }
+  }
+  if (comparePreset === "uniform" && !hasFed) return null;
+
+  const expectedPackedLen = isV1Legacy ? PACKED_LEN_V1 : isV2Legacy ? PACKED_LEN_V2 : PACKED_LEN_V3;
+  const lensMap = isV1Legacy ? V1_CODE_TO_SIM_LENS : isV2Legacy ? V2_CODE_TO_SIM_LENS : CODE_TO_SIM_LENS;
 
   const resolvePresetPolicy = (code) => {
     if (!Object.hasOwn(CODE_TO_PRESET, code)) return null;
     const id = CODE_TO_PRESET[code];
     if (isV1Legacy) {
       return Object.hasOwn(PRESETS_V1_FROZEN, id) ? { id, policy: clonePolicy(PRESETS_V1_FROZEN[id]) } : null;
+    }
+    if (isV2Legacy) {
+      return Object.hasOwn(PRESETS_V2_FROZEN, id) ? { id, policy: clonePolicy(PRESETS_V2_FROZEN[id]) } : null;
     }
     return Object.hasOwn(PRESETS, id) ? { id, policy: clonePolicy(PRESETS[id].policy) } : null;
   };
@@ -395,7 +703,7 @@ export function decodeSimHash(raw) {
 
   const schedule = [{ turn: 0, policy: t0Policy }];
 
-  // 4. Parse optional mid-run policy changes: ~<turn>.<packedOrPresetCode>
+  // 6. Parse optional mid-run policy changes: ~<turn>.<packedOrPresetCode>
   let prevTurn = 0;
   for (let s = 1; s < segments.length; s++) {
     const seg = segments[s];
@@ -421,12 +729,17 @@ export function decodeSimHash(raw) {
   return {
     version,
     isV1Legacy,
+    isV2Legacy,
     presetId,
     schedule,
     turn,
     lens,
     rules,
     rulesSig,
+    shock,
+    shockSig,
+    stateOverrides,
+    fedSig,
     comparePreset,
   };
 }

@@ -1,4 +1,4 @@
-// Tweakable Model Book Rules (Top-10 safe elasticity dials) with draft/commit lifecycle.
+// Tweakable Model Book Rules (14 safe elasticity dials) with draft/commit lifecycle.
 // Strictly uses range inputs on an exact integer step grid (no free-text number inputs)
 // so modal map-hotkey swallowing never conflicts with dial controls.
 
@@ -7,6 +7,7 @@ import {
   MODEL_BOOK_DIAL_BY_KEY,
   formatRulesSig,
 } from "../../sim/params.js";
+import { MODEL_VERSION } from "../../sim/types.js";
 import { esc } from "../../format.js";
 
 function round6(x) {
@@ -170,7 +171,7 @@ export function createModelBookDials({ onApplyRules, onResetRules } = {}) {
     `</div>` +
     `<div class="es-dials-grid">${rowsHtml}</div>` +
     `<div class="es-dials-foot">` +
-      `<span class="es-dials-status" data-dials-status>All ${MODEL_BOOK_DIALS.length} rules at PARAMS_V2 defaults</span>` +
+      `<span class="es-dials-status" data-dials-status>All ${MODEL_BOOK_DIALS.length} rules at ${esc(MODEL_VERSION)} defaults</span>` +
       `<div class="es-dials-actions">` +
         `<button type="button" class="es-btn es-btn-ghost" data-dials-act="reset" disabled>Reset all to defaults</button>` +
         `<button type="button" class="es-btn es-btn-primary es-dials-apply" data-dials-act="apply" disabled>Apply rules &amp; re-run</button>` +
@@ -226,7 +227,7 @@ export function createModelBookDials({ onApplyRules, onResetRules } = {}) {
       } else if (committedCount > 0) {
         statusEl.textContent = `${committedCount} custom ${committedCount === 1 ? "rule" : "rules"} active`;
       } else {
-        statusEl.textContent = `All ${MODEL_BOOK_DIALS.length} rules at PARAMS_V2 defaults`;
+        statusEl.textContent = `All ${MODEL_BOOK_DIALS.length} rules at ${MODEL_VERSION} defaults`;
       }
       statusEl.classList.toggle("is-dirty", dirty);
     }

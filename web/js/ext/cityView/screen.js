@@ -34,12 +34,84 @@ function simDeltaChip(v, kind = "pct", higherIsGood = true) {
   return `<span class="cv-sim-delta ${cls}">${txt} vs SQ</span>`;
 }
 
+const HOUSING_SHORT = {
+  by_right_abundance: "By-Right",
+  status_quo_zoning: "SQ Zoning",
+  exclusionary_zoning: "Restrictive Zoning",
+  rent_freeze_alloc: "Rent Freeze",
+};
+const LABOUR_SHORT = {
+  flexible_market: "At-Will",
+  collective_bargaining: "Sectoral Barg.",
+  rigid_mandates: "Strict Job Prot.",
+};
+
+function largestRemainderPercents(shares) {
+  const raw = shares.map((s) => Math.max(0, Number(s.share) || 0) * 100);
+  const floors = raw.map((v) => Math.floor(v));
+  let rem = 100 - floors.reduce((a, b) => a + b, 0);
+  const order = raw
+    .map((v, i) => ({ i, frac: v - floors[i] }))
+    .sort((a, b) => (b.frac - a.frac) || (a.i - b.i));
+  for (let k = 0; k < order.length && rem > 0; k++) {
+    floors[order[k].i] += 1;
+    rem -= 1;
+  }
+  return floors;
+}
+
+function formatStateMixChipRow(m) {
+  const sim = m.sim;
+  if (!sim) return "";
+  const rawShares = Array.isArray(sim.stateShares) && sim.stateShares.length
+    ? sim.stateShares
+    : (Array.isArray(sim.micro?.stateShares) ? sim.micro.stateShares : []);
+  const validShares = rawShares.filter((s) => s && typeof s.abbr === "string" && Number.isFinite(s.share) && s.share > 0);
+  let mixLine = "";
+  if (validShares.length > 1) {
+    const pcts = largestRemainderPercents(validShares);
+    mixLine = `State policy mix: ${validShares.map((s, i) => `${s.abbr} ${pcts[i]}%`).join(" \u00b7 ")} (by mapped area)`;
+  }
+
+  const overrides = sim.stateOverrides || sim.micro?.stateOverrides || null;
+  const ovChips = [];
+  if (overrides && typeof overrides === "object") {
+    const abbrs = validShares.length
+      ? validShares.map((s) => s.abbr)
+      : (Array.isArray(sim.micro?.states) ? sim.micro.states : (Array.isArray(m.city?.states) ? m.city.states : []));
+    const seen = new Set();
+    for (const ab of abbrs) {
+      if (!ab || seen.has(ab)) continue;
+      seen.add(ab);
+      const ov = overrides[ab];
+      if (!ov || typeof ov !== "object") continue;
+      const parts = [];
+      if (Number.isFinite(ov.taxDelta) && Math.abs(ov.taxDelta) >= 0.005) {
+        const pp = Math.round(ov.taxDelta * 100);
+        parts.push(`${pp > 0 ? "+" : "\u2212"}${Math.abs(pp)} pp`);
+      }
+      if (ov.housing) parts.push(HOUSING_SHORT[ov.housing] || ov.housing);
+      if (ov.labour) parts.push(LABOUR_SHORT[ov.labour] || ov.labour);
+      if (parts.length) {
+        ovChips.push(`<span class="cv-sim-chip fed">${esc(`${ab}: ${parts.join(" \u00b7 ")}`)}</span>`);
+      }
+    }
+  }
+
+  if (!mixLine && ovChips.length === 0) return "";
+  return `<div class="cv-sim-mix" data-cv-sim-mix>
+    ${mixLine ? `<div class="cv-sim-mix-line">${esc(mixLine)}</div>` : ""}
+    ${ovChips.length ? `<div class="cv-sim-mix-chips">${ovChips.join("")}</div>` : ""}
+  </div>`;
+}
+
 function simBannerHtml(m) {
   const sim = m.sim;
   if (!sim) return "";
   const parts = [`Simulated · ${sim.year} · ${sim.presetLabel}`];
   if (sim.rulesCount > 0) parts.push(`Custom Rules (${sim.rulesCount})`);
   if (sim.isV1Legacy) parts.push("v1 link");
+  else if (sim.isV2Legacy) parts.push("v2 link");
   const chips = [];
   if (Number.isFinite(sim.gdpVsSq)) {
     const cls = Math.abs(sim.gdpVsSq) < 0.001 ? "" : sim.gdpVsSq > 0 ? "pos" : "neg";
@@ -52,6 +124,7 @@ function simBannerHtml(m) {
   if (Number.isFinite(sim.netMigration) && (Math.abs(sim.netMigration) >= 50 || Math.abs(sim.netMigrationRate ?? 0) >= 0.0005)) {
     chips.push(`<span class="cv-sim-chip">Net mig ${signedMig(sim.netMigration)}</span>`);
   }
+  const stateMixRow = formatStateMixChipRow(m);
   const shortage = Number.isFinite(sim.shortage) ? sim.shortage : 0;
   const shortageBanner = shortage > 0.02
     ? `<div class="cv-sim-shortage${shortage >= 0.15 ? " severe" : ""}" role="status">Supply shortages: <b>${Math.round(shortage * 100)}%</b>${shortage >= 0.15 ? " · rationing &amp; queues" : ""}</div>`
@@ -59,6 +132,7 @@ function simBannerHtml(m) {
   return `<div class="cv-sim-strip">
     <div class="cv-sim-head">${esc(parts.join(" · "))}</div>
     ${chips.length ? `<div class="cv-sim-chips">${chips.join("")}</div>` : ""}
+    ${stateMixRow}
     ${shortageBanner}
   </div>`;
 }

@@ -23,10 +23,13 @@ function resolveModelVersion(modelVersion) {
     : SIM_BRAND.modelVersion;
 }
 
-function buildShareBadge(rulesCount, isV1Legacy) {
+function buildShareBadge(rulesCount, { isScenarioLab = false, isV1Legacy = false, isV2Legacy = false } = {}) {
   const parts = [SIM_BRAND.disclaimer];
+  // Append at most one "Scenario Lab" token whenever shock or federalism is active.
+  if (isScenarioLab === true) parts.push("Scenario Lab");
   if (rulesCount > 0) parts.push(`Custom Rules (${rulesCount})`);
   if (isV1Legacy === true) parts.push("v1 link");
+  else if (isV2Legacy === true) parts.push("v2 link");
   return parts.join(" \u00b7 ");
 }
 
@@ -48,16 +51,26 @@ export const SIM_BRAND = deepFreeze({
 
 /** Build fail-closed share card metadata overrides from SIM_BRAND. */
 export function getShareBrandOverrides(opts = {}) {
-  const { regimeLabel = "", year = null, rulesCount = 0, modelVersion, isV1Legacy = false } = opts;
+  const {
+    regimeLabel = "",
+    year = null,
+    rulesCount = 0,
+    modelVersion,
+    isV1Legacy = false,
+    isV2Legacy = false,
+    isScenarioLab = false,
+  } = opts;
   const ver = resolveModelVersion(modelVersion);
   const nRules = normalizeRulesCount(rulesCount);
   const v1 = isV1Legacy === true;
+  const v2 = !v1 && isV2Legacy === true;
+  const lab = isScenarioLab === true;
   const rulesTag = nRules > 0 ? `Custom Rules (${nRules})` : "";
   const title = regimeLabel ? String(regimeLabel) : SIM_BRAND.name;
   const subtitle = year != null
     ? `Simulated Year ${year} vs. Same-Year Status Quo \u00b7 ${ver}`
     : SIM_BRAND.tagline;
-  const badge = buildShareBadge(nRules, v1);
+  const badge = buildShareBadge(nRules, { isScenarioLab: lab, isV1Legacy: v1, isV2Legacy: v2 });
   // Compact attribution stays <= 46 chars so it never touches the center Shortages tile.
   const credit = rulesTag
     ? `Sim (${ver}) \u00b7 ${rulesTag} \u00b7 usaciv`
@@ -71,15 +84,28 @@ export function getShareBrandOverrides(opts = {}) {
     modelVersion: ver,
     rulesCount: nRules,
     isV1Legacy: v1,
+    isV2Legacy: v2,
+    isScenarioLab: lab,
   };
 }
 
 /** Build fail-closed share card metadata overrides for Split View (A vs B). */
 export function getCompareShareOverrides(opts = {}) {
-  const { regimeA = "", regimeB = "", year = null, rulesCount = 0, modelVersion, isV1Legacy = false } = opts;
+  const {
+    regimeA = "",
+    regimeB = "",
+    year = null,
+    rulesCount = 0,
+    modelVersion,
+    isV1Legacy = false,
+    isV2Legacy = false,
+    isScenarioLab = false,
+  } = opts;
   const ver = resolveModelVersion(modelVersion);
   const nRules = normalizeRulesCount(rulesCount);
   const v1 = isV1Legacy === true;
+  const v2 = !v1 && isV2Legacy === true;
+  const lab = isScenarioLab === true;
   const rulesTag = nRules > 0 ? `Custom Rules (${nRules})` : "";
   const labelA = regimeA ? String(regimeA) : "Regime A";
   const labelB = regimeB ? String(regimeB) : "Status Quo";
@@ -88,7 +114,7 @@ export function getCompareShareOverrides(opts = {}) {
   const subtitle = year != null
     ? `${labelA} vs ${labelB} \u00b7 Year ${year}`
     : `${labelA} vs ${labelB} \u00b7 ${ver}`;
-  const badge = buildShareBadge(nRules, v1);
+  const badge = buildShareBadge(nRules, { isScenarioLab: lab, isV1Legacy: v1, isV2Legacy: v2 });
   const credit = rulesTag
     ? `Sim (${ver}) \u00b7 ${rulesTag} \u00b7 usaciv`
     : `Model sim (${ver}) \u00b7 Fork of usaciv (MIT)`;
@@ -101,5 +127,7 @@ export function getCompareShareOverrides(opts = {}) {
     modelVersion: ver,
     rulesCount: nRules,
     isV1Legacy: v1,
+    isV2Legacy: v2,
+    isScenarioLab: lab,
   };
 }

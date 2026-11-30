@@ -1,10 +1,11 @@
-// Pure economic mechanism functions for all balanced channels (v0.2 incl. Labour civic).
+// Pure economic mechanism functions for all balanced channels (v0.5 incl. Labour & Housing civics,
+// external macro shocks, and GDP-weighted federalism incentive wedges).
 // DOM-free ES module; imports strictly within web/js/sim/.
-// Every scalar model constant is read from `p` (paramValues(PARAMS_V2)) or baseline data;
+// Every scalar model constant is read from `p` (paramValues(PARAMS_V3)) or baseline data;
 // numeric literals in code are restricted to {0, 1, 2, DT, 1e-12}.
 
 import { CIVICS, LABOUR_COMP_SHIFTS } from "./params.js";
-import { DT, DEFAULT_LABOUR_CIVIC } from "./types.js";
+import { DT, DEFAULT_LABOUR_CIVIC, DEFAULT_HOUSING_CIVIC } from "./types.js";
 
 const EPS = 1e-12;
 
@@ -12,17 +13,20 @@ export function clamp(x, lo, hi) {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
-/** Resolve active civic options (ownership, prices, money, labour) to their registered PARAMS_V2 scalar values. */
+/** Resolve active civic options (ownership, prices, money, labour, housing) to registered PARAMS_V3 scalars. */
 export function resolveCivics(policy, p) {
   const ownOpt = CIVICS.ownership.options.find((o) => o.id === policy.ownership);
   const pcOpt = CIVICS.prices.options.find((o) => o.id === policy.prices);
   const monOpt = CIVICS.money.options.find((o) => o.id === policy.money);
   const labId = policy.labour === undefined ? DEFAULT_LABOUR_CIVIC : policy.labour;
   const labOpt = CIVICS.labour.options.find((o) => o.id === labId);
+  const housId = policy.housing === undefined ? DEFAULT_HOUSING_CIVIC : policy.housing;
+  const housOpt = CIVICS.housing.options.find((o) => o.id === housId);
   if (!ownOpt) throw new RangeError(`Unknown ownership civic: ${policy.ownership}`);
   if (!pcOpt) throw new RangeError(`Unknown prices civic: ${policy.prices}`);
   if (!monOpt) throw new RangeError(`Unknown money civic: ${policy.money}`);
   if (!labOpt) throw new RangeError(`Unknown labour civic: ${policy.labour}`);
+  if (!housOpt) throw new RangeError(`Unknown housing civic: ${policy.housing}`);
   return {
     thetaStar: p[ownOpt.soeKey],
     piExprop: p[ownOpt.expropKey],
@@ -37,22 +41,88 @@ export function resolveCivics(policy, p) {
     omegaLabStar: p[labOpt.omegaKey],
     deltaNairuStar: p[labOpt.nairuKey],
     wageCompStar: p[labOpt.compKey],
+    omegaHousingStar: p[housOpt.omegaKey],
+    shelterWedgeStar: p[housOpt.shelterKey],
+    housingSupStar: p[housOpt.supplyKey],
   };
 }
 
 /** Step Labour civic state (reallocation TFP, structural NAIRU wedge, pre-tax wage compression) exponentially. */
-export function stepLabourCivic(state, policy, p, dt) {
+export function stepLabourCivic(state, policy, p, dt, stateAgg = null) {
   const labId = policy.labour === undefined ? DEFAULT_LABOUR_CIVIC : policy.labour;
   const labOpt = CIVICS.labour.options.find((o) => o.id === labId);
   if (!labOpt) throw new RangeError(`Unknown labour civic: ${policy.labour}`);
-  const omegaStar = p[labOpt.omegaKey];
-  const nairuStar = p[labOpt.nairuKey];
-  const compStar = p[labOpt.compKey];
+  const dLabOm = stateAgg && stateAgg.dLabourOmega ? stateAgg.dLabourOmega : 0;
+  const dNairuAgg = stateAgg && stateAgg.dNairu ? stateAgg.dNairu : 0;
+  const dCompAgg = stateAgg && stateAgg.dWageComp ? stateAgg.dWageComp : 0;
+  const omegaStar = Math.max(EPS, p[labOpt.omegaKey] + dLabOm);
+  const nairuStar = Math.max(0, p[labOpt.nairuKey] + dNairuAgg);
+  const compStar = Math.max(0, p[labOpt.compKey] + dCompAgg);
   const stepFrac = 1 - Math.pow(2, -dt / Math.max(EPS, p.labour_halflife_yr));
   const omegaLab = state.omegaLab + stepFrac * (omegaStar - state.omegaLab);
   const deltaNairu = state.deltaNairu + stepFrac * (nairuStar - state.deltaNairu);
   const wageComp = state.wageComp + stepFrac * (compStar - state.wageComp);
   return { omegaLab, deltaNairu, wageComp };
+}
+
+/**
+ * Step Housing & Land civic state (spatial-allocation TFP, shelter wedge, regional supply multiplier,
+ * housing waitlist shortage, incumbent mobility lock-in, and statutory rent-cap bite) exponentially.
+ * Exact 1.0 / 0.0 no-op under "status_quo_zoning" with zero state overrides.
+ */
+export function stepHousingCivic(state, policy, p, dt, stateAgg = null) {
+  const housId = policy.housing === undefined ? DEFAULT_HOUSING_CIVIC : policy.housing;
+  const housOpt = CIVICS.housing.options.find((o) => o.id === housId);
+  if (!housOpt) throw new RangeError(`Unknown housing civic: ${policy.housing}`);
+
+  const dHousOm = stateAgg && stateAgg.dHousingOmega ? stateAgg.dHousingOmega : 0;
+  const dHousSh = stateAgg && stateAgg.dHousingShelter ? stateAgg.dHousingShelter : 0;
+  const dHousSup = stateAgg && stateAgg.dHousingSup ? stateAgg.dHousingSup : 0;
+  const dHousShort = stateAgg && stateAgg.dHousingShortage ? stateAgg.dHousingShortage : 0;
+  const dHousLock = stateAgg && stateAgg.dHousingLock ? stateAgg.dHousingLock : 0;
+
+  const isFreeze = housId === "rent_freeze_alloc" ? 1 : 0;
+  const omegaStar = Math.max(EPS, p[housOpt.omegaKey] + dHousOm);
+  const shelterStar = p[housOpt.shelterKey] + dHousSh;
+  const supplyDeltaStar = p[housOpt.supplyKey] + dHousSup;
+  const shortageStar = clamp(isFreeze * p.housing_shortage_freeze + dHousShort, 0, 1);
+  const lockStar = clamp(isFreeze * p.housing_lock_freeze + dHousLock, 0, 1);
+  const stateFreezeShare = p.housing_shortage_freeze > EPS ? clamp(dHousShort / p.housing_shortage_freeze, 0, 1) : 0;
+  const rentCapBiteStar = clamp((isFreeze + stateFreezeShare) * p.housing_rent_cap_bite, 0, 1);
+
+  const prevOmega = state.omegaHousing ?? 1;
+  const prevShelter = state.shelterWedge ?? 0;
+  const prevSupDelta = state.housingSupplyDelta ?? 0;
+  const prevShortage = state.housingShortage ?? 0;
+  const prevLock = state.housingLock ?? 0;
+  const prevRentCap = state.housingRentCapBite ?? 0;
+
+  const stepFrac = 1 - Math.pow(2, -dt / Math.max(EPS, p.housing_halflife_yr));
+  const omegaHousing = prevOmega + stepFrac * (omegaStar - prevOmega);
+  const shelterWedge = prevShelter + stepFrac * (shelterStar - prevShelter);
+  const housingSupplyDelta = prevSupDelta + stepFrac * (supplyDeltaStar - prevSupDelta);
+  const housingSupplyMult = Math.max(EPS, 1 + housingSupplyDelta);
+  // Repealing rent ceilings clears formal waitlists immediately, matching stepPriceControls.
+  const housingShortage = shortageStar > 0
+    ? clamp(prevShortage + stepFrac * (shortageStar - prevShortage), 0, 1)
+    : 0;
+  const housingLock = lockStar > 0
+    ? clamp(prevLock + stepFrac * (lockStar - prevLock), 0, 1)
+    : 0;
+  const housingRentCapBite = rentCapBiteStar > 0
+    ? clamp(prevRentCap + stepFrac * (rentCapBiteStar - prevRentCap), 0, 1)
+    : 0;
+
+  return {
+    omegaHousing,
+    shelterWedge,
+    shelterRelief: -shelterWedge,
+    housingSupplyDelta,
+    housingSupplyMult,
+    housingShortage,
+    housingLock,
+    housingRentCapBite,
+  };
 }
 
 /** Solow balanced-growth trend rate g_bgp = g_A0 / (1 - alpha_k) + n_0. */
@@ -90,13 +160,25 @@ export function stepPopulation(popHat, elapsedYr, dt, p) {
   return popHat * Math.exp(nRate * dt);
 }
 
-/** Step frontier TFP hat A_tech with private-share, corporate-tax, and basic R&D channels. */
-export function stepFrontierTfp(aHat, thetaSoe, theta0, corpTax, baseCorpTax, pubInvest, basePubInvest, dt, p) {
+/** Step frontier TFP hat A_tech with private-share, corporate-tax, basic R&D, and optional shock growth channels. */
+export function stepFrontierTfp(
+  aHat,
+  thetaSoe,
+  theta0,
+  corpTax,
+  baseCorpTax,
+  pubInvest,
+  basePubInvest,
+  dt,
+  p,
+  shockTfpGrowth = 0,
+) {
   const privRatio = Math.max(EPS, (1 - thetaSoe) / Math.max(EPS, 1 - theta0));
   const corpRatio = Math.max(EPS, (1 - corpTax) / Math.max(EPS, 1 - baseCorpTax));
   const pubRatio = Math.max(p.rd_pub_floor, pubInvest) / Math.max(EPS, basePubInvest);
-  const gA = p.tfp_base * Math.pow(privRatio, p.innov_soe_elas) * Math.pow(corpRatio, p.innov_tax_elas)
+  let gA = p.tfp_base * Math.pow(privRatio, p.innov_soe_elas) * Math.pow(corpRatio, p.innov_tax_elas)
     + p.rd_spillover * Math.log(pubRatio);
+  if (shockTfpGrowth !== 0) gA += shockTfpGrowth;
   return { aHat: aHat * Math.exp(gA * dt), gA };
 }
 
@@ -109,13 +191,13 @@ export function stepPublicCapital(kgHat, pubInvest, basePubInvest, gBgp, dt, p) 
 
 /**
  * Step RoW trade & tariff channel:
- * - Landed import price hat keeps calibrated pass-through (0.92).
+ * - Landed import price hat keeps calibrated pass-through (0.92), plus optional supply-chain log spike.
  * - RER appreciation hits exports only (0.30).
- * - Armington sigma ramps from short-run to long-run over trade_ramp_quarters.
+ * - Armington sigma ramps from short-run to long-run over trade_ramp_quarters (scaled during supply-chain shocks).
  * - Sector efficiency combines immediate intermediate cost drag, export retaliation/RER loss
  *   (with 1/2 domestic factor reallocation), and 3-year time-to-build domestic onshoring.
  */
-export function stepTradeChannel(state, policy, baseRates, baseline, pceImportShare, dt, p) {
+export function stepTradeChannel(state, policy, baseRates, baseline, pceImportShare, dt, p, shockImpulse = null) {
   const tauM = policy.tariff_rate;
   const tauM0 = baseRates.tariff_rate;
   let tradeRampQ = Math.abs(tauM - state.lastTariff) > EPS ? 0 : state.tradeRampQ;
@@ -123,10 +205,14 @@ export function stepTradeChannel(state, policy, baseRates, baseline, pceImportSh
     tradeRampQ = Math.min(p.trade_ramp_quarters, tradeRampQ + 1);
   }
   const rampFrac = p.trade_ramp_quarters > 0 ? tradeRampQ / p.trade_ramp_quarters : 1;
-  const sigmaM = p.armington_sigma_sr + (p.armington_sigma - p.armington_sigma_sr) * rampFrac;
+  const baseSigmaM = p.armington_sigma_sr + (p.armington_sigma - p.armington_sigma_sr) * rampFrac;
+  const armScale = shockImpulse && shockImpulse.armingtonScale !== 1 ? shockImpulse.armingtonScale : 1;
+  const sigmaM = armScale !== 1 ? baseSigmaM * armScale : baseSigmaM;
 
   const tariffRatio = (1 + tauM) / (1 + tauM0);
-  const pmHat = Math.pow(Math.max(EPS, tariffRatio), p.tariff_passthrough);
+  const basePmHat = Math.pow(Math.max(EPS, tariffRatio), p.tariff_passthrough);
+  const shockLnPm = shockImpulse && shockImpulse.importPriceLogSpike ? shockImpulse.importPriceLogSpike : 0;
+  const pmHat = shockLnPm !== 0 ? basePmHat * Math.exp(shockLnPm) : basePmHat;
   const lnPm = Math.log(pmHat);
   const eRer = Math.pow(Math.max(EPS, tariffRatio), p.rer_offset);
   const tauX = p.retal_ratio * Math.max(0, tauM - tauM0);
@@ -178,7 +264,7 @@ export function stepTradeChannel(state, policy, baseRates, baseline, pceImportSh
   };
 }
 
-/** Taxable fiscal revenue shares of GDP (no double-counting of labor supply inside revL). */
+/** Taxable fiscal revenue shares of GDP (strictly federal policy rates; states auto-balance separately). */
 export function computeFiscalRevenues(policy, baseRates, bases, pmHat, sigmaM, p) {
   const laborKeepRel = Math.max(EPS, (1 - policy.labor_tax) / Math.max(EPS, 1 - baseRates.labor_tax));
   const corpKeepRel = Math.max(EPS, (1 - policy.corp_tax) / Math.max(EPS, 1 - baseRates.corp_tax));
@@ -262,7 +348,20 @@ export function computeFiscalStance(pubInvest, transfers, revL, revK, p) {
  * Step short-run aggregate demand (output gap), standard Taylor total-response monetary rule,
  * market/official inflation, monetization overhang EMA, and inflation expectations.
  */
-export function stepDemandAndMonetary(state, policy, civics, revL, revK, dPiTariff, mMon, neutralRate, piTarget, dt, p) {
+export function stepDemandAndMonetary(
+  state,
+  policy,
+  civics,
+  revL,
+  revK,
+  dPiTariff,
+  mMon,
+  neutralRate,
+  piTarget,
+  dt,
+  p,
+  shockImpulse = null,
+) {
   const policyRate = Math.max(
     0,
     neutralRate + piTarget
@@ -278,18 +377,16 @@ export function stepDemandAndMonetary(state, policy, civics, revL, revK, dPiTari
   const psiSlack = (p.fiscal_mult_neutral * slackCap)
     / Math.max(EPS, p.fiscal_mult_neutral + (slackCap - p.fiscal_mult_neutral) * Math.exp(p.fiscal_mult_slope * state.gap));
   const dmEase = -p.mon_gap_sens * ((policyRate - state.piExp) - neutralRate);
-  const gap = clamp(
-    (1 - p.gap_reversion * dt) * state.gap + dt * psiSlack * df + dt * dmEase,
-    p.gap_min,
-    p.gap_max,
-  );
+  const shockDemand = shockImpulse && shockImpulse.demandImpulse ? shockImpulse.demandImpulse : 0;
+  const rawGap = (1 - p.gap_reversion * dt) * state.gap + dt * psiSlack * df + dt * dmEase
+    + (shockDemand !== 0 ? dt * shockDemand : 0);
+  const gap = clamp(rawGap, p.gap_min, p.gap_max);
 
   // Market inflation uses current-quarter overhang m_over_t, then EMA updates m_over_{t+dt}
-  const piMkt = clamp(
-    state.piExp + p.phillips_slope * gap + p.mon_infl_coeff * state.mOverhang + dPiTariff,
-    p.infl_min,
-    p.infl_max,
-  );
+  const shockCpi = shockImpulse && shockImpulse.cpiImpulse ? shockImpulse.cpiImpulse : 0;
+  const rawPiMkt = state.piExp + p.phillips_slope * gap + p.mon_infl_coeff * state.mOverhang + dPiTariff
+    + (shockCpi !== 0 ? shockCpi : 0);
+  const piMkt = clamp(rawPiMkt, p.infl_min, p.infl_max);
   const piOff = (1 - civics.chiPc * civics.betaCtrl) * piMkt;
   const mOverhang = state.mOverhang + dt * p.mon_ema_rate * (mMon - state.mOverhang);
 
@@ -306,26 +403,38 @@ export function stepDemandAndMonetary(state, policy, civics, revL, revK, dPiTari
   return { policyRate, fStance, fBar, gap, piMkt, piOff, piExp, mOverhang };
 }
 
-/** Step price-control repressed gap, supply distortion Omega_price (incl. inflation TFP drag), and shortages. */
-export function stepPriceControls(repressedGapPrev, piMkt, piOff, civics, dt, p) {
+/** Step price-control repressed gap, supply distortion Omega_price (incl. inflation & shock TFP drag), and shortages. */
+export function stepPriceControls(repressedGapPrev, piMkt, piOff, civics, dt, p, shockImpulse = null) {
   const decayRate = civics.chiPc > 0 ? p.pc_decay_active : p.pc_decay_market;
+  const capAmp = shockImpulse && shockImpulse.energyCapAmp && civics.chiPc > 0
+    ? shockImpulse.energyCapAmp
+    : 1;
+  const gapFlow = capAmp !== 1 ? (piMkt - piOff) * capAmp : (piMkt - piOff);
   const repressedGap = clamp(
     repressedGapPrev * (1 - decayRate * dt)
-      + dt * ((piMkt - piOff) + p.pc_drift_kappa * civics.chiPc * civics.betaCtrl),
+      + dt * (gapFlow + p.pc_drift_kappa * civics.chiPc * civics.betaCtrl),
     0,
     p.pc_gap_max,
   );
   const inflExcess = Math.max(0, piMkt - p.infl_drag_thresh);
-  const omegaPrice = Math.pow(Math.max(EPS, 1 - civics.betaCtrl * repressedGap), p.pc_supply_elas)
+  let omegaPrice = Math.pow(Math.max(EPS, 1 - civics.betaCtrl * repressedGap), p.pc_supply_elas)
     / (1 + p.infl_tfp_drag * inflExcess);
+  const tfpDrag = shockImpulse && shockImpulse.tfpLevelDrag ? shockImpulse.tfpLevelDrag : 0;
+  if (tfpDrag !== 0) {
+    omegaPrice *= Math.exp(-tfpDrag);
+  }
   const shortage = civics.betaCtrl * (1 - Math.pow(Math.max(EPS, 1 - repressedGap), p.pc_shortage_elas));
   return { repressedGap, omegaPrice, shortage };
 }
 
-/** Compute user cost of private capital including Feldstein inflation uncertainty risk. */
-export function computeUserCost(realRate10y, piExprop, piMkt, corpTax, p) {
+/** Compute user cost of private capital including Feldstein inflation risk and optional credit-crunch spread. */
+export function computeUserCost(realRate10y, piExprop, piMkt, corpTax, p, shockSpread = 0) {
   const inflExcess = Math.max(0, piMkt - p.infl_drag_thresh);
-  const num = Math.max(EPS, realRate10y + p.depr_k + piExprop + p.infl_usercost_risk * inflExcess);
+  const num = Math.max(
+    EPS,
+    realRate10y + p.depr_k + piExprop + p.infl_usercost_risk * inflExcess
+      + (shockSpread !== 0 ? shockSpread : 0),
+  );
   const den = Math.max(EPS, 1 - p.corp_tax_deduct * corpTax);
   return num / den;
 }
@@ -341,11 +450,28 @@ export function stepPrivateCapital(kpHat, yHatPrev, thetaSoe, theta0, uK, uK0, g
 }
 
 /** Compute effective labor keep-share, extensive LFP, structural NAIRU, intensive hours, Okun unemployment, and total hours. */
-export function computeLaborSupply(popHat, policy, baseRates, keep0, shortage, gap, unemp0, p, deltaNairu = 0) {
+export function computeLaborSupply(
+  popHat,
+  policy,
+  baseRates,
+  keep0,
+  shortage,
+  gap,
+  unemp0,
+  p,
+  deltaNairu = 0,
+  stateAgg = null,
+) {
+  const effLaborTax = stateAgg && stateAgg.dTaxLabor
+    ? clamp(policy.labor_tax + stateAgg.dTaxLabor, 0, 1 - EPS)
+    : policy.labor_tax;
+  const effConsTax = stateAgg && stateAgg.dTaxCons
+    ? Math.max(0, policy.consumption_tax + stateAgg.dTaxCons)
+    : policy.consumption_tax;
   const excessTr = Math.max(0, policy.transfers - baseRates.transfers);
   const keepEff = Math.max(
     EPS,
-    (1 - policy.labor_tax - p.transfer_work_drag * excessTr) / (1 + policy.consumption_tax),
+    (1 - effLaborTax - p.transfer_work_drag * excessTr) / (1 + effConsTax),
   );
   const keepRatio = keepEff / Math.max(EPS, keep0);
   const laborIntElas = Math.max(0, p.labor_supply_total - p.labor_ext_elas);
@@ -366,7 +492,8 @@ export function computeLaborSupply(popHat, policy, baseRates, keep0, shortage, g
 /** Evaluate Y_pot_hat and Y_hat strictly from current end-of-quarter stocks so logs sum with zero residual. */
 export function computeOutputHats(factors, p) {
   const omegaLab = factors.omegaLab ?? 1;
-  const yPotHat = factors.aHat
+  const omegaHousing = factors.omegaHousing ?? 1;
+  let yPotHat = factors.aHat
     * factors.omegaOwn
     * factors.omegaPrice
     * factors.omegaTrade
@@ -374,6 +501,7 @@ export function computeOutputHats(factors, p) {
     * Math.pow(factors.kpHat, p.alpha_k)
     * Math.pow(factors.kgHat, p.pub_cap_elas)
     * Math.pow(factors.hoursHat * factors.lPotHat, 1 - p.alpha_k);
+  if (omegaHousing !== 1) yPotHat *= omegaHousing;
   const yHat = yPotHat * Math.exp(factors.gap);
   return { yPotHat, yHat };
 }
@@ -394,7 +522,8 @@ export function computeQuintileBaselines(baseRates, quintiles, p) {
 
 /**
  * Compute real purchasing power across all 5 quintiles (both pre-shortage paper and shortage-adjusted Today),
- * incorporating zero-sum Labour civic wage compression and Q1 structural unemployment incidence.
+ * incorporating zero-sum Labour civic wage compression, Q1 structural unemployment incidence,
+ * Housing civic shelter-cost relief/burden (with housing_q1_inc on Q1), and state tax wedges.
  */
 export function computeQuintileWelfare(
   yHat,
@@ -410,6 +539,8 @@ export function computeQuintileWelfare(
   p,
   wageComp = 0,
   deltaNairu = 0,
+  shelterWedge = 0,
+  stateAgg = null,
 ) {
   const nQ = qBase.length;
   const quintileToday = new Float64Array(nQ);
@@ -417,7 +548,13 @@ export function computeQuintileWelfare(
   const quintileMktShares = new Float64Array(nQ);
   const laborShare = 1 - p.alpha_k;
   const yPerCap = yHat / Math.max(EPS, popHat);
-  const consPriceFactor = (1 + policy.consumption_tax) / (1 + baseRates.consumption_tax);
+  const effLaborTax = stateAgg && stateAgg.dTaxLabor
+    ? clamp(policy.labor_tax + stateAgg.dTaxLabor, 0, 1 - EPS)
+    : policy.labor_tax;
+  const effConsTax = stateAgg && stateAgg.dTaxCons
+    ? Math.max(0, policy.consumption_tax + stateAgg.dTaxCons)
+    : policy.consumption_tax;
+  const consPriceFactor = (1 + effConsTax) / (1 + baseRates.consumption_tax);
   const inflExcess = Math.max(0, piMkt - p.infl_drag_thresh);
   const inflWageFactor = 1 + p.infl_wage_drag * inflExcess;
   const shortageHaircut = Math.max(0, 1 - p.shortage_welfare_wt * shortage);
@@ -454,9 +591,13 @@ export function computeQuintileWelfare(
   for (let i = 0; i < nQ; i++) {
     const gammaM = pceImportShare * quintiles.tradable_spend_rel_mult[i];
     const mkt = quintileMktShares[i] * laborShare * yPerCap
-      * Math.max(0, 1 - quintiles.labor_tax_rel_mult[i] * policy.labor_tax);
+      * Math.max(0, 1 - quintiles.labor_tax_rel_mult[i] * effLaborTax);
     const tr = quintiles.transfer_shares[i] * policy.transfers * yPerCap;
-    const denom = consPriceFactor * Math.pow(Math.max(EPS, pmHat), gammaM) * inflWageFactor;
+    let denom = consPriceFactor * Math.pow(Math.max(EPS, pmHat), gammaM) * inflWageFactor;
+    if (shelterWedge !== 0) {
+      const qShelterMult = i === 0 ? p.housing_q1_inc : 1;
+      denom *= Math.max(EPS, 1 + qShelterMult * shelterWedge);
+    }
     const paper = Math.max(0, (mkt + tr) / Math.max(EPS, denom * qBase[i]));
     quintilePaper[i] = paper;
     quintileToday[i] = paper * shortageHaircut;
@@ -492,20 +633,30 @@ export function computeTomorrow(yPotHat, popHat, debtGdp, piExp, repressedGap, p
  * Compute conserved 20-sector output hats (sectorHats), dollar GDP (sectorGdp summing exactly to gdp),
  * and employment hats (sectorEmpHats summing to lEmpHat under baseline job shares).
  */
-export function computeSectorProjections(yHat, gdp0, lEmpHat, factors, sectorTradeOmega, baseline, p) {
+export function computeSectorProjections(
+  yHat,
+  gdp0,
+  lEmpHat,
+  factors,
+  sectorTradeOmega,
+  baseline,
+  p,
+  shockSectorLogTilts = null,
+) {
   const nSec = baseline.sectorGdp0.length;
   const rawGdp = new Float64Array(nSec);
   const sectorGdp = new Float64Array(nSec);
   const sectorHats = new Float64Array(nSec);
   const sectorEmpHats = new Float64Array(nSec);
   const omegaLab = factors.omegaLab ?? 1;
+  const omegaHousing = factors.omegaHousing ?? 1;
   const hL = factors.hoursHat * factors.lPotHat;
   const kgPow = Math.pow(factors.kgHat, p.pub_cap_elas);
 
   let rawSum = 0;
   for (let i = 0; i < nSec; i++) {
     const alphaI = baseline.sectorAlphaK[i];
-    const yTilde = factors.aHat
+    let yTilde = factors.aHat
       * Math.pow(factors.omegaOwn, baseline.sectorSoeWeight[i])
       * Math.pow(factors.omegaPrice, baseline.sectorPriceCapWeight[i])
       * omegaLab
@@ -514,6 +665,10 @@ export function computeSectorProjections(yHat, gdp0, lEmpHat, factors, sectorTra
       * kgPow
       * Math.pow(hL, 1 - alphaI)
       * Math.exp(baseline.sectorCycBeta[i] * factors.gap);
+    if (omegaHousing !== 1) yTilde *= omegaHousing;
+    if (shockSectorLogTilts && shockSectorLogTilts[i] !== 0) {
+      yTilde *= Math.exp(shockSectorLogTilts[i]);
+    }
     const val = baseline.sectorGdp0[i] * yTilde;
     rawGdp[i] = val;
     rawSum += val;

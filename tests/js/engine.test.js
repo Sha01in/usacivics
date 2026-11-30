@@ -6,11 +6,14 @@ import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 
 import {
+  PARAMS_V3,
   PARAMS_V2,
   CIVICS,
   SLIDERS,
   PRESETS,
   PRESETS_V1_FROZEN,
+  PRESETS_V2_FROZEN,
+  SHOCK_PROFILES,
   MODEL_BOOK_DIALS,
   withOverrides,
   formatRulesSig,
@@ -22,6 +25,8 @@ import {
   SECTOR_INDEX,
   WATERFALL_KEYS,
   SHAPLEY_PILLARS,
+  HOUSING_OPTIONS,
+  SHOCK_IDS,
   DT,
 } from "../../web/js/sim/types.js";
 import {
@@ -30,6 +35,8 @@ import {
   tariffRevenueUnclamped,
 } from "../../web/js/sim/mechanisms.js";
 import { run, step, createContext, createInitialState } from "../../web/js/sim/engine.js";
+import { normalizeShock, computeShockEnvelope, evalShockAtQuarter } from "../../web/js/sim/shocks.js";
+import { evaluateTrajectoryEvents, eventsUpTo, formatEventHeadline } from "../../web/js/sim/events.js";
 import { buildModelBook, summarizeProvenance, MODEL_DISCLOSURES } from "../../web/js/sim/book.js";
 import { computeShapleyAttribution, SHAPLEY_METRICS } from "../../web/js/sim/shapley.js";
 import { buildCouncilLines, COUNCIL_ADVISORS } from "../../web/js/sim/council.js";
@@ -52,8 +59,9 @@ const readSrc = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const NATION = readJson("web/data/nation.json");
 const MACRO = readJson("web/data/macro_baseline.json");
 const GOLDEN_V01 = readJson("tests/js/v01_golden.json");
+const GOLDEN_V02 = readJson("tests/js/v02_golden.json");
 const BASELINE = { nation: NATION, macro: MACRO };
-const P_VALS = paramValues(PARAMS_V2);
+const P_VALS = paramValues(PARAMS_V3);
 
 const BANNED_COPY = [
   /sugar high/i,
@@ -113,9 +121,14 @@ function sumWaterfall(wf) {
   return s;
 }
 
-test("Zero magic numeric literals in mechanisms.js & engine.js and DOM-free sim imports", () => {
+test("Zero magic numeric literals in mechanisms/engine/shocks/events and DOM-free sim imports", () => {
   const allowed = new Set([0, 1, 2, DT, 1e-12]);
-  for (const rel of ["web/js/sim/mechanisms.js", "web/js/sim/engine.js"]) {
+  for (const rel of [
+    "web/js/sim/mechanisms.js",
+    "web/js/sim/engine.js",
+    "web/js/sim/shocks.js",
+    "web/js/sim/events.js",
+  ]) {
     const src = readSrc(rel);
     const nums = extractNumericLiterals(src);
     const illegal = nums.filter((x) => !allowed.has(x));
@@ -126,6 +139,8 @@ test("Zero magic numeric literals in mechanisms.js & engine.js and DOM-free sim 
   const simFiles = [
     "web/js/sim/mechanisms.js",
     "web/js/sim/engine.js",
+    "web/js/sim/shocks.js",
+    "web/js/sim/events.js",
     "web/js/sim/attribution.js",
     "web/js/sim/book.js",
     "web/js/sim/presets.js",
@@ -142,8 +157,8 @@ test("Zero magic numeric literals in mechanisms.js & engine.js and DOM-free sim 
   }
 });
 
-test("v0.1.0 golden backward identity (< 1e-12) for all 6 PRESETS_V1_FROZEN and neutral-labour v0.2 presets", () => {
-  // All 6 frozen v0.1.0 presets (neutral labour: flexible_market) match v01_golden.json to < 1e-12
+test("v0.1.0 & v0.2.0 golden backward identity (< 1e-12) under neutral v0.5 settings", () => {
+  // 1. All 6 frozen v0.1.0 presets (neutral labour + neutral housing) match v01_golden.json to < 1e-12
   for (const [id, v1Policy] of Object.entries(PRESETS_V1_FROZEN)) {
     const traj = run(BASELINE, v1Policy, { horizon: 10 });
     for (const t of GOLDEN_V01.sampleTurns) {
@@ -155,14 +170,27 @@ test("v0.1.0 golden backward identity (< 1e-12) for all 6 PRESETS_V1_FROZEN and 
     }
   }
 
-  // v0.2 status_quo, free_market, and tariff_wall remain bit-identical to v0.1.0
-  for (const id of ["status_quo", "free_market", "tariff_wall"]) {
-    const traj = run(BASELINE, id, { horizon: 10 });
-    for (const t of GOLDEN_V01.sampleTurns) {
-      const expected = GOLDEN_V01.presets[id].turns[String(t)];
-      for (const f of GOLDEN_V01.fields) {
+  // 2. All 6 frozen v0.2.0 presets (neutral housing: status_quo_zoning, shock: none, empty stateOverrides)
+  // match v02_golden.json national rows to < 1e-12
+  for (const [id, v2Policy] of Object.entries(PRESETS_V2_FROZEN)) {
+    const traj = run(BASELINE, v2Policy, { horizon: 10 });
+    for (const t of GOLDEN_V02.sampleTurns) {
+      const expected = GOLDEN_V02.presets[id].turns[String(t)];
+      for (const f of GOLDEN_V02.fields) {
         const diff = Math.abs(traj.turns[t][f] - expected[f]);
-        assert.ok(diff < 1e-12, `v0.2 ${id} T${t}.${f}: diff=${diff}`);
+        assert.ok(diff < 1e-12, `v2 frozen ${id} T${t}.${f}: diff=${diff}`);
+      }
+    }
+  }
+
+  // 3. Live v0.5 presets retaining neutral housing (status_quo, nordic_model, tariff_wall, state_socialism) match v0.2.0 to < 1e-12
+  for (const id of ["status_quo", "nordic_model", "tariff_wall", "state_socialism"]) {
+    const traj = run(BASELINE, id, { horizon: 10 });
+    for (const t of GOLDEN_V02.sampleTurns) {
+      const expected = GOLDEN_V02.presets[id].turns[String(t)];
+      for (const f of GOLDEN_V02.fields) {
+        const diff = Math.abs(traj.turns[t][f] - expected[f]);
+        assert.ok(diff < 1e-12, `v0.5 ${id} T${t}.${f}: diff=${diff}`);
       }
     }
   }
@@ -475,13 +503,20 @@ test("Qualitative cross-regime orderings at Year 10 and Tariff Wall sectoral het
   assert.ok(agRel < govRel && mfgRel < govRel, `Ag (${agRel}) & Mfg (${mfgRel}) must lose more under Tariff Wall than Gov (${govRel})`);
 });
 
-test("Dead-key guardrail: 100% of PARAMS_V2 keys are used in engine/regional/baseline or CIVICS", () => {
-  const simCode = [
+test("Dead-key guardrail: 100% of PARAMS_V3 keys are used in sim engine/regional/baseline/federalism/shocks/events or CIVICS", () => {
+  const simRelPaths = [
     "web/js/sim/mechanisms.js",
     "web/js/sim/engine.js",
     "web/js/sim/regional.js",
     "web/js/sim/baseline.js",
-  ].map((rel) => readSrc(rel)).join("\n");
+    "web/js/sim/shocks.js",
+    "web/js/sim/events.js",
+    "web/js/sim/federalism.js",
+  ];
+  const simCode = simRelPaths
+    .filter((rel) => fs.existsSync(path.join(ROOT, rel)))
+    .map((rel) => readSrc(rel))
+    .join("\n");
 
   const civicKeys = new Set();
   for (const col of Object.values(CIVICS)) {
@@ -493,13 +528,13 @@ test("Dead-key guardrail: 100% of PARAMS_V2 keys are used in engine/regional/bas
   }
 
   const unused = [];
-  for (const key of Object.keys(PARAMS_V2)) {
+  for (const key of Object.keys(PARAMS_V3)) {
     const re = new RegExp(`\\b${key}\\b`);
     if (!civicKeys.has(key) && !re.test(simCode)) {
       unused.push(key);
     }
   }
-  assert.deepEqual(unused, [], `Unused PARAMS_V2 keys detected: ${unused.join(", ")}`);
+  assert.deepEqual(unused, [], `Unused PARAMS_V3 keys detected: ${unused.join(", ")}`);
 });
 
 test("Mid-run policy reform, presets.js helpers, and Model Book single-source-of-truth coverage (PARAMS_V2)", () => {
@@ -558,13 +593,39 @@ test("Mid-run policy reform, presets.js helpers, and Model Book single-source-of
       assert.equal(entry.basis, PARAMS_V2[entry.key].basis);
     }
   }
-  assert.equal(seen.size, Object.keys(PARAMS_V2).length, "Model Book must include 100% of PARAMS_V2");
-  const prov = summarizeProvenance(PARAMS_V2);
-  assert.equal(prov.total, Object.keys(PARAMS_V2).length);
-  const citedKeys = Object.entries(PARAMS_V2).filter(([, s]) => s.basis === "cited").map(([k]) => k).sort();
+  assert.equal(seen.size, Object.keys(PARAMS_V3).length, "Model Book must include 100% of PARAMS_V3");
+  const prov = summarizeProvenance(PARAMS_V3);
+  assert.equal(prov.total, Object.keys(PARAMS_V3).length);
+  const citedKeys = Object.entries(PARAMS_V3).filter(([, s]) => s.basis === "cited").map(([k]) => k).sort();
   assert.deepEqual(citedKeys, ["debt_yield_slope", "taylor_pi_indep", "taylor_y_indep"]);
   assert.equal(prov.cited, 3);
+  assert.ok(prov.assumption >= 50, `expected v0.5 stylized scalars tagged assumption, got ${prov.assumption}`);
   assert.equal(prov.cited + prov.calibrated + prov.assumption, prov.total);
+
+  // Wave 3C S5/S6 provenance & 14-dial checks
+  for (const k of [
+    "shock_ai_soe_elas", "shock_ai_lab_pen", "shock_ai_corp_elas",
+    "shock_energy_pc_amp", "shock_sc_armington_cut", "shock_credit_spread_pass",
+    "fed_cap_tax_elas", "fed_cap_pub_offset", "housing_omega_byright", "evt_infl_on",
+  ]) {
+    assert.equal(PARAMS_V3[k].basis, "assumption", `${k} must be tagged basis: "assumption"`);
+  }
+  for (const k of ["fed_cap_tax_elas", "fed_cap_pub_offset", "fed_cap_mob_base"]) {
+    assert.ok(PARAMS_V3[k].cite.includes("REStud 86(1)"), `${k} must cite Fajgelbaum et al. (2019), REStud 86(1)`);
+    assert.equal(PARAMS_V3[k].cite.includes("QJE 134(1)"), false);
+  }
+  assert.equal(PARAMS_V3.evt_infl_on.cite.includes("Taylor"), false, "evt_infl_on must not cite Taylor (1993)");
+  assert.equal(MODEL_BOOK_DIALS.length, 14);
+  const fpDial = MODEL_BOOK_DIALS.find((d) => d.code === "fp");
+  const aiDial = MODEL_BOOK_DIALS.find((d) => d.code === "ai");
+  assert.ok(fpDial && fpDial.key === "fed_cap_pub_offset" && fpDial.min === 0 && fpDial.max === 1 && fpDial.step === 0.05);
+  assert.ok(aiDial && aiDial.key === "shock_ai_soe_elas" && aiDial.min === 0 && aiDial.max === 1.5 && aiDial.step === 0.05);
+  for (const d of MODEL_BOOK_DIALS) {
+    const spec = PARAMS_V3[d.key];
+    assert.ok(d.min >= spec.range[0] - 1e-12 && d.max <= spec.range[1] + 1e-12, `dial ${d.code} outside PARAMS_V3 range`);
+    const defStep = (d.defaultValue - d.min) / d.step;
+    assert.ok(Math.abs(defStep - Math.round(defStep)) < 1e-9, `dial ${d.code} default ${d.defaultValue} not on step grid`);
+  }
 
   // Neutral copy check across params.js, book.js, and council.js
   for (const rel of ["web/js/sim/params.js", "web/js/sim/book.js", "web/js/sim/council.js"]) {
@@ -789,6 +850,7 @@ test("200-case deterministic policy fuzz torture test over 20 turns (< 5 ms/run,
   const pcOpts = CIVICS.prices.options.map((o) => o.id);
   const monOpts = CIVICS.money.options.map((o) => o.id);
   const labOpts = CIVICS.labour.options.map((o) => o.id);
+  const housOpts = CIVICS.housing.options.map((o) => o.id);
 
   function randomPolicy(extreme) {
     const pol = {
@@ -796,6 +858,7 @@ test("200-case deterministic policy fuzz torture test over 20 turns (< 5 ms/run,
       prices: pick(pcOpts),
       money: pick(monOpts),
       labour: pick(labOpts),
+      housing: pick(housOpts),
     };
     for (const s of SLIDERS) {
       const u = extreme ? (rand() < 0.5 ? 0 : 1) : rand();
@@ -856,4 +919,326 @@ test("200-case deterministic policy fuzz torture test over 20 turns (< 5 ms/run,
   assert.equal(rerun.turns[20].debtGdp, sampleFirstRun.turns[20].debtGdp);
 
   assert.ok(avgMs < 5.0, `20-turn average runtime ${avgMs.toFixed(3)} ms exceeds 5 ms budget`);
+});
+
+test("v0.5 Housing civic comparative statics, waitlist clearance on repeal, and < 1e-12 waterfall identity", () => {
+  const sqBase = getPresetPolicy("status_quo");
+  const runs = {};
+  for (const h of HOUSING_OPTIONS) {
+    runs[h] = run(BASELINE, { ...sqBase, housing: h }, { horizon: 10 });
+  }
+
+  const br10 = runs.by_right_abundance.turns[10];
+  const sq10 = runs.status_quo_zoning.turns[10];
+  const ex10 = runs.exclusionary_zoning.turns[10];
+  const fr10 = runs.rent_freeze_alloc.turns[10];
+
+  assert.ok(
+    br10.gdpHat > sq10.gdpHat && sq10.gdpHat > ex10.gdpHat && ex10.gdpHat > fr10.gdpHat,
+    `Housing GDP ordering failed: br=${br10.gdpHat} sq=${sq10.gdpHat} ex=${ex10.gdpHat} fr=${fr10.gdpHat}`,
+  );
+  assert.ok(
+    br10.todayMed > sq10.todayMed && sq10.todayMed > ex10.todayMed && br10.todayMed > fr10.todayMed,
+    `Housing Today ordering failed: br=${br10.todayMed} sq=${sq10.todayMed} ex=${ex10.todayMed} fr=${fr10.todayMed}`,
+  );
+  assert.ok(
+    br10.todayQ1 > sq10.todayQ1 && sq10.todayQ1 > ex10.todayQ1 && br10.todayQ1 > fr10.todayQ1,
+    `Housing Q1 ordering failed: br=${br10.todayQ1} sq=${sq10.todayQ1} ex=${ex10.todayQ1} fr=${fr10.todayQ1}`,
+  );
+  assert.ok(
+    br10.rentBurden < sq10.rentBurden && sq10.rentBurden < ex10.rentBurden,
+    `Housing rentBurden ordering failed: br=${br10.rentBurden} sq=${sq10.rentBurden} ex=${ex10.rentBurden}`,
+  );
+
+  // Rent Freeze generates measurable housing waitlist shortages while market-clearing zoning stays at 0
+  assert.equal(br10.shortage, 0);
+  assert.equal(sq10.shortage, 0);
+  assert.equal(ex10.shortage, 0);
+  assert.ok(fr10.housingShortage > 0.06, `rent_freeze_alloc Y10 housingShortage=${fr10.housingShortage} > 0.06`);
+  assert.ok(fr10.shortage > 0.06, `rent_freeze_alloc Y10 shortage=${fr10.shortage} > 0.06`);
+  assert.ok(fr10.todayMed < fr10.paperMed, "rent_freeze_alloc shortages must push Today below Paper income");
+
+  // Repealing rent_freeze_alloc clears waitlists cleanly
+  const repealSched = makeSchedule({ ...sqBase, housing: "rent_freeze_alloc" }, [
+    { turn: 6, patch: { housing: "by_right_abundance" } },
+  ]);
+  const repealTraj = run(BASELINE, repealSched, { horizon: 10 });
+  assert.ok(repealTraj.turns[5].housingShortage > 0.05);
+  assert.equal(repealTraj.turns[6].housingShortage, 0);
+  assert.equal(repealTraj.turns[10].shortage, 0);
+
+  // Exact < 1e-12 8-bar waterfall identity across every turn for all 4 housing options
+  for (const h of HOUSING_OPTIONS) {
+    const traj = runs[h];
+    for (let t = 0; t <= 10; t++) {
+      const st = traj.turns[t];
+      const sq = traj.sqTurns[t];
+      const err = Math.abs(sumWaterfall(st.waterfallVsSq) - Math.log(st.gdpHat / sq.gdpHat));
+      assert.ok(err < 1e-12, `housing ${h} T${t} waterfall residual=${err}`);
+    }
+  }
+});
+
+test("v0.5 External Macro Shocks: envelopes, institutional interactions, shared-world < 1e-12 waterfall & sqNoShockTurns", () => {
+  // 1. Envelope shape & normalization
+  assert.deepEqual(normalizeShock(null), { id: "none", onset: 0, onsetTurn: 0 });
+  assert.deepEqual(normalizeShock("en"), { id: "energy_shock", onset: 2, onsetTurn: 2 });
+  assert.deepEqual(normalizeShock({ id: "ai_boom", onsetTurn: 4 }), { id: "ai_boom", onset: 4, onsetTurn: 4 });
+  assert.equal(computeShockEnvelope(SHOCK_PROFILES.none, 5, 2), 0);
+  assert.equal(computeShockEnvelope(SHOCK_PROFILES.energy_shock, 4, 2), 0, "before onset quarter 5 must be 0");
+  assert.equal(computeShockEnvelope(SHOCK_PROFILES.energy_shock, 5, 2), 0.5, "ramp q1 of 2");
+  assert.equal(computeShockEnvelope(SHOCK_PROFILES.energy_shock, 6, 2), 1, "peak onset");
+  assert.equal(computeShockEnvelope(SHOCK_PROFILES.energy_shock, 100, 2), 0, "after tail must return to 0");
+  assert.equal(evalShockAtQuarter("none", 8, PARAMS_V3).envelope, 0);
+
+  // 2. Energy shock + price caps endogenously amplifies shortages; lifts mining under Status Quo
+  const sqNoShock = run(BASELINE, "status_quo", { horizon: 10 });
+  const sqEnergy = run(BASELINE, "status_quo", { horizon: 10, shock: { id: "energy_shock", onset: 2 } });
+  assert.ok(sqEnergy.turns[2].inflationMkt > sqNoShock.turns[2].inflationMkt + 0.01, "energy shock lifts Y2 CPI");
+  const mineRel = sqEnergy.turns[3].sectorHats[SECTOR_INDEX.mining] / sqNoShock.turns[3].sectorHats[SECTOR_INDEX.mining];
+  const utilRel = sqEnergy.turns[3].sectorHats[SECTOR_INDEX.utilities] / sqNoShock.turns[3].sectorHats[SECTOR_INDEX.utilities];
+  assert.ok(mineRel > utilRel, `energy shock mining (${mineRel}) must outperform utilities (${utilRel})`);
+
+  const capPol = { ...getPresetPolicy("status_quo"), prices: "targeted_caps" };
+  const capNoShock = run(BASELINE, capPol, { horizon: 10 });
+  const capEnergy = run(BASELINE, capPol, { horizon: 10, shock: { id: "energy_shock", onset: 2 } });
+  assert.ok(
+    capEnergy.turns[3].shortage > capNoShock.turns[3].shortage,
+    `energy shock + targeted_caps must amplify shortage (${capEnergy.turns[3].shortage} > ${capNoShock.turns[3].shortage})`,
+  );
+
+  // 3. AI boom amplifies flexible free_market strictly more than command_economy
+  const fmNo = run(BASELINE, "free_market", { horizon: 10 });
+  const fmAi = run(BASELINE, "free_market", { horizon: 10, shock: { id: "ai_boom", onset: 2 } });
+  const cmNo = run(BASELINE, "command_economy", { horizon: 10 });
+  const cmAi = run(BASELINE, "command_economy", { horizon: 10, shock: { id: "ai_boom", onset: 2 } });
+  const fmGain = fmAi.turns[10].gdpHat / fmNo.turns[10].gdpHat - 1;
+  const cmGain = cmAi.turns[10].gdpHat / cmNo.turns[10].gdpHat - 1;
+  assert.ok(fmGain > 0.04, `AI boom free_market Y10 gain=${fmGain}`);
+  assert.ok(fmGain > cmGain * 2, `AI boom must reward free_market (${fmGain}) far more than command_economy (${cmGain})`);
+  const infoRel = fmAi.turns[6].sectorHats[SECTOR_INDEX.information] / fmNo.turns[6].sectorHats[SECTOR_INDEX.information];
+  const agRelAi = fmAi.turns[6].sectorHats[SECTOR_INDEX.agriculture] / fmNo.turns[6].sectorHats[SECTOR_INDEX.agriculture];
+  assert.ok(infoRel > agRelAi, `AI boom tilts toward information (${infoRel}) vs agriculture (${agRelAi})`);
+
+  // 4. Credit crunch pushes outputGap < 0 and hits construction/finance
+  const sqCredit = run(BASELINE, "status_quo", { horizon: 10, shock: { id: "credit_crunch", onset: 2 } });
+  assert.ok(sqCredit.turns[2].outputGap < -0.015, `credit_crunch Y2 outputGap=${sqCredit.turns[2].outputGap} < -0.015`);
+  assert.ok(sqCredit.turns[3].gdpHat < sqNoShock.turns[3].gdpHat, "credit_crunch lowers Y3 GDP below no-shock SQ");
+
+  // 5. Supply-chain disruption hits import-intensive manufacturing harder than government
+  const sqSupply = run(BASELINE, "status_quo", { horizon: 10, shock: { id: "supply_chain", onset: 2 } });
+  assert.ok(sqSupply.turns[2].inflationMkt > sqNoShock.turns[2].inflationMkt, "supply_chain raises Y2 CPI");
+  assert.ok(sqSupply.turns[2].tradeOmega < sqNoShock.turns[2].tradeOmega, "supply_chain lowers Y2 tradeOmega");
+  const mfgRelSc = sqSupply.turns[2].sectorHats[SECTOR_INDEX.manufacturing] / sqNoShock.turns[2].sectorHats[SECTOR_INDEX.manufacturing];
+  const govRelSc = sqSupply.turns[2].sectorHats[SECTOR_INDEX.government] / sqNoShock.turns[2].sectorHats[SECTOR_INDEX.government];
+  assert.ok(mfgRelSc < govRelSc, `supply_chain hits manufacturing (${mfgRelSc}) harder than government (${govRelSc})`);
+
+  // 6. Shared-world invariant: < 1e-12 8-bar waterfall & sqNoShockTurns under ALL 5 shocks
+  for (const shockId of SHOCK_IDS) {
+    const shockSpec = shockId === "none" ? null : { id: shockId, onset: 2 };
+    for (const presetId of ["status_quo", "free_market", "nordic_model", "command_economy"]) {
+      const traj = run(BASELINE, presetId, { horizon: 10, shock: shockSpec });
+      assert.equal(traj.sqNoShockTurns.length, 11);
+      if (shockId !== "none") {
+        assert.equal(traj.sqTurns[1].gdpHat, traj.sqNoShockTurns[1].gdpHat, `${shockId} pre-onset SQ matches no-shock`);
+        assert.notEqual(traj.sqTurns[3].gdpHat, traj.sqNoShockTurns[3].gdpHat, `${shockId} post-onset SQ differs from no-shock`);
+      }
+      for (let t = 0; t <= 10; t++) {
+        const st = traj.turns[t];
+        const sq = traj.sqTurns[t];
+        if (presetId === "status_quo") {
+          assert.equal(st.gdpHat, sq.gdpHat, `${shockId} SQ turns must equal sqTurns at T${t}`);
+        }
+        const err = Math.abs(sumWaterfall(st.waterfallVsSq) - Math.log(st.gdpHat / sq.gdpHat));
+        assert.ok(err < 1e-12, `shock=${shockId} preset=${presetId} T${t} waterfall residual=${err}`);
+      }
+    }
+  }
+});
+
+test("v0.5 Federalism stateAgg national incentive pass keeps federal Treasury isolated and waterfall < 1e-12", () => {
+  const zeroAgg = {
+    dTaxLabor: 0, dTaxCorp: 0, dTaxCons: 0,
+    dHousingOmega: 0, dHousingShelter: 0, dHousingSup: 0, dHousingShortage: 0, dHousingLock: 0,
+    dLabourOmega: 0, dNairu: 0, dWageComp: 0, overriddenCount: 0,
+  };
+  const baseRun = run(BASELINE, "status_quo", { horizon: 10 });
+  const zeroRun = run(BASELINE, "status_quo", { horizon: 10, stateAgg: zeroAgg });
+  assert.equal(zeroRun.turns[10].gdpHat, baseRun.turns[10].gdpHat, "all-zero stateAgg must match null bit-for-bit");
+
+  const taxCutAgg = {
+    ...zeroAgg,
+    dTaxLabor: -0.015,
+    dTaxCorp: -0.012,
+    dTaxCons: -0.004,
+    dHousingOmega: 0.006,
+    dHousingShelter: -0.009,
+    overriddenCount: 3,
+  };
+  const fedRun = run(BASELINE, "status_quo", { horizon: 10, stateAgg: taxCutAgg });
+  assert.ok(fedRun.turns[10].gdpHat > fedRun.sqTurns[10].gdpHat, "pro-growth stateAgg lifts national GDP above uniform SQ");
+  assert.equal(fedRun.sqTurns[10].gdpHat, baseRun.turns[10].gdpHat, "sqTurns must remain strictly uniform");
+  assert.equal(
+    fedRun.turns[10].revenuesGdp,
+    fedRun.sqTurns[10].revenuesGdp,
+    "state tax overrides must not alter strictly federal revenuesGdp share",
+  );
+  for (let t = 0; t <= 10; t++) {
+    const err = Math.abs(sumWaterfall(fedRun.turns[t].waterfallVsSq) - Math.log(fedRun.turns[t].gdpHat / fedRun.sqTurns[t].gdpHat));
+    assert.ok(err < 1e-12, `stateAgg T${t} waterfall residual=${err}`);
+  }
+});
+
+test("v0.5 Deterministic Threshold Crisis Events: zero false positives on SQ/FM/ND/TW, hysteresis & scrub safety", () => {
+  // 1. Zero crisis events fire on status_quo, free_market, nordic_model, tariff_wall (default rules, no shock, 10 yr)
+  for (const id of ["status_quo", "free_market", "nordic_model", "tariff_wall"]) {
+    const traj = run(BASELINE, id, { horizon: 10 });
+    assert.equal(traj.events.all.length, 0, `${id} must fire 0 crisis events over t=0..10, got: ${JSON.stringify(traj.events.all)}`);
+    assert.deepEqual(eventsUpTo(traj.events, 10), []);
+  }
+
+  // 2. Command Economy fires bond_stress, acute_rationing, inflation_spiral, housing_crunch with zero flicker
+  const cmTraj = run(BASELINE, "command_economy", { horizon: 10 });
+  const cmIds = cmTraj.events.all.map((e) => e.id);
+  for (const expectedId of ["bond_stress", "acute_rationing", "inflation_spiral", "housing_crunch"]) {
+    const matches = cmIds.filter((x) => x === expectedId);
+    assert.equal(matches.length, 1, `command_economy should fire ${expectedId} exactly once (no flicker), got ${matches.length}`);
+  }
+  assert.equal(cmTraj.events.byTurn[0].length, 0, "turn 0 never fires onset events");
+  assert.ok(cmTraj.events.activeByTurn[10].includes("bond_stress"));
+
+  // Format check & neutral copy
+  const bondEvt = cmTraj.events.all.find((e) => e.id === "bond_stress");
+  const headline = formatEventHeadline(bondEvt);
+  assert.match(headline, /^\d{4}: Sovereign Bond Stress — Debt\/GDP crossed 145%$/);
+  for (const evt of cmTraj.events.all) {
+    const h = formatEventHeadline(evt);
+    for (const banned of BANNED_COPY) {
+      assert.ok(!banned.test(h), `event headline failed neutral copy: ${h}`);
+    }
+  }
+
+  // 3. Backward-scrub safety with mid-run reform (command_economy -> free_market at turn 6 resolves active events)
+  const reformTraj = run(BASELINE, makeSchedule("command_economy", [{ turn: 6, policy: "free_market" }]), { horizon: 10 });
+  const rationEvt = reformTraj.events.all.find((e) => e.id === "acute_rationing");
+  assert.ok(rationEvt && rationEvt.onsetTurn < 6 && rationEvt.resolvedTurn === 6, `acute_rationing should resolve at T6: ${JSON.stringify(rationEvt)}`);
+  const atT4 = eventsUpTo(reformTraj.events, 4).find((e) => e.id === "acute_rationing");
+  const atT7 = eventsUpTo(reformTraj.events, 7).find((e) => e.id === "acute_rationing");
+  assert.equal(atT4.status, "active");
+  assert.equal(atT4.resolvedTurn, null);
+  assert.equal(atT7.status, "resolved");
+  assert.equal(atT7.resolvedTurn, 6);
+
+  // 4. Synthetic hysteresis band test (no flicker when metric oscillates between off and on thresholds)
+  const synthTurns = [
+    { turn: 0, year: 2025, debtGdp: 1.0, deficitGdp: 0.05, shortage: 0, inflationExp: 0.02, rentBurden: 0.22, housingShortage: 0 },
+    { turn: 1, year: 2026, debtGdp: 1.46, deficitGdp: 0.09, shortage: 0.22, inflationExp: 0.11, rentBurden: 0.32, housingShortage: 0 },
+    { turn: 2, year: 2027, debtGdp: 1.42, deficitGdp: 0.07, shortage: 0.17, inflationExp: 0.085, rentBurden: 0.295, housingShortage: 0 },
+    { turn: 3, year: 2028, debtGdp: 1.47, deficitGdp: 0.09, shortage: 0.23, inflationExp: 0.12, rentBurden: 0.33, housingShortage: 0 },
+    { turn: 4, year: 2029, debtGdp: 1.35, deficitGdp: 0.05, shortage: 0.10, inflationExp: 0.06, rentBurden: 0.26, housingShortage: 0 },
+  ];
+  const synthLog = evaluateTrajectoryEvents(synthTurns, null, PARAMS_V3);
+  assert.equal(synthLog.all.length, 4, "each of 4 national events must fire once without flickering on T2->T3");
+  for (const e of synthLog.all) {
+    assert.equal(e.onsetTurn, 1);
+    assert.equal(e.resolvedTurn, 4);
+  }
+
+  // 5. state_fiscal_squeeze uses real statePolicySummary shape, state-minus-national GDP (no muni-spread bypass),
+  //    never fires on uniform wrapper keys or a tax-cut state outperforming a national downturn
+  const caSummary = {
+    overriddenCount: 2,
+    overriddenAbbrs: ["CA", "TX"],
+    overrides: {
+      CA: { taxDelta: 0.03, housing: "exclusionary_zoning", labour: null },
+      TX: { taxDelta: -0.03, housing: "by_right_abundance", labour: null },
+    },
+    byAbbr: {},
+  };
+  const synthSnaps = [
+    {
+      nationalGdp: 1.00,
+      sqNationalGdp: 1.00,
+      states: [
+        { abbr: "CA", gdpVsSq: 0, net_migration_rate: 0, hasOverride: true },
+        { abbr: "TX", gdpVsSq: 0, net_migration_rate: 0, hasOverride: true },
+      ],
+      statePolicySummary: caSummary,
+      stateMuniSpread: [0, 0],
+    },
+    {
+      // National downturn -20% vs SQ: TX (-17% vs SQ -> +3% relative) must NOT fire; CA (-27% vs SQ -> -7% relative) fires!
+      nationalGdp: 0.80,
+      sqNationalGdp: 1.00,
+      states: [
+        { abbr: "CA", gdpVsSq: -0.27, net_migration_rate: -0.006, hasOverride: true },
+        { abbr: "TX", gdpVsSq: -0.17, net_migration_rate: -0.005, hasOverride: true },
+      ],
+      statePolicySummary: caSummary,
+      stateMuniSpread: [0.01, 0.005],
+    },
+    {
+      nationalGdp: 0.80,
+      sqNationalGdp: 1.00,
+      states: [
+        { abbr: "CA", gdpVsSq: -0.25, net_migration_rate: -0.002, hasOverride: true },
+        { abbr: "TX", gdpVsSq: -0.18, net_migration_rate: 0, hasOverride: true },
+      ],
+      statePolicySummary: caSummary,
+      stateMuniSpread: [0.005, 0],
+    },
+    {
+      // Even with nonzero muniSpread, relGdp = -0.03 >= evt_state_gdp_off (-0.04) resolves the event cleanly!
+      nationalGdp: 0.80,
+      sqNationalGdp: 1.00,
+      states: [
+        { abbr: "CA", gdpVsSq: -0.23, net_migration_rate: 0, hasOverride: true },
+        { abbr: "TX", gdpVsSq: -0.19, net_migration_rate: 0, hasOverride: true },
+      ],
+      statePolicySummary: caSummary,
+      stateMuniSpread: [0.004, 0],
+    },
+    {
+      nationalGdp: 0.80,
+      sqNationalGdp: 1.00,
+      states: [
+        { abbr: "CA", gdpVsSq: -0.22, net_migration_rate: 0, hasOverride: true },
+        { abbr: "TX", gdpVsSq: -0.20, net_migration_rate: 0, hasOverride: true },
+      ],
+      statePolicySummary: caSummary,
+      stateMuniSpread: [0, 0],
+    },
+  ];
+  const stateLog = evaluateTrajectoryEvents(synthTurns, synthSnaps, PARAMS_V3);
+  const stEvts = stateLog.all.filter((e) => e.id === "state_fiscal_squeeze");
+  assert.equal(stEvts.length, 1, "only CA (relGdp=-7% + outflow) fires; TX (+3% relGdp) does not");
+  assert.equal(stEvts[0].stateAbbr, "CA");
+  assert.equal(stEvts[0].onsetTurn, 1);
+  assert.equal(stEvts[0].resolvedTurn, 3);
+  assert.ok(stEvts[0].summary.includes("relative to national path"));
+  assert.ok(stEvts[0].summary.includes("net domestic outflow"));
+  assert.ok(formatEventHeadline(stEvts[0]).includes("(CA)"));
+
+  // Real empty statePolicySummary wrapper keys must NOT fire any state event (B1/B2 regression)
+  const emptySummary = { overriddenCount: 0, overriddenAbbrs: [], overrides: {}, byAbbr: {} };
+  const noOverrideSnaps = synthSnaps.map((s) => ({
+    nationalGdp: s.nationalGdp,
+    sqNationalGdp: s.sqNationalGdp,
+    states: s.states.map((st) => ({ ...st, hasOverride: false })),
+    statePolicySummary: emptySummary,
+    stateMuniSpread: [0.01, 0],
+  }));
+  const noOverrideLog = evaluateTrajectoryEvents(synthTurns, noOverrideSnaps, PARAMS_V3);
+  assert.equal(noOverrideLog.all.filter((e) => e.id === "state_fiscal_squeeze").length, 0);
+
+  // Muni spread alone without relGdp <= evt_state_gdp_on && migRate <= evt_state_mig_on must NOT trigger
+  const muniOnlySnaps = synthSnaps.map((s) => ({
+    nationalGdp: 1.0,
+    sqNationalGdp: 1.0,
+    states: [{ abbr: "CA", gdpVsSq: -0.03, net_migration_rate: -0.002, hasOverride: true }],
+    statePolicySummary: { overriddenCount: 1, overriddenAbbrs: ["CA"], overrides: { CA: { taxDelta: 0.03, housing: null, labour: null } }, byAbbr: {} },
+    stateMuniSpread: [0.02],
+  }));
+  const muniOnlyLog = evaluateTrajectoryEvents(synthTurns, muniOnlySnaps, PARAMS_V3);
+  assert.equal(muniOnlyLog.all.filter((e) => e.id === "state_fiscal_squeeze").length, 0);
 });

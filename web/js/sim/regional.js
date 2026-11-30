@@ -1,9 +1,11 @@
-// Shift-share regional incidence, FAF5 mean-zero trade tilt, zero-sum Rosen-Roback domestic
-// migration, regional housing/micro indicators, city yield projection, and fast hex-grid lenses.
+// Shift-share regional incidence, FAF5 mean-zero trade tilt, State-by-State Federalism
+// (Pass 1 interstate capital reallocation + Pass 2 household tax/housing migration),
+// geographic housing supply elasticity, zero-sum Rosen-Roback domestic migration,
+// AK/HI display split, regional micro indicators, city yield projection, and fast hex-grid lenses.
 // Pure DOM-free ES module (imports nothing outside web/js/sim/).
 
 import { SECTOR_KEYS, SECTOR_INDEX } from "./types.js";
-import { PARAMS_V2, CIVICS, paramValues } from "./params.js";
+import { PARAMS_V3, CIVICS, paramValues } from "./params.js";
 import {
   YIELD_NULL_FOOD,
   YIELD_NULL_PRODUCTION,
@@ -11,6 +13,11 @@ import {
   YIELD_NULL_SCIENCE,
   YIELD_NULL_CULTURE,
 } from "./baseline.js";
+import {
+  normalizeStateOverrides,
+  stepStateCompetitiveness,
+  blendMetroStateOverride,
+} from "./federalism.js";
 
 const N_SECTORS = SECTOR_KEYS.length;
 const MAX_TILT_ABS = 0.5; // uniform per-sector cap keeping (1 + tilt) >= 0.5 while preserving zero-sum exactness
@@ -18,11 +25,12 @@ const TOP_N = 5;
 const EPS = 1e-12;
 const MIG_SHORTAGE_WAITLIST_WT = 0.15; // Carbon #85 §3.8: in-migration into price-capped cities intensifies local waitlists
 const CONSTRUCTION_IDX = SECTOR_INDEX.construction;
+const GOVERNMENT_IDX = SECTOR_INDEX.government;
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
 function resolveParamMap(params) {
-  if (!params) return paramValues(PARAMS_V2);
+  if (!params) return paramValues(PARAMS_V3);
   if (typeof params.mig_income_elas === "number") return params;
   return paramValues(params);
 }
@@ -216,10 +224,11 @@ function centerAndCapMigration(rawRates, popNat, targetPopSum, rateCap, rateOut,
 
 /**
  * Compute single-path regional state (50 state units + 524 CBSAs + rural aggregate) for one turn,
- * incorporating shift-share, FAF5 trade tilt, zero-sum domestic migration, labor-share GDP feedback,
- * and regional micro indicators (unemployment, employment, income, rent, home value, rent burden, shortage).
+ * incorporating shift-share, FAF5 trade tilt, State-by-State Federalism Pass 1/2, geographic
+ * housing supply elasticity, zero-sum domestic migration, labor-share GDP feedback, and regional
+ * micro indicators (unemployment, employment, income, rent, home value, rent burden, shortage).
  */
-function computeSinglePath(baseline, turnState, prevPath, p) {
+function computeSinglePath(baseline, turnState, prevPath, p, stateOverrides = null, prevStateGdpVsSq = null) {
   const reg = baseline.regional;
   const {
     nStates,
@@ -234,6 +243,11 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
   const turn = turnState?.turn ?? 0;
   const popHat = getPopHat(turnState, baseline);
   const shortageNat = getShortageIndex(turnState);
+  const natHousShortageInTurn = typeof turnState?.housingShortage === "number" && Number.isFinite(turnState.housingShortage)
+    ? Math.max(0, turnState.housingShortage)
+    : 0;
+  const rawPcShortage = shortageNat - natHousShortageInTurn;
+  const pcShortageNat = rawPcShortage > EPS ? rawPcShortage : 0;
   const sectorEmpHats = getSectorEmpHats(turnState, baseline);
   const effHats = new Float64Array(N_SECTORS);
   const logShock = new Float64Array(N_SECTORS);
@@ -265,9 +279,11 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
   const statePop = new Float64Array(nStateUnits);
   const stateNetMig = new Float64Array(nStateUnits);
   const stateNetMigRate = new Float64Array(nStateUnits);
+  const stateCumMigRate = new Float64Array(nStateUnits);
   const cityPop = new Float64Array(nCities);
   const cityNetMig = new Float64Array(nCities);
   const cityNetMigRate = new Float64Array(nCities);
+  const cityCumMigRate = new Float64Array(nCities);
   const stateSectorGdp = new Float64Array(nStateUnits * N_SECTORS);
   const citySectorGdp = new Float64Array(nCities * N_SECTORS);
   const stateGdp = new Float64Array(nStateUnits);
@@ -293,6 +309,7 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
 
   // --- Turn 0 exact baseline identity (zero drift from shipped states.json / cities.json) ---
   if (turn === 0) {
+    const fed0 = stepStateCompetitiveness(baseline, stateOverrides, null, turnState?.policy ?? null, p, { dt: 0 });
     statePop.set(reg.statePop0);
     cityPop.set(reg.cityPop0);
     stateSectorGdp.set(reg.stateSectorGdp0);
@@ -333,9 +350,11 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
       statePop,
       stateNetMig,
       stateNetMigRate,
+      stateCumMigRate,
       cityPop,
       cityNetMig,
       cityNetMigRate,
+      cityCumMigRate,
       stateSectorGdp,
       citySectorGdp,
       stateGdp,
@@ -358,12 +377,106 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
       cityRentBurden,
       stateShortage,
       cityShortage,
+      stateKStock: fed0.kStock,
+      stateKCentered: fed0.kCentered,
+      stateMuniSpread: fed0.muniSpread,
+      stateHousSup: new Float64Array(nStateUnits),
+      stateHousCap: new Float64Array(nStateUnits),
+      stateHousShort: new Float64Array(nStateUnits),
+      stateHousLock: new Float64Array(nStateUnits),
+      stateLabNairuDelta: new Float64Array(nStateUnits),
+      fedActive: fed0.isActive,
+      fedOverriddenCount: fed0.overriddenCount,
+      fedOverriddenAbbrs: fed0.overriddenAbbrs,
+      statePolicies: fed0.statePolicies,
     };
   }
 
-  // --- Pass 1: Shift-share + mean-zero FAF5 trade-tilt pre-migration sector GDPs ---
+  // --- Federalism competitiveness & smooth per-state Housing/Labour civic transitions ---
+  const stepYr = prevPath ? 1 : Math.max(1, turn);
+  const fed = stepStateCompetitiveness(
+    baseline,
+    stateOverrides,
+    prevPath?.stateKStock ?? null,
+    turnState?.policy ?? null,
+    p,
+    { dt: stepYr, prevStateGdpVsSq },
+  );
+
+  const housStep = 1 - Math.pow(2, -stepYr / Math.max(EPS, p.housing_halflife_yr));
+  const labStep = 1 - Math.pow(2, -stepYr / Math.max(EPS, p.labour_halflife_yr));
+  const stateHousSup = new Float64Array(nStateUnits);
+  const stateHousCap = new Float64Array(nStateUnits);
+  const stateHousShort = new Float64Array(nStateUnits);
+  const stateHousLock = new Float64Array(nStateUnits);
+  const stateLabNairuDelta = new Float64Array(nStateUnits);
+  const prevHousSup = prevPath?.stateHousSup || null;
+  const prevHousCap = prevPath?.stateHousCap || null;
+  const prevHousShort = prevPath?.stateHousShort || null;
+  const prevHousLock = prevPath?.stateHousLock || null;
+  const prevLabNairu = prevPath?.stateLabNairuDelta || null;
+
+  let hasHousingShift = false;
+  let hasLabDelta = false;
+  for (let u = 0; u < nStateUnits; u++) {
+    const pSup = prevHousSup ? prevHousSup[u] : 0;
+    const pCap = prevHousCap ? prevHousCap[u] : 0;
+    const pSh = prevHousShort ? prevHousShort[u] : 0;
+    const pLk = prevHousLock ? prevHousLock[u] : 0;
+    const pLb = prevLabNairu ? prevLabNairu[u] : 0;
+
+    const sup = pSup + housStep * (fed.housingSup[u] - pSup);
+    const cap = pCap + housStep * (fed.housingRentCapBite[u] - pCap);
+    const sh = pSh + housStep * (fed.housingShortage[u] - pSh);
+    const lk = pLk + housStep * (fed.housingLock[u] - pLk);
+    const lb = pLb + labStep * (fed.labourNairuDelta[u] - pLb);
+
+    stateHousSup[u] = sup;
+    stateHousCap[u] = cap;
+    stateHousShort[u] = sh;
+    stateHousLock[u] = lk;
+    stateLabNairuDelta[u] = lb;
+
+    if (sup !== 0 || cap !== 0 || sh !== 0 || lk !== 0) hasHousingShift = true;
+    if (lb !== 0) hasLabDelta = true;
+  }
+
+  // Cross-state metro blends over mapped footprint-cell state shares (NY-NJ, DC-VA-MD, KC MO-KS, etc.).
+  const cityKCentered = fed.isActive ? new Float64Array(nCities) : null;
+  const cityTaxMigLog = fed.isActive ? new Float64Array(nCities) : null;
+  const cityHousSup = hasHousingShift ? new Float64Array(nCities) : null;
+  const cityHousCap = hasHousingShift ? new Float64Array(nCities) : null;
+  const cityHousShort = hasHousingShift ? new Float64Array(nCities) : null;
+  const cityHousLock = hasHousingShift ? new Float64Array(nCities) : null;
+  const cityLabNairuDelta = hasLabDelta ? new Float64Array(nCities) : null;
+
+  if (fed.isActive) {
+    const capLim = p.fed_cap_clamp;
+    for (let c = 0; c < nCities; c++) {
+      cityKCentered[c] = clamp(blendMetroStateOverride(baseline, c, fed.kCentered), -capLim, capLim);
+      cityTaxMigLog[c] = blendMetroStateOverride(baseline, c, fed.taxMigLog);
+    }
+  }
+  if (hasHousingShift) {
+    for (let c = 0; c < nCities; c++) {
+      cityHousSup[c] = blendMetroStateOverride(baseline, c, stateHousSup);
+      cityHousCap[c] = blendMetroStateOverride(baseline, c, stateHousCap);
+      cityHousShort[c] = blendMetroStateOverride(baseline, c, stateHousShort);
+      cityHousLock[c] = blendMetroStateOverride(baseline, c, stateHousLock);
+    }
+  }
+  if (hasLabDelta) {
+    for (let c = 0; c < nCities; c++) {
+      cityLabNairuDelta[c] = blendMetroStateOverride(baseline, c, stateLabNairuDelta);
+    }
+  }
+
+  // --- Pass 1: Shift-share + mean-zero FAF5 trade-tilt + Federalism Pass 1 capital reallocation ---
   const stateGdpPre = new Float64Array(nStateUnits);
   const cityGdpPre = new Float64Array(nCities);
+  const stateGdpShiftShare = fed.isActive ? new Float64Array(nStateUnits) : null;
+  const cityGdpShiftShare = fed.isActive ? new Float64Array(nCities) : null;
+  const citySectorShiftSum = fed.isActive ? new Float64Array(N_SECTORS) : null;
   const stateSectorPre = new Float64Array(nStateUnits * N_SECTORS);
   const citySectorPre = new Float64Array(nCities * N_SECTORS);
 
@@ -390,25 +503,52 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
     }
 
     const sEffShock = shock * stateTiltScale;
-    for (let u = 0; u < nStateUnits; u++) {
-      const idx = u * N_SECTORS + i;
-      const tilt = sEffShock !== 0 ? stateTradeTiltWeight[idx] * sEffShock : 0;
-      const y = stateSectorGdp0[idx] * hat * (1 + tilt);
-      stateSectorPre[idx] = y;
-      stateGdpPre[u] += y;
-    }
-
     const cEffShock = shock * cityTiltScale;
-    for (let c = 0; c < nCities; c++) {
-      const idx = c * N_SECTORS + i;
-      const tilt = cEffShock !== 0 ? cityTradeTiltWeight[idx] * cEffShock : 0;
-      const y = citySectorGdp0[idx] * hat * (1 + tilt);
-      citySectorPre[idx] = y;
-      cityGdpPre[c] += y;
+
+    if (!fed.isActive) {
+      for (let u = 0; u < nStateUnits; u++) {
+        const idx = u * N_SECTORS + i;
+        const tilt = sEffShock !== 0 ? stateTradeTiltWeight[idx] * sEffShock : 0;
+        const y = stateSectorGdp0[idx] * hat * (1 + tilt);
+        stateSectorPre[idx] = y;
+        stateGdpPre[u] += y;
+      }
+      for (let c = 0; c < nCities; c++) {
+        const idx = c * N_SECTORS + i;
+        const tilt = cEffShock !== 0 ? cityTradeTiltWeight[idx] * cEffShock : 0;
+        const y = citySectorGdp0[idx] * hat * (1 + tilt);
+        citySectorPre[idx] = y;
+        cityGdpPre[c] += y;
+      }
+    } else {
+      const muI = p.fed_cap_mob_base + baseline.sectorAlphaK[i];
+      for (let u = 0; u < nStateUnits; u++) {
+        const idx = u * N_SECTORS + i;
+        const tilt = sEffShock !== 0 ? stateTradeTiltWeight[idx] * sEffShock : 0;
+        const yBase = stateSectorGdp0[idx] * hat * (1 + tilt);
+        stateGdpShiftShare[u] += yBase;
+        const kShift = fed.kCentered[u];
+        const y = kShift !== 0 ? yBase * Math.exp(muI * kShift) : yBase;
+        stateSectorPre[idx] = y;
+        stateGdpPre[u] += y;
+      }
+      let cShiftSecSum = 0;
+      for (let c = 0; c < nCities; c++) {
+        const idx = c * N_SECTORS + i;
+        const tilt = cEffShock !== 0 ? cityTradeTiltWeight[idx] * cEffShock : 0;
+        const yBase = citySectorGdp0[idx] * hat * (1 + tilt);
+        cityGdpShiftShare[c] += yBase;
+        cShiftSecSum += yBase;
+        const kShift = cityKCentered[c];
+        const y = kShift !== 0 ? yBase * Math.exp(muI * kShift) : yBase;
+        citySectorPre[idx] = y;
+        cityGdpPre[c] += y;
+      }
+      citySectorShiftSum[i] = cShiftSecSum;
     }
   }
 
-  // --- Pass 2: Natural demographic step + zero-sum Rosen-Roback domestic migration ---
+  // --- Pass 2: Natural demographic step + zero-sum Rosen-Roback + Federalism household migration ---
   const statePopNat = new Float64Array(nStateUnits);
   const cityPopNat = new Float64Array(nCities);
   let ruralPopNat;
@@ -436,19 +576,53 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
   const lockFactor = Math.max(0, 1 - p.mig_controls_lock * betaCtrl);
   const natGdpPcHat = gdpHatNat / Math.max(EPS, popHat);
 
+  // National GDP-weighted housing waitlist shortage for centering (0 when no state uses rent_freeze_alloc).
+  let natHousWaitlist = 0;
+  if (hasHousingShift) {
+    for (let u = 0; u < nStateUnits; u++) {
+      if (stateHousShort[u] > 0) {
+        natHousWaitlist += (reg.stateGdp0[u] / Math.max(EPS, baseline.gdp0))
+          * stateHousShort[u]
+          * reg.stateGeoElasticity[u];
+      }
+    }
+  }
+  const effNatShortage = hasHousingShift || natHousShortageInTurn > 0
+    ? clamp(pcShortageNat + natHousWaitlist, 0, 1)
+    : shortageNat;
+
   // 2a. States (49 mapped + AK_HI = 50 units)
   const stateMigRaw = new Float64Array(nStateUnits);
   let stateMigWeightedNum = 0;
   let stateMigWeightedDen = 0;
   for (let u = 0; u < nStateUnits; u++) {
     const g0 = reg.stateGdp0[u];
-    const gHatPre = g0 > 0 ? stateGdpPre[u] / g0 : gdpHatNat;
-    const relOutPre = Math.max(1e-6, gHatPre / Math.max(EPS, gdpHatNat));
-    const shBase = shortageNat > 0 ? clamp(shortageNat * reg.statePriceCapWeight[u], 0, 1) : 0;
-    const rawScore = p.mig_income_elas * Math.log(relOutPre)
+    let outPull;
+    if (fed.isActive) {
+      const gHatShift = g0 > 0 ? stateGdpShiftShare[u] / g0 : gdpHatNat;
+      const relShift = Math.max(1e-6, gHatShift / Math.max(EPS, gdpHatNat));
+      const fedCapRatio = stateGdpShiftShare[u] > EPS ? Math.max(1e-6, stateGdpPre[u] / stateGdpShiftShare[u]) : 1;
+      outPull = p.mig_income_elas * (Math.log(relShift) + p.fed_mig_cap_pass * Math.log(fedCapRatio));
+    } else {
+      const gHatPre = g0 > 0 ? stateGdpPre[u] / g0 : gdpHatNat;
+      const relOutPre = Math.max(1e-6, gHatPre / Math.max(EPS, gdpHatNat));
+      outPull = p.mig_income_elas * Math.log(relOutPre);
+    }
+    const taxPull = fed.isActive ? p.fed_mig_tax_elas * fed.taxMigLog[u] : 0;
+    const housShortU = hasHousingShift && stateHousShort[u] > 0
+      ? stateHousShort[u] * reg.stateGeoElasticity[u]
+      : 0;
+    const shBase = pcShortageNat > 0 || housShortU > 0
+      ? clamp(pcShortageNat * reg.statePriceCapWeight[u] + housShortU, 0, 1)
+      : 0;
+    const rawScore = outPull
+      + taxPull
       - p.mig_rent_elas * (prevStateRb[u] - prevNatRb)
-      - p.mig_shortage_elas * (shBase - shortageNat);
-    const mRaw = lockFactor * clamp(rawScore, -p.mig_rate_cap, p.mig_rate_cap);
+      - p.mig_shortage_elas * (shBase - effNatShortage);
+    const lockU = hasHousingShift && stateHousLock[u] > 0
+      ? Math.max(0.25, lockFactor * (1 - stateHousLock[u]))
+      : lockFactor;
+    const mRaw = lockU * clamp(rawScore, -p.mig_rate_cap, p.mig_rate_cap);
     stateMigRaw[u] = mRaw;
     if (u < nStates && statePopNat[u] > 0) {
       stateMigWeightedNum += statePopNat[u] * mRaw;
@@ -468,13 +642,32 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
 
   for (let c = 0; c < nCities; c++) {
     const g0 = reg.cityGdp0[c];
-    const gHatPre = g0 > 0 ? cityGdpPre[c] / g0 : gdpHatNat;
-    const relOutPre = Math.max(1e-6, gHatPre / Math.max(EPS, gdpHatNat));
-    const shBase = shortageNat > 0 ? clamp(shortageNat * reg.cityPriceCapWeight[c], 0, 1) : 0;
-    const rawScore = p.mig_income_elas * Math.log(relOutPre)
+    let outPull;
+    if (fed.isActive) {
+      const gHatShift = g0 > 0 ? cityGdpShiftShare[c] / g0 : gdpHatNat;
+      const relShift = Math.max(1e-6, gHatShift / Math.max(EPS, gdpHatNat));
+      const fedCapRatio = cityGdpShiftShare[c] > EPS ? Math.max(1e-6, cityGdpPre[c] / cityGdpShiftShare[c]) : 1;
+      outPull = p.mig_income_elas * (Math.log(relShift) + p.fed_mig_cap_pass * Math.log(fedCapRatio));
+    } else {
+      const gHatPre = g0 > 0 ? cityGdpPre[c] / g0 : gdpHatNat;
+      const relOutPre = Math.max(1e-6, gHatPre / Math.max(EPS, gdpHatNat));
+      outPull = p.mig_income_elas * Math.log(relOutPre);
+    }
+    const taxPull = fed.isActive ? p.fed_mig_tax_elas * cityTaxMigLog[c] : 0;
+    const housShortC = hasHousingShift && cityHousShort[c] > 0
+      ? cityHousShort[c] * reg.cityGeoElasticity[c]
+      : 0;
+    const shBase = pcShortageNat > 0 || housShortC > 0
+      ? clamp(pcShortageNat * reg.cityPriceCapWeight[c] + housShortC, 0, 1)
+      : 0;
+    const rawScore = outPull
+      + taxPull
       - p.mig_rent_elas * (prevCityRb[c] - prevNatRb)
-      - p.mig_shortage_elas * (shBase - shortageNat);
-    cityUnitMigRaw[c] = lockFactor * clamp(rawScore, -p.mig_rate_cap, p.mig_rate_cap);
+      - p.mig_shortage_elas * (shBase - effNatShortage);
+    const lockC = hasHousingShift && cityHousLock[c] > 0
+      ? Math.max(0.25, lockFactor * (1 - cityHousLock[c]))
+      : lockFactor;
+    cityUnitMigRaw[c] = lockC * clamp(rawScore, -p.mig_rate_cap, p.mig_rate_cap);
     cityUnitPopNat[c] = cityPopNat[c];
   }
   // Rural residual raw rate = state population-weighted mean raw migration rate
@@ -499,6 +692,7 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
       ? Math.max(1e-6, (statePop[u] / reg.statePop0[u]) / Math.max(EPS, popHat))
       : 1;
     stateMigRatio[u] = r;
+    stateCumMigRate[u] = r - 1;
     stateLnMig[u] = Math.log(r);
   }
   const cityMigRatio = new Float64Array(nCities);
@@ -508,6 +702,7 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
       ? Math.max(1e-6, (cityPop[c] / reg.cityPop0[c]) / Math.max(EPS, popHat))
       : 1;
     cityMigRatio[c] = r;
+    cityCumMigRate[c] = r - 1;
     cityLnMig[c] = Math.log(r);
   }
 
@@ -542,8 +737,9 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
       cityPreSum += pre;
       cityPostSum += post;
     }
-    // Keep city aggregate neutral to pure population-feedback normalization drift
-    const cityNorm = cityPostSum > EPS && cityPreSum > EPS ? cityPreSum / cityPostSum : 1;
+    // Keep city aggregate neutral to pure population-feedback and federalism-tilt convexity drift
+    const cityNormBase = fed.isActive ? citySectorShiftSum[i] : cityPreSum;
+    const cityNorm = cityPostSum > EPS && cityNormBase > EPS ? cityNormBase / cityPostSum : 1;
     for (let c = 0; c < nCities; c++) {
       const idx = c * N_SECTORS + i;
       const val = citySectorGdp[idx] * cityNorm;
@@ -552,7 +748,7 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
     }
   }
 
-  // --- Pass 4: Regional micro indicators (Carbon #85 §3) ---
+  // --- Pass 4: Regional micro indicators (incl. geographic Housing supply & rent-freeze waitlists) ---
   const constRatio = Math.max(1e-6, effHats[CONSTRUCTION_IDX] / Math.max(EPS, gdpHatNat));
   const rentSupplyFactor = Math.pow(constRatio, -p.rent_supply_elas);
   const rentCapFactor = Math.max(0.1, 1 - p.rent_cap_pass * chiPc * repressedGap);
@@ -560,6 +756,9 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
   const homeSoeFactor = Math.max(0.1, 1 - p.home_soe_disc * (thetaSoe - theta0));
   const empScaleBase = lPotRaw / Math.max(EPS, popHat);
   const uDeltaNat = uNat - baseline.unemp0;
+
+  let natHousSupGeo = 0;
+  let natHousCap = 0;
 
   for (let u = 0; u < nStateUnits; u++) {
     const g0 = reg.stateGdp0[u];
@@ -573,7 +772,8 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
     stateGrowth[u] = gHat - 1;
 
     const u0 = reg.stateUnemp0[u];
-    const unemp = clamp(u0 + uDeltaNat - p.reg_okun_beta * Math.log(yPcRatio), p.unemp_floor, p.unemp_cap);
+    const labDelta = hasLabDelta ? stateLabNairuDelta[u] : 0;
+    const unemp = clamp(u0 + uDeltaNat + labDelta - p.reg_okun_beta * Math.log(yPcRatio), p.unemp_floor, p.unemp_cap);
     stateUnemp[u] = unemp;
     stateEmp[u] = reg.stateEmp0[u] * pRatio * empScaleBase * ((1 - unemp) / Math.max(EPS, 1 - u0));
 
@@ -581,15 +781,35 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
     const inc = Math.max(1, inc0 * paperMed * Math.pow(yPcRatio, p.reg_inc_output_elas));
     stateMedInc[u] = inc;
 
-    const rentMktHat = (inc / Math.max(EPS, inc0)) * Math.pow(nMig, p.rent_mig_elas) * rentSupplyFactor;
-    const rent = Math.max(1, reg.stateMedianRent0[u] * rentMktHat * rentCapFactor);
+    let rentMktHat = (inc / Math.max(EPS, inc0)) * Math.pow(nMig, p.rent_mig_elas) * rentSupplyFactor;
+    let housCapFactor = 1;
+    let homeCapFactor = 1;
+    let housWaitlist = 0;
+    if (hasHousingShift) {
+      const geoElas = reg.stateGeoElasticity[u];
+      const supU = stateHousSup[u];
+      const capU = stateHousCap[u];
+      const shU = stateHousShort[u];
+      if (supU !== 0) {
+        rentMktHat *= 1 / Math.max(0.25, 1 + supU * geoElas);
+        natHousSupGeo += (g0 / Math.max(EPS, baseline.gdp0)) * supU * geoElas;
+      }
+      if (capU > 0) {
+        housCapFactor = Math.max(0.2, 1 - capU);
+        homeCapFactor = Math.max(0.5, 1 - 0.5 * capU);
+        natHousCap += (g0 / Math.max(EPS, baseline.gdp0)) * capU;
+      }
+      if (shU > 0) housWaitlist = shU * geoElas;
+    }
+
+    const rent = Math.max(1, reg.stateMedianRent0[u] * rentMktHat * rentCapFactor * housCapFactor);
     stateMedRent[u] = rent;
-    stateHomeVal[u] = Math.max(1, reg.stateHomeValue0[u] * rentMktHat * homeRateFactor * homeSoeFactor);
+    stateHomeVal[u] = Math.max(1, reg.stateHomeValue0[u] * rentMktHat * homeRateFactor * homeSoeFactor * homeCapFactor);
     stateRentBurden[u] = (rent * 12) / Math.max(EPS, inc);
 
     const waitlist = MIG_SHORTAGE_WAITLIST_WT * chiPc * repressedGap * Math.max(0, nMig - 1);
-    stateShortage[u] = shortageNat > 0 || waitlist > 0
-      ? clamp(shortageNat * reg.statePriceCapWeight[u] + waitlist, 0, 1)
+    stateShortage[u] = pcShortageNat > 0 || waitlist > 0 || housWaitlist > 0
+      ? clamp(pcShortageNat * reg.statePriceCapWeight[u] + waitlist + housWaitlist, 0, 1)
       : 0;
   }
 
@@ -605,7 +825,8 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
     cityGrowth[c] = gHat - 1;
 
     const u0 = reg.cityUnemp0[c];
-    const unemp = clamp(u0 + uDeltaNat - p.reg_okun_beta * Math.log(yPcRatio), p.unemp_floor, p.unemp_cap);
+    const labDelta = hasLabDelta ? cityLabNairuDelta[c] : 0;
+    const unemp = clamp(u0 + uDeltaNat + labDelta - p.reg_okun_beta * Math.log(yPcRatio), p.unemp_floor, p.unemp_cap);
     cityUnemp[c] = unemp;
     cityEmp[c] = reg.cityEmp0[c] * pRatio * empScaleBase * ((1 - unemp) / Math.max(EPS, 1 - u0));
 
@@ -613,25 +834,50 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
     const inc = Math.max(1, inc0 * paperMed * Math.pow(yPcRatio, p.reg_inc_output_elas));
     cityMedInc[c] = inc;
 
-    const rentMktHat = (inc / Math.max(EPS, inc0)) * Math.pow(nMig, p.rent_mig_elas) * rentSupplyFactor;
-    const rent = Math.max(1, reg.cityMedianRent0[c] * rentMktHat * rentCapFactor);
+    let rentMktHat = (inc / Math.max(EPS, inc0)) * Math.pow(nMig, p.rent_mig_elas) * rentSupplyFactor;
+    let housCapFactor = 1;
+    let homeCapFactor = 1;
+    let housWaitlist = 0;
+    if (hasHousingShift) {
+      const geoElas = reg.cityGeoElasticity[c];
+      const supC = cityHousSup[c];
+      const capC = cityHousCap[c];
+      const shC = cityHousShort[c];
+      if (supC !== 0) rentMktHat *= 1 / Math.max(0.25, 1 + supC * geoElas);
+      if (capC > 0) {
+        housCapFactor = Math.max(0.2, 1 - capC);
+        homeCapFactor = Math.max(0.5, 1 - 0.5 * capC);
+      }
+      if (shC > 0) housWaitlist = shC * geoElas;
+    }
+
+    const rent = Math.max(1, reg.cityMedianRent0[c] * rentMktHat * rentCapFactor * housCapFactor);
     cityMedRent[c] = rent;
     cityHomeVal[c] = reg.cityHasHomeValue[c]
-      ? Math.max(1, reg.cityHomeValue0[c] * rentMktHat * homeRateFactor * homeSoeFactor)
+      ? Math.max(1, reg.cityHomeValue0[c] * rentMktHat * homeRateFactor * homeSoeFactor * homeCapFactor)
       : NaN;
     cityRentBurden[c] = (rent * 12) / Math.max(EPS, inc);
 
     const waitlist = MIG_SHORTAGE_WAITLIST_WT * chiPc * repressedGap * Math.max(0, nMig - 1);
-    cityShortage[c] = shortageNat > 0 || waitlist > 0
-      ? clamp(shortageNat * reg.cityPriceCapWeight[c] + waitlist, 0, 1)
+    cityShortage[c] = pcShortageNat > 0 || waitlist > 0 || housWaitlist > 0
+      ? clamp(pcShortageNat * reg.cityPriceCapWeight[c] + waitlist + housWaitlist, 0, 1)
       : 0;
   }
 
   // National micro summary for next-turn rent-burden centering and nationMicro()
   const natMedInc = Math.max(1, baseline.medianIncome0 * paperMed);
-  const natRentMktHat = paperMed * rentSupplyFactor;
-  const natMedRent = Math.max(1, baseline.medianRent0 * natRentMktHat * rentCapFactor);
-  const natHomeVal = Math.max(1, baseline.homeValue0 * natRentMktHat * homeRateFactor * homeSoeFactor);
+  let natRentMktHat = paperMed * rentSupplyFactor;
+  let natHousCapFactor = 1;
+  let natHomeCapFactor = 1;
+  if (hasHousingShift) {
+    if (natHousSupGeo !== 0) natRentMktHat *= 1 / Math.max(0.25, 1 + natHousSupGeo);
+    if (natHousCap > 0) {
+      natHousCapFactor = Math.max(0.2, 1 - natHousCap);
+      natHomeCapFactor = Math.max(0.5, 1 - 0.5 * natHousCap);
+    }
+  }
+  const natMedRent = Math.max(1, baseline.medianRent0 * natRentMktHat * rentCapFactor * natHousCapFactor);
+  const natHomeVal = Math.max(1, baseline.homeValue0 * natRentMktHat * homeRateFactor * homeSoeFactor * natHomeCapFactor);
   const natRentBurden = (natMedRent * 12) / Math.max(EPS, natMedInc);
 
   return {
@@ -653,9 +899,11 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
     statePop,
     stateNetMig,
     stateNetMigRate,
+    stateCumMigRate,
     cityPop,
     cityNetMig,
     cityNetMigRate,
+    cityCumMigRate,
     stateSectorGdp,
     citySectorGdp,
     stateGdp,
@@ -678,6 +926,18 @@ function computeSinglePath(baseline, turnState, prevPath, p) {
     cityRentBurden,
     stateShortage,
     cityShortage,
+    stateKStock: fed.kStock,
+    stateKCentered: fed.kCentered,
+    stateMuniSpread: fed.muniSpread,
+    stateHousSup,
+    stateHousCap,
+    stateHousShort,
+    stateHousLock,
+    stateLabNairuDelta,
+    fedActive: fed.isActive,
+    fedOverriddenCount: fed.overriddenCount,
+    fedOverriddenAbbrs: fed.overriddenAbbrs,
+    statePolicies: fed.statePolicies,
   };
 }
 
@@ -836,13 +1096,170 @@ function makeVsSq(hasSeparateSq, gdp, sqGdp, pop, sqPop, inc, sqInc, rent, sqRen
 }
 
 /**
+ * Split single off-map `akHi` conservation unit into display-only `{ AK, HI }` StateMicroRecords
+ * via `baseline.akHiSplit` with HI as exact remainder so:
+ *   AK.population + HI.population === akHi.population (< 1e-12)
+ *   AK.gdp + HI.gdp + overseasGovGdp === akHi.gdp (< 1e-12)
+ */
+function splitAkHiSectors(secArr, akOff, akSectorShares, ovShare) {
+  const akSec = new Float64Array(N_SECTORS);
+  const hiSec = new Float64Array(N_SECTORS);
+  let akGdp = 0;
+  let hiGdp = 0;
+  let overseasGov = 0;
+  for (let i = 0; i < N_SECTORS; i++) {
+    const val = secArr[akOff + i];
+    if (i === GOVERNMENT_IDX) {
+      overseasGov = val * ovShare;
+      const pool = val - overseasGov;
+      const akVal = pool * akSectorShares[i];
+      const hiVal = pool - akVal;
+      akSec[i] = akVal;
+      hiSec[i] = hiVal;
+      akGdp += akVal;
+      hiGdp += hiVal;
+    } else {
+      const akVal = val * akSectorShares[i];
+      const hiVal = val - akVal;
+      akSec[i] = akVal;
+      hiSec[i] = hiVal;
+      akGdp += akVal;
+      hiGdp += hiVal;
+    }
+  }
+  return { akSec, hiSec, akGdp, hiGdp, overseasGov };
+}
+
+function buildAkHiDisplaySplit(baseline, reg, activePath, sqPath, hasSeparateSq, p) {
+  const sp = baseline.akHiSplit || reg.akHiSplit;
+  if (!sp) return null;
+
+  const akHiIdx = reg.akHiIdx;
+  const akOff = akHiIdx * N_SECTORS;
+  const akHiGov0 = reg.stateSectorGdp0[akOff + GOVERNMENT_IDX];
+  const ovShare = akHiGov0 > EPS ? clamp(sp.overseas_gov_gdp_usd / akHiGov0, 0, 1) : 0;
+
+  const baseSplit = splitAkHiSectors(reg.stateSectorGdp0, akOff, sp.akSectorShares, ovShare);
+  const actSplit = splitAkHiSectors(activePath.stateSectorGdp, akOff, sp.akSectorShares, ovShare);
+  const sqSplit = hasSeparateSq
+    ? splitAkHiSectors(sqPath.stateSectorGdp, akOff, sp.akSectorShares, ovShare)
+    : actSplit;
+
+  const akPopShare = sp.pop_share.AK;
+  const akEmpShare = sp.emp_share.AK;
+
+  const akPop = activePath.statePop[akHiIdx] * akPopShare;
+  const hiPop = activePath.statePop[akHiIdx] - akPop;
+  const sqAkPop = sqPath.statePop[akHiIdx] * akPopShare;
+  const sqHiPop = sqPath.statePop[akHiIdx] - sqAkPop;
+
+  const akEmp = activePath.stateEmp[akHiIdx] * akEmpShare;
+  const hiEmp = activePath.stateEmp[akHiIdx] - akEmp;
+
+  const akNetMig = activePath.stateNetMig[akHiIdx] * akPopShare;
+  const hiNetMig = activePath.stateNetMig[akHiIdx] - akNetMig;
+  const akHiMigRate = activePath.stateNetMigRate[akHiIdx];
+  const akHiCumMigRate = activePath.stateCumMigRate[akHiIdx];
+
+  const incMult = activePath.stateMedInc[akHiIdx] / Math.max(EPS, reg.stateMedianIncome0[akHiIdx]);
+  const sqIncMult = sqPath.stateMedInc[akHiIdx] / Math.max(EPS, reg.stateMedianIncome0[akHiIdx]);
+  const rentMult = activePath.stateMedRent[akHiIdx] / Math.max(EPS, reg.stateMedianRent0[akHiIdx]);
+  const sqRentMult = sqPath.stateMedRent[akHiIdx] / Math.max(EPS, reg.stateMedianRent0[akHiIdx]);
+  const homeMult = activePath.stateHomeVal[akHiIdx] / Math.max(EPS, reg.stateHomeValue0[akHiIdx]);
+  const sqHomeMult = sqPath.stateHomeVal[akHiIdx] / Math.max(EPS, reg.stateHomeValue0[akHiIdx]);
+  const uDelta = activePath.stateUnemp[akHiIdx] - reg.stateUnemp0[akHiIdx];
+  const sqUDelta = sqPath.stateUnemp[akHiIdx] - reg.stateUnemp0[akHiIdx];
+  const akHiSh = activePath.stateShortage[akHiIdx];
+  const akHiTrade = reg.stateTradeOpen[akHiIdx];
+
+  const makeEntry = (code, base0, gdp0, gdp, sqGdp, secArr, sqSecArr, pop, sqPop, emp, netMig) => {
+    const gdpHat = gdp0 > EPS ? gdp / gdp0 : activePath.stateGdpHat[akHiIdx];
+    const gdpVsSq = hasSeparateSq && sqGdp > EPS ? (gdp / sqGdp) - 1 : 0;
+    const inc = Math.max(1, base0.median_income * incMult);
+    const sqInc = Math.max(1, base0.median_income * sqIncMult);
+    const rent = Math.max(1, base0.median_rent * rentMult);
+    const sqRent = Math.max(1, base0.median_rent * sqRentMult);
+    const home = Math.max(1, base0.home_value * homeMult);
+    const sqHome = Math.max(1, base0.home_value * sqHomeMult);
+    const unemp = clamp(base0.unemployment + uDelta, p.unemp_floor, p.unemp_cap);
+    const sqUnemp = clamp(base0.unemployment + sqUDelta, p.unemp_floor, p.unemp_cap);
+    const rb = activePath.turn === 0 ? base0.rent_burden : (rent * 12) / Math.max(EPS, inc);
+    const sqRb = sqPath.turn === 0 ? base0.rent_burden : (sqRent * 12) / Math.max(EPS, sqInc);
+
+    const gdpByIndustry = {};
+    const sectors = new Array(N_SECTORS);
+    for (let i = 0; i < N_SECTORS; i++) {
+      const key = SECTOR_KEYS[i];
+      const v = secArr[i];
+      const vSq = sqSecArr[i];
+      gdpByIndustry[key] = v;
+      sectors[i] = {
+        key,
+        gdp: v,
+        gdpVsSq: hasSeparateSq && vSq > EPS ? (v / vSq) - 1 : 0,
+        jobs: null,
+        disclosed: v > 0,
+      };
+    }
+
+    return {
+      idx: akHiIdx,
+      fips: base0.fips,
+      abbr: base0.abbr,
+      name: base0.name,
+      isOffMap: true,
+      simulatedJointlyWith: code === "AK" ? "HI" : "AK",
+      gdp,
+      gdpHat,
+      gdpVsSq,
+      prosperity_vs_sq: gdpVsSq,
+      growth: gdpHat - 1,
+      population: pop,
+      net_migration: netMig,
+      net_migration_rate: akHiMigRate,
+      cum_migration_rate: akHiCumMigRate,
+      employed: emp,
+      unemployment: unemp,
+      median_income: inc,
+      median_rent: rent,
+      home_value: home,
+      rent_burden: rb,
+      shortage: akHiSh,
+      tradeOpen: akHiTrade,
+      gdp_by_industry: gdpByIndustry,
+      jobs: null,
+      sectors,
+      vsSq: makeVsSq(
+        hasSeparateSq,
+        gdp, sqGdp,
+        pop, sqPop,
+        inc, sqInc,
+        rent, sqRent,
+        home, sqHome,
+        unemp, sqUnemp,
+        rb, sqRb,
+      ),
+    };
+  };
+
+  return {
+    AK: makeEntry("AK", sp.AK, baseSplit.akGdp, actSplit.akGdp, sqSplit.akGdp, actSplit.akSec, sqSplit.akSec, akPop, sqAkPop, akEmp, akNetMig),
+    HI: makeEntry("HI", sp.HI, baseSplit.hiGdp, actSplit.hiGdp, sqSplit.hiGdp, actSplit.hiSec, sqSplit.hiSec, hiPop, sqHiPop, hiEmp, hiNetMig),
+    overseasGovGdp: actSplit.overseasGov,
+    source: sp.source,
+  };
+}
+
+/**
  * Project a national turn state (and same-year Status Quo counterfactual) onto all
- * 49 states, off-map AK_HI, and all 524 CBSAs with zero-sum migration and micro indicators.
+ * 49 states, off-map AK_HI (with display-only AK/HI split), and all 524 CBSAs with
+ * State-by-State Federalism, Housing geographic supply elasticity, zero-sum migration,
+ * and regional micro indicators.
  *
  * Backward-compatible call signatures:
  *   projectTurn(baseline, turnState, sqTurnState)
  *   projectTurn(baseline, turnState, sqTurnState, prevSnapshot, params)
- *   projectTurn(baseline, turnState, sqTurnState, { prevSnapshot, sqPrevSnapshot, params })
+ *   projectTurn(baseline, turnState, sqTurnState, { prevSnapshot, sqPrevSnapshot, params, stateOverrides })
  */
 export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev = null, paramsArg = null) {
   if (!baseline || !baseline.regional) {
@@ -852,6 +1269,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
   let prevSnap = null;
   let sqPrevSnap = null;
   let params = paramsArg;
+  let rawStateOverrides = turnState?.stateOverrides ?? null;
   if (optsOrPrev && typeof optsOrPrev === "object") {
     if (optsOrPrev._activePath || optsOrPrev.states) {
       prevSnap = optsOrPrev;
@@ -859,20 +1277,31 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
       prevSnap = optsOrPrev.prevSnapshot ?? optsOrPrev.prevSnap ?? null;
       sqPrevSnap = optsOrPrev.sqPrevSnapshot ?? null;
       if (params == null) params = optsOrPrev.params ?? null;
+      if (optsOrPrev.stateOverrides !== undefined) rawStateOverrides = optsOrPrev.stateOverrides;
     }
   }
   const p = resolveParamMap(params);
+  const normOverrides = normalizeStateOverrides(rawStateOverrides);
+  const hasFedOverrides = Object.keys(normOverrides).length > 0;
 
   const reg = baseline.regional;
   const { nStates, akHiIdx, nStateUnits, nCities, workerYieldSectorIndices } = reg;
 
   const prevActivePath = prevSnap?._activePath ?? null;
-  const activePath = computeSinglePath(baseline, turnState, prevActivePath, p);
+  const prevStateGdpVsSq = prevSnap?.stateGdpVsSq ?? null;
+  const activePath = computeSinglePath(
+    baseline,
+    turnState,
+    prevActivePath,
+    p,
+    hasFedOverrides ? normOverrides : null,
+    prevStateGdpVsSq,
+  );
 
-  const hasSeparateSq = Boolean(sqTurnState && sqTurnState !== turnState);
+  const hasSeparateSq = Boolean((sqTurnState && sqTurnState !== turnState) || hasFedOverrides);
   const prevSqPath = sqPrevSnap?._sqPath ?? sqPrevSnap?._activePath ?? prevSnap?._sqPath ?? null;
   const sqPath = hasSeparateSq
-    ? computeSinglePath(baseline, sqTurnState, prevSqPath, p)
+    ? computeSinglePath(baseline, sqTurnState || turnState, prevSqPath, p, null, null)
     : activePath;
 
   const stateGdpVsSq = new Float64Array(nStateUnits);
@@ -888,6 +1317,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     const gdpHat = activePath.stateGdpHat[s];
     const gdpVsSq = hasSeparateSq && gSq > EPS ? (g / gSq) - 1 : 0;
     const sh = activePath.stateShortage[s];
+    const stPol = activePath.statePolicies[s];
     stateGdpVsSq[s] = gdpVsSq;
 
     states[s] = createLazyRegionObj(false, detailCtx, {
@@ -903,6 +1333,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
       population: activePath.statePop[s],
       net_migration: activePath.stateNetMig[s],
       net_migration_rate: activePath.stateNetMigRate[s],
+      cum_migration_rate: activePath.stateCumMigRate[s],
       employed: activePath.stateEmp[s],
       unemployment: activePath.stateUnemp[s],
       median_income: activePath.stateMedInc[s],
@@ -911,6 +1342,8 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
       rent_burden: activePath.stateRentBurden[s],
       shortage: sh,
       tradeOpen: reg.stateTradeOpen[s],
+      muniSpread: activePath.stateMuniSpread[s],
+      hasOverride: Boolean(stPol?.hasOverride),
       vsSq: makeVsSq(
         hasSeparateSq,
         g, gSq,
@@ -924,7 +1357,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     });
   }
 
-  // --- Off-map AK_HI residual ---
+  // --- Off-map AK_HI residual + display-only AK / HI split ---
   const akG = activePath.stateGdp[akHiIdx];
   const akGSq = sqPath.stateGdp[akHiIdx];
   const akGdpHat = activePath.stateGdpHat[akHiIdx];
@@ -942,6 +1375,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     population: activePath.statePop[akHiIdx],
     net_migration: activePath.stateNetMig[akHiIdx],
     net_migration_rate: activePath.stateNetMigRate[akHiIdx],
+    cum_migration_rate: activePath.stateCumMigRate[akHiIdx],
     employed: activePath.stateEmp[akHiIdx],
     unemployment: activePath.stateUnemp[akHiIdx],
     median_income: activePath.stateMedInc[akHiIdx],
@@ -951,6 +1385,8 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     shortage: akSh,
     tradeOpen: reg.stateTradeOpen[akHiIdx],
   };
+
+  const akHiSplit = buildAkHiDisplaySplit(baseline, reg, activePath, sqPath, hasSeparateSq, p);
 
   // --- Cities (524 CBSAs) ---
   const cities = new Array(nCities);
@@ -997,6 +1433,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
       id: meta.id,
       name: meta.name,
       states: meta.states,
+      stateShares: reg.cityStateShares[c],
       metro: meta.metro,
       gdp: g,
       gdpHat,
@@ -1007,6 +1444,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
       population: activePath.cityPop[c],
       net_migration: activePath.cityNetMig[c],
       net_migration_rate: activePath.cityNetMigRate[c],
+      cum_migration_rate: activePath.cityCumMigRate[c],
       employed: hasEmp ? activePath.cityEmp[c] : null,
       unemployment: activePath.cityUnemp[c],
       median_income: activePath.cityMedInc[c],
@@ -1046,12 +1484,31 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     shortage: item.shortage,
     net_migration: item.net_migration,
     net_migration_rate: item.net_migration_rate,
+    cum_migration_rate: item.cum_migration_rate,
   });
 
   const sortedDesc = pool.slice().sort((a, b) => (b.gdpVsSq - a.gdpVsSq) || (a.idx - b.idx));
   const sortedAsc = pool.slice().sort((a, b) => (a.gdpVsSq - b.gdpVsSq) || (a.idx - b.idx));
   const topWinners = sortedDesc.slice(0, TOP_N).map(toRankItem);
   const topLosers = sortedAsc.slice(0, TOP_N).map(toRankItem);
+
+  const statePolicyByAbbr = {};
+  for (let s = 0; s < nStates; s++) {
+    const sp = activePath.statePolicies[s];
+    if (sp) {
+      statePolicyByAbbr[sp.abbr] = {
+        ...sp,
+        muniSpread: activePath.stateMuniSpread[s],
+        kCentered: activePath.stateKCentered[s],
+      };
+    }
+  }
+  const statePolicySummary = {
+    overriddenCount: activePath.fedOverriddenCount,
+    overriddenAbbrs: activePath.fedOverriddenAbbrs,
+    overrides: normOverrides,
+    byAbbr: statePolicyByAbbr,
+  };
 
   return {
     turn: turnState?.turn ?? 0,
@@ -1066,6 +1523,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     },
     states,
     akHi,
+    akHiSplit,
     rural: {
       population: activePath.ruralPop,
       net_migration: activePath.ruralNetMig,
@@ -1080,6 +1538,9 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     stateShortage: activePath.stateShortage,
     statePop: activePath.statePop,
     stateNetMig: activePath.stateNetMig,
+    stateCumMigRate: activePath.stateCumMigRate,
+    stateMuniSpread: activePath.stateMuniSpread,
+    statePolicySummary,
     cityGdp: activePath.cityGdp,
     cityGdpHat: activePath.cityGdpHat,
     cityGrowth: activePath.cityGrowth,
@@ -1087,6 +1548,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     cityShortage: activePath.cityShortage,
     cityPop: activePath.cityPop,
     cityNetMig: activePath.cityNetMig,
+    cityCumMigRate: activePath.cityCumMigRate,
     topWinners,
     topLosers,
     _activePath: activePath,
@@ -1100,7 +1562,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
  *
  * @param {import("./types.js").BaselineData} baseline
  * @param {import("./types.js").Trajectory} trajectory
- * @param {object} [opts] - `{ params = PARAMS_V2 }` or a PARAMS registry directly
+ * @param {object} [opts] - `{ params = PARAMS_V3, stateOverrides = null }` or a PARAMS registry directly
  */
 export function projectTrajectory(baseline, trajectory, opts = {}) {
   if (!baseline || !baseline.regional) {
@@ -1109,16 +1571,22 @@ export function projectTrajectory(baseline, trajectory, opts = {}) {
   if (!trajectory || !Array.isArray(trajectory.turns) || trajectory.turns.length === 0) {
     throw new Error("projectTrajectory: valid Trajectory with turns[] required");
   }
-  const params = opts && typeof opts.mig_income_elas === "object"
-    ? opts
-    : (opts?.params ?? PARAMS_V2);
+  const isRegistryDirect = opts && typeof opts.mig_income_elas === "object";
+  const params = isRegistryDirect ? opts : (opts?.params ?? PARAMS_V3);
+  const stateOverrides = isRegistryDirect
+    ? (trajectory.stateOverrides ?? null)
+    : (opts?.stateOverrides !== undefined ? opts.stateOverrides : (trajectory.stateOverrides ?? null));
   const nTurns = trajectory.turns.length;
   const turns = new Array(nTurns);
   let prev = null;
   for (let t = 0; t < nTurns; t++) {
     const polTurn = trajectory.turns[t];
     const sqTurn = trajectory.sqTurns?.[t] ?? polTurn;
-    const snap = projectTurn(baseline, polTurn, sqTurn, { prevSnapshot: prev, params });
+    const snap = projectTurn(baseline, polTurn, sqTurn, {
+      prevSnapshot: prev,
+      params,
+      stateOverrides,
+    });
     turns[t] = snap;
     prev = snap;
   }
@@ -1132,7 +1600,9 @@ export function projectTrajectory(baseline, trajectory, opts = {}) {
  * Project regional metrics across all hex cells (length world.n = 10,530) in < 2 ms.
  * Non-US cells (water/foreign, where world.owner[i] < 0) always receive null.
  *
- * Supported metrics: "prosperity" (gdpVsSq), "shortage", "trade_exposure", "growth" (gdpHat - 1).
+ * Supported metrics:
+ *   "prosperity" (gdpVsSq), "shortage", "trade_exposure", "growth" (gdpHat - 1),
+ *   "migration" (cumulative net domestic migration rate since 2025: cityCumMigRate / stateCumMigRate).
  *
  * @param {import("./types.js").BaselineData} baseline
  * @param {ReturnType<typeof projectTurn>|null} snapshot
@@ -1164,6 +1634,10 @@ export function projectCells(baseline, snapshot, metric) {
     if (!snapshot) throw new Error("projectCells: snapshot is required for metric \"growth\"");
     cityArr = snapshot.cityGrowth;
     stateArr = snapshot.stateGrowth;
+  } else if (metric === "migration") {
+    if (!snapshot) throw new Error("projectCells: snapshot is required for metric \"migration\"");
+    cityArr = snapshot.cityCumMigRate;
+    stateArr = snapshot.stateCumMigRate;
   } else {
     throw new Error(`projectCells: unknown sim lens metric "${metric}"`);
   }

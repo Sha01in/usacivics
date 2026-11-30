@@ -1,0 +1,1736 @@
+{
+  "schemaVersion": 2,
+  "sourceVersion": "v0.2.0",
+  "sourceCommit": "d6b1629",
+  "modelVersion": "PARAMS_V2",
+  "baselineYear": 2025,
+  "sampleTurns": [
+    0,
+    1,
+    5,
+    10
+  ],
+  "fields": [
+    "gdpHat",
+    "gdpPerHourHat",
+    "totalHoursHat",
+    "todayMed",
+    "todayQ1",
+    "tomorrow",
+    "inflationMkt",
+    "debtGdp",
+    "shortage",
+    "unemployment"
+  ],
+  "regionalFields": [
+    "stateGdpSum",
+    "akHiGdp",
+    "cityGdpSum",
+    "txPop",
+    "caPop",
+    "houstonGdp"
+  ],
+  "regionalDefinitions": {
+    "stateGdpSum": "sum of 49 mapped states in snapshot.states[0..48].gdp",
+    "akHiGdp": "off-map AK_HI residual snapshot.akHi.gdp (stateGdpSum + akHiGdp === nation.gdp)",
+    "cityGdpSum": "sum of 524 CBSAs in snapshot.cities[0..523].gdp",
+    "txPop": "Texas (abbr TX) population",
+    "caPop": "California (abbr CA) population",
+    "houstonGdp": "Houston CBSA (id 26420) gdp"
+  },
+  "presets": {
+    "status_quo": {
+      "policy": {
+        "ownership": "private",
+        "prices": "market",
+        "money": "independent_fed",
+        "labour": "flexible_market",
+        "labor_tax": 0.28,
+        "corp_tax": 0.25,
+        "consumption_tax": 0.05,
+        "transfers": 0.13,
+        "public_invest": 0.055,
+        "tariff_rate": 0.03
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0,
+          "unemployment": 0.0488
+        },
+        "1": {
+          "gdpHat": 1.0193316622237178,
+          "gdpPerHourHat": 1.0142574187067022,
+          "totalHoursHat": 1.005002914865031,
+          "todayMed": 1.0140829224841268,
+          "todayQ1": 1.014082922484127,
+          "tomorrow": 1.0099762974661752,
+          "inflationMkt": 0.02151812989974609,
+          "debtGdp": 1.0105648239457814,
+          "shortage": 0,
+          "unemployment": 0.048963647614355475
+        },
+        "5": {
+          "gdpHat": 1.1003732798721917,
+          "gdpPerHourHat": 1.0734399805265769,
+          "totalHoursHat": 1.0250906430114544,
+          "todayMed": 1.0734062115878582,
+          "todayQ1": 1.0734062115878584,
+          "tomorrow": 1.048062122767055,
+          "inflationMkt": 0.020094692865367518,
+          "debtGdp": 1.0795586132227457,
+          "shortage": 0,
+          "unemployment": 0.048829923437818175
+        },
+        "10": {
+          "gdpHat": 1.2049915296031875,
+          "gdpPerHourHat": 1.149525047621632,
+          "totalHoursHat": 1.0482516514940805,
+          "todayMed": 1.1495235331748714,
+          "todayQ1": 1.1495235331748714,
+          "tomorrow": 1.0840725571729612,
+          "inflationMkt": 0.020003575554450637,
+          "debtGdp": 1.1954062713111093,
+          "shortage": 0,
+          "unemployment": 0.04880125316256621
+        }
+      },
+      "regional": {
+        "0": {
+          "stateGdpSum": 28948596382000,
+          "akHiGdp": 349416617999.99927,
+          "cityGdpSum": 26933322430000,
+          "txPop": 31709821,
+          "caPop": 39355309,
+          "houstonGdp": 758273681000
+        },
+        "1": {
+          "stateGdpSum": 29508679289595.883,
+          "akHiGdp": 355713001546.2117,
+          "cityGdpSum": 27453403934948.367,
+          "txPop": 31873885.452517893,
+          "caPop": 39509708.47889441,
+          "houstonGdp": 773064762434.8912
+        },
+        "5": {
+          "stateGdpSum": 31857892243962.46,
+          "akHiGdp": 380858414585.6459,
+          "cityGdpSum": 29633899552856.832,
+          "txPop": 32532582.236424293,
+          "caPop": 40101180.61274188,
+          "houstonGdp": 835438693668.8721
+        },
+        "10": {
+          "stateGdpSum": 34893011652196.773,
+          "akHiGdp": 410845847007.3037,
+          "cityGdpSum": 32448587259498.13,
+          "txPop": 33355788.188690096,
+          "caPop": 40778476.656009965,
+          "houstonGdp": 916551724414.4778
+        }
+      }
+    },
+    "free_market": {
+      "policy": {
+        "ownership": "private",
+        "prices": "market",
+        "money": "independent_fed",
+        "labour": "flexible_market",
+        "labor_tax": 0.23,
+        "corp_tax": 0.15,
+        "consumption_tax": 0.05,
+        "transfers": 0.1,
+        "public_invest": 0.055,
+        "tariff_rate": 0
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0,
+          "unemployment": 0.0488
+        },
+        "1": {
+          "gdpHat": 1.0386839322574346,
+          "gdpPerHourHat": 1.0110629075432767,
+          "totalHoursHat": 1.027318799362616,
+          "todayMed": 1.0171931620338335,
+          "todayQ1": 0.8593803626847484,
+          "tomorrow": 1.0323076722355116,
+          "inflationMkt": 0.020006952993451406,
+          "debtGdp": 1.0017234496929885,
+          "shortage": 0,
+          "unemployment": 0.0491482362731934
+        },
+        "5": {
+          "gdpHat": 1.133440530461755,
+          "gdpPerHourHat": 1.0816046777244486,
+          "totalHoursHat": 1.0479249524385954,
+          "todayMed": 1.0883908209235382,
+          "todayQ1": 0.9195320351523465,
+          "tomorrow": 1.0753257228876938,
+          "inflationMkt": 0.019995444608994307,
+          "debtGdp": 1.0935312187922428,
+          "shortage": 0,
+          "unemployment": 0.04894884817551341
+        },
+        "10": {
+          "gdpHat": 1.253485704224834,
+          "gdpPerHourHat": 1.1696002492175646,
+          "totalHoursHat": 1.0717214749769306,
+          "todayMed": 1.1771053176625654,
+          "todayQ1": 0.9944828893544556,
+          "tomorrow": 1.1120701349349311,
+          "inflationMkt": 0.01999395626940419,
+          "debtGdp": 1.2420252029603829,
+          "shortage": 0,
+          "unemployment": 0.04881403881406875
+        }
+      },
+      "regional": {
+        "0": {
+          "stateGdpSum": 28948596382000,
+          "akHiGdp": 349416617999.99927,
+          "cityGdpSum": 26933322430000,
+          "txPop": 31709821,
+          "caPop": 39355309,
+          "houstonGdp": 758273681000
+        },
+        "1": {
+          "stateGdpSum": 30068634911229.54,
+          "akHiGdp": 362740438939.8883,
+          "cityGdpSum": 27974101780874.824,
+          "txPop": 31875000.14416219,
+          "caPop": 39508666.248571485,
+          "houstonGdp": 788048385307.5259
+        },
+        "5": {
+          "stateGdpSum": 32816159305085.754,
+          "akHiGdp": 391396091109.63464,
+          "cityGdpSum": 30522614989455.83,
+          "txPop": 32553983.68169053,
+          "caPop": 40098933.489881046,
+          "houstonGdp": 861556310513.7888
+        },
+        "10": {
+          "stateGdpSum": 36300488573286.29,
+          "akHiGdp": 424151884407.0489,
+          "cityGdpSum": 33751391718183.152,
+          "txPop": 33427510.039741516,
+          "caPop": 40779364.25464302,
+          "houstonGdp": 955568628283.5353
+        }
+      }
+    },
+    "nordic_model": {
+      "policy": {
+        "ownership": "mixed",
+        "prices": "market",
+        "money": "independent_fed",
+        "labour": "collective_bargaining",
+        "labor_tax": 0.38,
+        "corp_tax": 0.21,
+        "consumption_tax": 0.22,
+        "transfers": 0.205,
+        "public_invest": 0.075,
+        "tariff_rate": 0.01
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0,
+          "unemployment": 0.0488
+        },
+        "1": {
+          "gdpHat": 0.959160960592493,
+          "gdpPerHourHat": 1.0624879661232207,
+          "totalHoursHat": 0.9027499521639339,
+          "todayMed": 0.8849240414252408,
+          "todayQ1": 1.1966192165107852,
+          "tomorrow": 0.9237701833483198,
+          "inflationMkt": 0.024363613653178354,
+          "debtGdp": 1.0501713383376354,
+          "shortage": 0,
+          "unemployment": 0.0433918552579446
+        },
+        "5": {
+          "gdpHat": 1.0202292202764156,
+          "gdpPerHourHat": 1.1172339234428943,
+          "totalHoursHat": 0.9131742232928743,
+          "todayMed": 0.934565730446433,
+          "todayQ1": 1.2782250534560724,
+          "tomorrow": 0.9758951224789838,
+          "inflationMkt": 0.021664835471628143,
+          "debtGdp": 1.0492994514939078,
+          "shortage": 0,
+          "unemployment": 0.051174479286292755
+        },
+        "10": {
+          "gdpHat": 1.1207753268344611,
+          "gdpPerHourHat": 1.2032400420349112,
+          "totalHoursHat": 0.9314644523789399,
+          "todayMed": 1.0061167725774849,
+          "todayQ1": 1.3786343171462372,
+          "tomorrow": 1.0485946035904015,
+          "inflationMkt": 0.02017277904292219,
+          "debtGdp": 1.0631374095624984,
+          "shortage": 0,
+          "unemployment": 0.05352574892726359
+        }
+      },
+      "regional": {
+        "0": {
+          "stateGdpSum": 28948596382000,
+          "akHiGdp": 349416617999.99927,
+          "cityGdpSum": 26933322430000,
+          "txPop": 31709821,
+          "caPop": 39355309,
+          "houstonGdp": 758273681000
+        },
+        "1": {
+          "stateGdpSum": 27772777276621.105,
+          "akHiGdp": 328733015910.2561,
+          "cityGdpSum": 25830682942057.754,
+          "txPop": 31904518.126977857,
+          "caPop": 39514266.60597959,
+          "houstonGdp": 729768466909.7056
+        },
+        "5": {
+          "stateGdpSum": 29545772421816.426,
+          "akHiGdp": 344916536821.87415,
+          "cityGdpSum": 27472971862828.355,
+          "txPop": 32662938.56144995,
+          "caPop": 40128752.36891231,
+          "houstonGdp": 777563350880.4667
+        },
+        "10": {
+          "stateGdpSum": 32465549838839.902,
+          "akHiGdp": 370940256835.3801,
+          "cityGdpSum": 30178042668076.05,
+          "txPop": 33576770.3592211,
+          "caPop": 40837914.395017184,
+          "houstonGdp": 856458748847.0785
+        }
+      }
+    },
+    "tariff_wall": {
+      "policy": {
+        "ownership": "private",
+        "prices": "market",
+        "money": "independent_fed",
+        "labour": "flexible_market",
+        "labor_tax": 0.28,
+        "corp_tax": 0.25,
+        "consumption_tax": 0.05,
+        "transfers": 0.13,
+        "public_invest": 0.055,
+        "tariff_rate": 0.45
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0,
+          "unemployment": 0.0488
+        },
+        "1": {
+          "gdpHat": 0.9858807216077635,
+          "gdpPerHourHat": 0.9844394255796696,
+          "totalHoursHat": 1.0014640779215493,
+          "todayMed": 0.9579298475338113,
+          "todayQ1": 0.9466934962795706,
+          "tomorrow": 0.9853453370027029,
+          "inflationMkt": 0.036355327829960836,
+          "debtGdp": 1.0064470912403793,
+          "shortage": 0,
+          "unemployment": 0.05231245638757987
+        },
+        "5": {
+          "gdpHat": 1.0706547596399132,
+          "gdpPerHourHat": 1.044676217023515,
+          "totalHoursHat": 1.0248675543609254,
+          "todayMed": 1.0200580711566023,
+          "todayQ1": 1.008092966596235,
+          "tomorrow": 1.0444544204847053,
+          "inflationMkt": 0.020067449476962883,
+          "debtGdp": 1.0013223466672958,
+          "shortage": 0,
+          "unemployment": 0.04903692488715397
+        },
+        "10": {
+          "gdpHat": 1.176193806403384,
+          "gdpPerHourHat": 1.1220544389762916,
+          "totalHoursHat": 1.0482502145586505,
+          "todayMed": 1.0958828665431615,
+          "todayQ1": 1.083028350261322,
+          "tomorrow": 1.1134389994931309,
+          "inflationMkt": 0.02000283232842783,
+          "debtGdp": 1.025690968521142,
+          "shortage": 0,
+          "unemployment": 0.04880255705860908
+        }
+      },
+      "regional": {
+        "0": {
+          "stateGdpSum": 28948596382000,
+          "akHiGdp": 349416617999.99927,
+          "cityGdpSum": 26933322430000,
+          "txPop": 31709821,
+          "caPop": 39355309,
+          "houstonGdp": 758273681000
+        },
+        "1": {
+          "stateGdpSum": 28534317268246.6,
+          "akHiGdp": 350028929867.0326,
+          "cityGdpSum": 26569801619336.53,
+          "txPop": 31800345.04420428,
+          "caPop": 39513758.97571812,
+          "houstonGdp": 739992833005.9409
+        },
+        "5": {
+          "stateGdpSum": 30987473774835.69,
+          "akHiGdp": 380583291606.3594,
+          "cityGdpSum": 28852191671361.492,
+          "txPop": 32165582.226677354,
+          "caPop": 40113137.45076763,
+          "houstonGdp": 799611784395.7131
+        },
+        "10": {
+          "stateGdpSum": 34043698912972.28,
+          "akHiGdp": 416442517553.5308,
+          "cityGdpSum": 31692559108434.656,
+          "txPop": 32649918.27122694,
+          "caPop": 40797033.2821603,
+          "houstonGdp": 873692348639.2046
+        }
+      }
+    },
+    "state_socialism": {
+      "policy": {
+        "ownership": "state_led",
+        "prices": "targeted_caps",
+        "money": "accommodating_fed",
+        "labour": "rigid_mandates",
+        "labor_tax": 0.44,
+        "corp_tax": 0.45,
+        "consumption_tax": 0.08,
+        "transfers": 0.21,
+        "public_invest": 0.07,
+        "tariff_rate": 0.2
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0,
+          "unemployment": 0.0488
+        },
+        "1": {
+          "gdpHat": 0.8987977448921212,
+          "gdpPerHourHat": 1.0052058691454222,
+          "totalHoursHat": 0.8941429536779724,
+          "todayMed": 0.8834734366281138,
+          "todayQ1": 1.2606100193378313,
+          "tomorrow": 0.8232537313647522,
+          "inflationMkt": 0.032205182843593964,
+          "debtGdp": 1.1196858405404722,
+          "shortage": 0.013923888463313406,
+          "unemployment": 0.054700853845603144
+        },
+        "5": {
+          "gdpHat": 0.8439902373319327,
+          "gdpPerHourHat": 0.9483975613912353,
+          "totalHoursHat": 0.8899118594251295,
+          "todayMed": 0.8078291230472369,
+          "todayQ1": 1.16581750981853,
+          "tomorrow": 0.6619715056573602,
+          "inflationMkt": 0.03231690435315646,
+          "debtGdp": 1.2940475429807423,
+          "shortage": 0.0529172936256761,
+          "unemployment": 0.0731365510393669
+        },
+        "10": {
+          "gdpHat": 0.8381626262846915,
+          "gdpPerHourHat": 0.931034147704917,
+          "totalHoursHat": 0.9002490707251048,
+          "todayMed": 0.7699520279984778,
+          "todayQ1": 1.1129951342418676,
+          "tomorrow": 0.5768473186748042,
+          "inflationMkt": 0.04364386165247153,
+          "debtGdp": 1.4616569567390991,
+          "shortage": 0.08126575358509758,
+          "unemployment": 0.07990932397145022
+        }
+      },
+      "regional": {
+        "0": {
+          "stateGdpSum": 28948596382000,
+          "akHiGdp": 349416617999.99927,
+          "cityGdpSum": 26933322430000,
+          "txPop": 31709821,
+          "caPop": 39355309,
+          "houstonGdp": 758273681000
+        },
+        "1": {
+          "stateGdpSum": 26019544042691.33,
+          "akHiGdp": 313443971528.7151,
+          "cityGdpSum": 24218005325811.29,
+          "txPop": 31853225.0730575,
+          "caPop": 39534268.43289638,
+          "houstonGdp": 679412084135.9094
+        },
+        "5": {
+          "stateGdpSum": 24424895759256.676,
+          "akHiGdp": 302341185967.38794,
+          "cityGdpSum": 22750712465804.91,
+          "txPop": 32300644.443277072,
+          "caPop": 40287922.80461946,
+          "houstonGdp": 634978770515.205
+        },
+        "10": {
+          "stateGdpSum": 24241890899117.027,
+          "akHiGdp": 314608621886.00415,
+          "cityGdpSum": 22598794121849.46,
+          "txPop": 32650436.695550654,
+          "caPop": 41245763.78986743,
+          "houstonGdp": 626152578718.7979
+        }
+      }
+    },
+    "command_economy": {
+      "policy": {
+        "ownership": "command",
+        "prices": "general_controls",
+        "money": "treasury_directed",
+        "labour": "rigid_mandates",
+        "labor_tax": 0.52,
+        "corp_tax": 0.55,
+        "consumption_tax": 0.1,
+        "transfers": 0.225,
+        "public_invest": 0.08,
+        "tariff_rate": 0.5
+      },
+      "turns": {
+        "0": {
+          "gdpHat": 1,
+          "gdpPerHourHat": 1,
+          "totalHoursHat": 1,
+          "todayMed": 1,
+          "todayQ1": 1,
+          "tomorrow": 0.9976057462090983,
+          "inflationMkt": 0.022,
+          "debtGdp": 0.998,
+          "shortage": 0,
+          "unemployment": 0.0488
+        },
+        "1": {
+          "gdpHat": 0.781378603297588,
+          "gdpPerHourHat": 0.9461343943265516,
+          "totalHoursHat": 0.8258642831114549,
+          "todayMed": 0.6689852557980605,
+          "todayQ1": 1.0407322790257008,
+          "tomorrow": 0.6227673569238042,
+          "inflationMkt": 0.04726098383582535,
+          "debtGdp": 1.267104822049075,
+          "shortage": 0.10611374734611193,
+          "unemployment": 0.05904320743681044
+        },
+        "5": {
+          "gdpHat": 0.49578004412438464,
+          "gdpPerHourHat": 0.6385190240532574,
+          "totalHoursHat": 0.7764530506502697,
+          "todayMed": 0.3164616618414747,
+          "todayQ1": 0.497552741917523,
+          "tomorrow": 0.170426987920746,
+          "inflationMkt": 0.12158415282848456,
+          "debtGdp": 2.0530367253669177,
+          "shortage": 0.46010431663143897,
+          "unemployment": 0.09355279119526641
+        },
+        "10": {
+          "gdpHat": 0.4019519053813277,
+          "gdpPerHourHat": 0.508032127150939,
+          "totalHoursHat": 0.791193871213396,
+          "todayMed": 0.20038505477792345,
+          "todayQ1": 0.31554153518376454,
+          "tomorrow": 0.11739374571748765,
+          "inflationMkt": 0.7509653468587807,
+          "debtGdp": 1.836654818232811,
+          "shortage": 0.48247061727291113,
+          "unemployment": 0.0941515710517753
+        }
+      },
+      "regional": {
+        "0": {
+          "stateGdpSum": 28948596382000,
+          "akHiGdp": 349416617999.99927,
+          "cityGdpSum": 26933322430000,
+          "txPop": 31709821,
+          "caPop": 39355309,
+          "houstonGdp": 758273681000
+        },
+        "1": {
+          "stateGdpSum": 22612880358127.543,
+          "akHiGdp": 279960119207.0353,
+          "cityGdpSum": 21068491303507.78,
+          "txPop": 31819677.61845456,
+          "caPop": 39572027.16805627,
+          "houstonGdp": 587242073894.9543
+        },
+        "5": {
+          "stateGdpSum": 14316063491844.273,
+          "akHiGdp": 209306686052.52405,
+          "cityGdpSum": 13391040431310.078,
+          "txPop": 31914317.37803279,
+          "caPop": 40760687.21130649,
+          "houstonGdp": 365176210261.83795
+        },
+        "10": {
+          "stateGdpSum": 11584668280326.627,
+          "akHiGdp": 191723868910.27914,
+          "cityGdpSum": 10862984936911.404,
+          "txPop": 31537892.49409502,
+          "caPop": 42667000.775852144,
+          "houstonGdp": 288208079136.6337
+        }
+      }
+    }
+  },
+  "hashVectors": [
+    {
+      "hash": "1.sq.10",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "status_quo",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.28,
+              "corp_tax": 0.25,
+              "consumption_tax": 0.05,
+              "transfers": 0.13,
+              "public_invest": 0.055,
+              "tariff_rate": 0.03
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.fm.10",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "free_market",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.23,
+              "corp_tax": 0.15,
+              "consumption_tax": 0.05,
+              "transfers": 0.1,
+              "public_invest": 0.055,
+              "tariff_rate": 0
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.nd.10",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.tw.10",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "tariff_wall",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.28,
+              "corp_tax": 0.25,
+              "consumption_tax": 0.05,
+              "transfers": 0.13,
+              "public_invest": 0.055,
+              "tariff_rate": 0.45
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.ss.10",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "state_socialism",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "state_led",
+              "prices": "targeted_caps",
+              "money": "accommodating_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.44,
+              "corp_tax": 0.45,
+              "consumption_tax": 0.08,
+              "transfers": 0.21,
+              "public_invest": 0.07,
+              "tariff_rate": 0.2
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.cm.10",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "command_economy",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "command",
+              "prices": "general_controls",
+              "money": "treasury_directed",
+              "labour": "flexible_market",
+              "labor_tax": 0.52,
+              "corp_tax": 0.55,
+              "consumption_tax": 0.1,
+              "transfers": 0.225,
+              "public_invest": 0.08,
+              "tariff_rate": 0.5
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.nd.5.sh",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          }
+        ],
+        "turn": 5,
+        "lens": "shortage",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.tw.8.tr",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "tariff_wall",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.28,
+              "corp_tax": 0.25,
+              "consumption_tax": 0.05,
+              "transfers": 0.13,
+              "public_invest": 0.055,
+              "tariff_rate": 0.45
+            }
+          }
+        ],
+        "turn": 8,
+        "lens": "trade_exposure",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.fm.0.pr",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "free_market",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.23,
+              "corp_tax": 0.15,
+              "consumption_tax": 0.05,
+              "transfers": 0.1,
+              "public_invest": 0.055,
+              "tariff_rate": 0
+            }
+          }
+        ],
+        "turn": 0,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.c.111noendi.12.sh~4.cm",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "custom",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "targeted_caps",
+              "money": "accommodating_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.33,
+              "corp_tax": 0.29,
+              "consumption_tax": 0.14,
+              "transfers": 0.175,
+              "public_invest": 0.085,
+              "tariff_rate": 0.18
+            }
+          },
+          {
+            "turn": 4,
+            "policy": {
+              "ownership": "command",
+              "prices": "general_controls",
+              "money": "treasury_directed",
+              "labour": "flexible_market",
+              "labor_tax": 0.52,
+              "corp_tax": 0.55,
+              "consumption_tax": 0.1,
+              "transfers": 0.225,
+              "public_invest": 0.08,
+              "tariff_rate": 0.5
+            }
+          }
+        ],
+        "turn": 12,
+        "lens": "shortage",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "1.c.000ik5e73.10~3.nd~7.000ik5e73",
+      "decoded": {
+        "version": 1,
+        "isV1Legacy": true,
+        "presetId": "custom",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.28,
+              "corp_tax": 0.25,
+              "consumption_tax": 0.05,
+              "transfers": 0.13,
+              "public_invest": 0.055,
+              "tariff_rate": 0.03
+            }
+          },
+          {
+            "turn": 3,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          },
+          {
+            "turn": 7,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.28,
+              "corp_tax": 0.25,
+              "consumption_tax": 0.05,
+              "transfers": 0.13,
+              "public_invest": 0.055,
+              "tariff_rate": 0.03
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.sq.10",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "status_quo",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.28,
+              "corp_tax": 0.25,
+              "consumption_tax": 0.05,
+              "transfers": 0.13,
+              "public_invest": 0.055,
+              "tariff_rate": 0.03
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.fm.10",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "free_market",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.23,
+              "corp_tax": 0.15,
+              "consumption_tax": 0.05,
+              "transfers": 0.1,
+              "public_invest": 0.055,
+              "tariff_rate": 0
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.nd.10",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.tw.10",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "tariff_wall",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.28,
+              "corp_tax": 0.25,
+              "consumption_tax": 0.05,
+              "transfers": 0.13,
+              "public_invest": 0.055,
+              "tariff_rate": 0.45
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.ss.10",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "state_socialism",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "state_led",
+              "prices": "targeted_caps",
+              "money": "accommodating_fed",
+              "labour": "rigid_mandates",
+              "labor_tax": 0.44,
+              "corp_tax": 0.45,
+              "consumption_tax": 0.08,
+              "transfers": 0.21,
+              "public_invest": 0.07,
+              "tariff_rate": 0.2
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.cm.10",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "command_economy",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "command",
+              "prices": "general_controls",
+              "money": "treasury_directed",
+              "labour": "rigid_mandates",
+              "labor_tax": 0.52,
+              "corp_tax": 0.55,
+              "consumption_tax": 0.1,
+              "transfers": 0.225,
+              "public_invest": 0.08,
+              "tariff_rate": 0.5
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.nd.6.gr",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          }
+        ],
+        "turn": 6,
+        "lens": "growth",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.ss.10.sh",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "state_socialism",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "state_led",
+              "prices": "targeted_caps",
+              "money": "accommodating_fed",
+              "labour": "rigid_mandates",
+              "labor_tax": 0.44,
+              "corp_tax": 0.45,
+              "consumption_tax": 0.08,
+              "transfers": 0.21,
+              "public_invest": 0.07,
+              "tariff_rate": 0.2
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "shortage",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.tw.8.tr",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "tariff_wall",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.28,
+              "corp_tax": 0.25,
+              "consumption_tax": 0.05,
+              "transfers": 0.13,
+              "public_invest": 0.055,
+              "tariff_rate": 0.45
+            }
+          }
+        ],
+        "turn": 8,
+        "lens": "trade_exposure",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.fm.0.pr",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "free_market",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.23,
+              "corp_tax": 0.15,
+              "consumption_tax": 0.05,
+              "transfers": 0.1,
+              "public_invest": 0.055,
+              "tariff_rate": 0
+            }
+          }
+        ],
+        "turn": 0,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.nd.10!ls0",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {
+          "labor_supply_total": 0.2
+        },
+        "rulesSig": "ls0",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.nd.10!as0.dyd.sqh",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {
+          "armington_sigma": 2,
+          "debt_yield_slope": 0.045,
+          "soe_quad": 0.45
+        },
+        "rulesSig": "as0.dyd.sqh",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.tw.10.gr!fm0.pc7.rd0",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "tariff_wall",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.28,
+              "corp_tax": 0.25,
+              "consumption_tax": 0.05,
+              "transfers": 0.13,
+              "public_invest": 0.055,
+              "tariff_rate": 0.45
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "growth",
+        "rules": {
+          "fiscal_mult_neutral": 0.4,
+          "pub_cap_elas": 0.12,
+          "rd_spillover": 0.001
+        },
+        "rulesSig": "fm0.pc7.rd0",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.cm.10.gr*fm",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "command_economy",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "command",
+              "prices": "general_controls",
+              "money": "treasury_directed",
+              "labour": "rigid_mandates",
+              "labor_tax": 0.52,
+              "corp_tax": 0.55,
+              "consumption_tax": 0.1,
+              "transfers": 0.225,
+              "public_invest": 0.08,
+              "tariff_rate": 0.5
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "growth",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": "free_market"
+      }
+    },
+    {
+      "hash": "2.nd.10*sq",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": "status_quo"
+      }
+    },
+    {
+      "hash": "2.ss.8.sh*tw",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "state_socialism",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "state_led",
+              "prices": "targeted_caps",
+              "money": "accommodating_fed",
+              "labour": "rigid_mandates",
+              "labor_tax": 0.44,
+              "corp_tax": 0.45,
+              "consumption_tax": 0.08,
+              "transfers": 0.21,
+              "public_invest": 0.07,
+              "tariff_rate": 0.2
+            }
+          }
+        ],
+        "turn": 8,
+        "lens": "shortage",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": "tariff_wall"
+      }
+    },
+    {
+      "hash": "2.nd.10.sh~4.cm!ls0*sq",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          },
+          {
+            "turn": 4,
+            "policy": {
+              "ownership": "command",
+              "prices": "general_controls",
+              "money": "treasury_directed",
+              "labour": "rigid_mandates",
+              "labor_tax": 0.52,
+              "corp_tax": 0.55,
+              "consumption_tax": 0.1,
+              "transfers": 0.225,
+              "public_invest": 0.08,
+              "tariff_rate": 0.5
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "shortage",
+        "rules": {
+          "labor_supply_total": 0.2
+        },
+        "rulesSig": "ls0",
+        "comparePreset": "status_quo"
+      }
+    },
+    {
+      "hash": "2.nd.10!pcz*sq",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {
+          "pub_cap_elas": 0.12
+        },
+        "rulesSig": "pc7",
+        "comparePreset": "status_quo"
+      }
+    },
+    {
+      "hash": "2.nd.10!lsd",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "nordic_model",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.38,
+              "corp_tax": 0.21,
+              "consumption_tax": 0.22,
+              "transfers": 0.205,
+              "public_invest": 0.075,
+              "tariff_rate": 0.01
+            }
+          }
+        ],
+        "turn": 10,
+        "lens": "prosperity",
+        "rules": {},
+        "rulesSig": "",
+        "comparePreset": null
+      }
+    },
+    {
+      "hash": "2.c.1111noendi.12.gr~4.0000b94792~9.3222OOuAkY!asp.dyd.ls0.sqh*fm",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "custom",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "targeted_caps",
+              "money": "accommodating_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.33,
+              "corp_tax": 0.29,
+              "consumption_tax": 0.14,
+              "transfers": 0.175,
+              "public_invest": 0.085,
+              "tariff_rate": 0.18
+            }
+          },
+          {
+            "turn": 4,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.21,
+              "corp_tax": 0.14,
+              "consumption_tax": 0.04,
+              "transfers": 0.095,
+              "public_invest": 0.065,
+              "tariff_rate": 0.02
+            }
+          },
+          {
+            "turn": 9,
+            "policy": {
+              "ownership": "command",
+              "prices": "general_controls",
+              "money": "treasury_directed",
+              "labour": "rigid_mandates",
+              "labor_tax": 0.6,
+              "corp_tax": 0.55,
+              "consumption_tax": 0.3,
+              "transfers": 0.24,
+              "public_invest": 0.12,
+              "tariff_rate": 0.6
+            }
+          }
+        ],
+        "turn": 12,
+        "lens": "growth",
+        "rules": {
+          "armington_sigma": 4.5,
+          "debt_yield_slope": 0.045,
+          "labor_supply_total": 0.2,
+          "soe_quad": 0.45
+        },
+        "rulesSig": "asp.dyd.ls0.sqh",
+        "comparePreset": "free_market"
+      }
+    },
+    {
+      "hash": "2.c.0000b94792.15.tr~5.ss~10.1111noendi!el0.iu0.ps0*nd",
+      "decoded": {
+        "version": 2,
+        "isV1Legacy": false,
+        "presetId": "custom",
+        "schedule": [
+          {
+            "turn": 0,
+            "policy": {
+              "ownership": "private",
+              "prices": "market",
+              "money": "independent_fed",
+              "labour": "flexible_market",
+              "labor_tax": 0.21,
+              "corp_tax": 0.14,
+              "consumption_tax": 0.04,
+              "transfers": 0.095,
+              "public_invest": 0.065,
+              "tariff_rate": 0.02
+            }
+          },
+          {
+            "turn": 5,
+            "policy": {
+              "ownership": "state_led",
+              "prices": "targeted_caps",
+              "money": "accommodating_fed",
+              "labour": "rigid_mandates",
+              "labor_tax": 0.44,
+              "corp_tax": 0.45,
+              "consumption_tax": 0.08,
+              "transfers": 0.21,
+              "public_invest": 0.07,
+              "tariff_rate": 0.2
+            }
+          },
+          {
+            "turn": 10,
+            "policy": {
+              "ownership": "mixed",
+              "prices": "targeted_caps",
+              "money": "accommodating_fed",
+              "labour": "collective_bargaining",
+              "labor_tax": 0.33,
+              "corp_tax": 0.29,
+              "consumption_tax": 0.14,
+              "transfers": 0.175,
+              "public_invest": 0.085,
+              "tariff_rate": 0.18
+            }
+          }
+        ],
+        "turn": 15,
+        "lens": "trade_exposure",
+        "rules": {
+          "eti_labor_total": 0.13,
+          "inv_usercost_elas": 0.5,
+          "pc_supply_elas": 0.3
+        },
+        "rulesSig": "el0.iu0.ps0",
+        "comparePreset": "nordic_model"
+      }
+    }
+  ]
+}

@@ -19,6 +19,7 @@ import {
   validatePolicy as validatePolicyCore,
 } from "../../web/js/sim/types.js";
 import {
+  PARAMS_V3,
   PARAMS_V2,
   PARAMS_V1,
   LABOUR_COMP_SHIFTS,
@@ -26,6 +27,7 @@ import {
   SLIDERS,
   PRESETS,
   PRESETS_V1_FROZEN,
+  PRESETS_V2_FROZEN,
   PRESET_CODES,
   CODE_TO_PRESET,
   MODEL_BOOK_DIALS,
@@ -60,17 +62,18 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const readSrc = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), "utf8"));
 
-test("v0.2 contracts: SIM_VERSION=2, PARAMS_V2 deeply frozen, scalar-only, exact 3 cited keys, neutral copy", () => {
-  assert.equal(SIM_VERSION, 2);
-  assert.equal(MODEL_VERSION, "PARAMS_V2");
-  assert.equal(PARAMS_V1, PARAMS_V2, "PARAMS_V1 alias must point to frozen PARAMS_V2");
-  assert.ok(Object.isFrozen(PARAMS_V2));
+test("v0.2/v0.5 contracts: SIM_VERSION=3, PARAMS_V3 deeply frozen, scalar-only, exact 3 cited keys, neutral copy", () => {
+  assert.equal(SIM_VERSION, 3);
+  assert.equal(MODEL_VERSION, "PARAMS_V3");
+  assert.equal(PARAMS_V2, PARAMS_V3, "PARAMS_V2 alias must point to frozen PARAMS_V3");
+  assert.equal(PARAMS_V1, PARAMS_V3, "PARAMS_V1 alias must point to frozen PARAMS_V3");
+  assert.ok(Object.isFrozen(PARAMS_V3));
 
-  // Labour options, Shapley pillars, and 4th sim-growth lens mappings
+  // Labour options, Shapley pillars, and 5 sim lens mappings
   assert.deepEqual([...LABOUR_OPTIONS], ["flexible_market", "collective_bargaining", "rigid_mandates"]);
   assert.equal(DEFAULT_LABOUR_CIVIC, "flexible_market");
   assert.deepEqual([...SHAPLEY_PILLARS], ["taxes", "spending", "civics", "trade"]);
-  assert.deepEqual([...SIM_LENS_METRICS], ["prosperity", "shortage", "trade_exposure", "growth"]);
+  assert.deepEqual([...SIM_LENS_METRICS], ["prosperity", "shortage", "trade_exposure", "growth", "migration"]);
   assert.equal(SIM_LENS_CODES.growth, "gr");
   assert.equal(CODE_TO_SIM_LENS.gr, "growth");
   assert.equal(SIM_LENS_ID_TO_CODE["sim-growth"], "gr");
@@ -111,8 +114,8 @@ test("v0.2 contracts: SIM_VERSION=2, PARAMS_V2 deeply frozen, scalar-only, exact
   const compSum = LABOUR_COMP_SHIFTS.reduce((a, b) => a + b, 0);
   assert.ok(Math.abs(compSum) < 1e-15, `LABOUR_COMP_SHIFTS sum=${compSum}`);
 
-  // All 4 civic columns & their *Key references resolve inside PARAMS_V2
-  assert.deepEqual(Object.keys(CIVICS), ["ownership", "prices", "money", "labour"]);
+  // All 5 civic columns & their *Key references resolve inside PARAMS_V3
+  assert.deepEqual(Object.keys(CIVICS), ["ownership", "prices", "money", "labour", "housing"]);
   assert.deepEqual(CIVICS.labour.options.map((o) => o.id), [...LABOUR_OPTIONS]);
   for (const col of Object.values(CIVICS)) {
     for (const opt of col.options) {
@@ -145,8 +148,8 @@ test("v0.2 contracts: SIM_VERSION=2, PARAMS_V2 deeply frozen, scalar-only, exact
 
 test("MODEL_BOOK_DIALS, withOverrides immutability/clamping/memoization, and rules signature round-trip", () => {
   assert.ok(Object.isFrozen(MODEL_BOOK_DIALS));
-  assert.equal(MODEL_BOOK_DIALS.length, 10);
-  const expectedCodes = ["ls", "el", "iu", "pc", "rd", "fm", "sq", "ps", "dy", "as"];
+  assert.equal(MODEL_BOOK_DIALS.length, 14);
+  const expectedCodes = ["ls", "el", "iu", "pc", "rd", "fm", "sq", "ps", "dy", "as", "hz", "ft", "fp", "ai"];
   assert.deepEqual(MODEL_BOOK_DIALS.map((d) => d.code), expectedCodes);
 
   for (const d of MODEL_BOOK_DIALS) {
@@ -251,9 +254,10 @@ test("MODEL_BOOK_DIALS, withOverrides immutability/clamping/memoization, and rul
   assert.equal(customSwapped, custom1);
 });
 
-test("Generic 4-civic presets.js, PRESETS v0.2 labour loadouts, and PRESETS_V1_FROZEN vs v01_golden.json", () => {
-  assert.deepEqual([...CIVIC_KEYS], ["ownership", "prices", "money", "labour"]);
+test("Generic 5-civic presets.js, PRESETS labour loadouts, and PRESETS_V1_FROZEN vs v01_golden.json", () => {
+  assert.deepEqual([...CIVIC_KEYS], ["ownership", "prices", "money", "labour", "housing"]);
   assert.ok(Object.isFrozen(PRESETS_V1_FROZEN));
+  assert.ok(Object.isFrozen(PRESETS_V2_FROZEN));
 
   // Verify v0.2 preset labour assignments
   assert.equal(PRESETS.status_quo.policy.labour, "flexible_market");
@@ -282,7 +286,10 @@ test("Generic 4-civic presets.js, PRESETS v0.2 labour loadouts, and PRESETS_V1_F
 
     const gEntry = golden.presets[id];
     assert.ok(gEntry, `v01_golden.json missing preset ${id}`);
-    assert.deepEqual({ ...gEntry.policy, labour: "flexible_market" }, PRESETS_V1_FROZEN[id]);
+    assert.deepEqual(
+      { ...gEntry.policy, labour: "flexible_market", housing: "status_quo_zoning" },
+      PRESETS_V1_FROZEN[id],
+    );
     for (const t of ["0", "1", "5", "10"]) {
       const row = gEntry.turns[t];
       assert.ok(row, `v01_golden.json missing ${id} turn ${t}`);
@@ -338,8 +345,8 @@ test("Generic 4-civic presets.js, PRESETS v0.2 labour loadouts, and PRESETS_V1_F
   assert.equal(detectPresetId(sched), "custom");
 });
 
-test("sim2 codec round-trips presets, all 4 lenses, 10-control policies, schedules, !rules, and *comparePreset", () => {
-  // 1. All 6 presets x turns x all 4 lenses
+test("sim3 encoder & legacy sim2 decoder round-trip presets, lenses, policies, schedules, !rules, and *comparePreset", () => {
+  // 1. All 6 presets x turns x all 5 lenses (encoder writes v3 `3.…`)
   for (const [presetId, def] of Object.entries(PRESETS)) {
     for (const turn of [0, 1, 10, 20]) {
       for (const lens of SIM_LENS_METRICS) {
@@ -351,15 +358,16 @@ test("sim2 codec round-trips presets, all 4 lenses, 10-control policies, schedul
         });
         assert.equal(encodeURIComponent(hash), hash, `hash must not need URL encoding: ${hash}`);
         if (lens === "prosperity") {
-          assert.equal(hash, `2.${PRESET_CODES[presetId]}.${turn}`);
+          assert.equal(hash, `3.${PRESET_CODES[presetId]}.${turn}`);
         } else {
-          assert.equal(hash, `2.${PRESET_CODES[presetId]}.${turn}.${SIM_LENS_CODES[lens]}`);
+          assert.equal(hash, `3.${PRESET_CODES[presetId]}.${turn}.${SIM_LENS_CODES[lens]}`);
         }
 
         const decoded = decodeSimHash(hash);
         assert.ok(decoded, `failed to decode ${hash}`);
-        assert.equal(decoded.version, 2);
+        assert.equal(decoded.version, 3);
         assert.equal(decoded.isV1Legacy, false);
+        assert.equal(decoded.isV2Legacy, false);
         assert.equal(decoded.presetId, presetId);
         assert.equal(decoded.turn, turn);
         assert.equal(decoded.lens, lens);
@@ -372,24 +380,41 @@ test("sim2 codec round-trips presets, all 4 lenses, 10-control policies, schedul
     }
   }
 
+  // Legacy v2 preset hashes decode via PRESETS_V2_FROZEN with isV2Legacy=true and upgrade cleanly to v3
+  for (const [presetId, code] of Object.entries(PRESET_CODES)) {
+    const decV2 = decodeSimHash(`2.${code}.10`);
+    assert.ok(decV2, `failed to decode legacy 2.${code}.10`);
+    assert.equal(decV2.version, 2);
+    assert.equal(decV2.isV1Legacy, false);
+    assert.equal(decV2.isV2Legacy, true);
+    assert.equal(decV2.presetId, presetId);
+    assert.deepEqual(decV2.schedule, [{ turn: 0, policy: PRESETS_V2_FROZEN[presetId] }]);
+    const upgraded = encodeSimHash(decV2);
+    assert.ok(upgraded.startsWith("3."), `re-encoded v2 must write v3: ${upgraded}`);
+    assert.deepEqual(decodeSimHash(upgraded).schedule, decV2.schedule);
+  }
+
   // Lens ID aliases ("sim-growth") encode identically to metric names ("growth")
-  assert.equal(encodeSimHash({ presetId: "nordic_model", turn: 6, lens: "sim-growth" }), "2.nd.6.gr");
+  assert.equal(encodeSimHash({ presetId: "nordic_model", turn: 6, lens: "sim-growth" }), "3.nd.6.gr");
   const decGr = decodeSimHash("2.nd.6.gr");
+  assert.equal(decGr.version, 2);
+  assert.equal(decGr.isV2Legacy, true);
   assert.equal(decGr.lens, "growth");
-  assert.equal(encodeSimHash(decGr), "2.nd.6.gr");
+  assert.equal(encodeSimHash(decGr), "3.nd.6.gr");
 
   // Explicit .pr lens decodes identically to default and re-encodes canonically without .pr
   const decPr = decodeSimHash("2.nd.10.pr");
   assert.ok(decPr);
   assert.equal(decPr.lens, "prosperity");
-  assert.equal(encodeSimHash(decPr), "2.nd.10");
+  assert.equal(encodeSimHash(decPr), "3.nd.10");
 
-  // 2. Full sim2 grammar: custom 10-control + mid-run + !rules + *comparePreset + sim-growth lens
+  // 2. Full sim3 grammar: custom 11-control + mid-run + !rules + *comparePreset + sim-growth lens
   const p0 = {
     ownership: "mixed",
     prices: "targeted_caps",
     money: "accommodating_fed",
     labour: "collective_bargaining",
+    housing: "status_quo_zoning",
     labor_tax: 0.33,
     corp_tax: 0.29,
     consumption_tax: 0.14,
@@ -402,6 +427,7 @@ test("sim2 codec round-trips presets, all 4 lenses, 10-control policies, schedul
     prices: "market",
     money: "independent_fed",
     labour: "flexible_market",
+    housing: "by_right_abundance",
     labor_tax: 0.21,
     corp_tax: 0.14,
     consumption_tax: 0.04,
@@ -414,6 +440,7 @@ test("sim2 codec round-trips presets, all 4 lenses, 10-control policies, schedul
     prices: "general_controls",
     money: "treasury_directed",
     labour: "rigid_mandates",
+    housing: "rent_freeze_alloc",
     labor_tax: 0.60,
     corp_tax: 0.55,
     consumption_tax: 0.30,
@@ -441,15 +468,16 @@ test("sim2 codec round-trips presets, all 4 lenses, 10-control policies, schedul
     rules: customRules,
     comparePreset: "free_market",
   });
-  assert.equal(encodeURIComponent(fullHash), fullHash, `full sim2 hash must be URL-safe: ${fullHash}`);
-  assert.ok(fullHash.startsWith("2.c."));
+  assert.equal(encodeURIComponent(fullHash), fullHash, `full sim3 hash must be URL-safe: ${fullHash}`);
+  assert.ok(fullHash.startsWith("3.c."));
   assert.ok(fullHash.includes(".12.gr~4.") && fullHash.includes("~9."));
   assert.ok(fullHash.endsWith("!asp.dyd.ls0.sqh*fm"), `unexpected tail in ${fullHash}`);
 
   const decFull = decodeSimHash(fullHash);
   assert.ok(decFull);
-  assert.equal(decFull.version, 2);
+  assert.equal(decFull.version, 3);
   assert.equal(decFull.isV1Legacy, false);
+  assert.equal(decFull.isV2Legacy, false);
   assert.equal(decFull.presetId, "custom");
   assert.equal(decFull.turn, 12);
   assert.equal(decFull.lens, "growth");
@@ -472,18 +500,21 @@ test("sim2 codec round-trips presets, all 4 lenses, 10-control policies, schedul
   for (const [id, code] of Object.entries(PRESET_CODES)) {
     const h1 = encodeSimHash({ presetId: "tariff_wall", turn: 8, comparePreset: id });
     const h2 = encodeSimHash({ presetId: "tariff_wall", turn: 8, comparePreset: code });
-    assert.equal(h1, `2.tw.8*${code}`);
+    assert.equal(h1, `3.tw.8*${code}`);
     assert.equal(h2, h1);
     const dec = decodeSimHash(h1);
     assert.equal(dec.comparePreset, id);
     assert.equal(encodeSimHash(dec), h1);
   }
 
-  // Mid-run preset-code shorthand in v2 uses v2 PRESETS (incl. rigid_mandates on cm)
+  // Mid-run preset-code shorthand in v2 uses PRESETS_V2_FROZEN (neutral housing + rigid_mandates on cm)
   const midV2 = decodeSimHash("2.nd.10.sh~4.cm!ls0*sq");
   assert.ok(midV2);
+  assert.equal(midV2.version, 2);
+  assert.equal(midV2.isV2Legacy, true);
   assert.equal(midV2.schedule[0].policy.labour, "collective_bargaining");
   assert.equal(midV2.schedule[1].policy.labour, "rigid_mandates");
+  assert.equal(midV2.schedule[1].policy.housing, "status_quo_zoning");
   assert.deepEqual(midV2.rules, { labor_supply_total: 0.20 });
   assert.equal(midV2.comparePreset, "status_quo");
 
@@ -492,18 +523,20 @@ test("sim2 codec round-trips presets, all 4 lenses, 10-control policies, schedul
   assert.ok(clampedRules);
   assert.deepEqual(clampedRules.rules, { pub_cap_elas: 0.12 });
   assert.equal(clampedRules.rulesSig, "pc7");
-  assert.equal(encodeSimHash(clampedRules), "2.nd.10!pc7*sq");
+  assert.equal(encodeSimHash(clampedRules), "3.nd.10!pc7*sq");
 
-  // 3. Exhaustive 10-char packed policy test: all 108 4-civic combos + every step of every slider
+  // 3. Exhaustive 11-char packed policy test: all 432 5-civic combos + every step of every slider
   const basePol = { ...PRESETS.status_quo.policy };
   for (const own of CIVICS.ownership.options) {
     for (const pr of CIVICS.prices.options) {
       for (const mon of CIVICS.money.options) {
         for (const lab of CIVICS.labour.options) {
-          const testPol = { ...basePol, ownership: own.id, prices: pr.id, money: mon.id, labour: lab.id };
-          const pk = packPolicy(testPol);
-          assert.equal(pk.length, 10);
-          assert.deepEqual(unpackPolicy(pk), testPol);
+          for (const hou of CIVICS.housing.options) {
+            const testPol = { ...basePol, ownership: own.id, prices: pr.id, money: mon.id, labour: lab.id, housing: hou.id };
+            const pk = packPolicy(testPol);
+            assert.equal(pk.length, 11);
+            assert.deepEqual(unpackPolicy(pk), testPol);
+          }
         }
       }
     }
@@ -520,13 +553,14 @@ test("sim2 codec round-trips presets, all 4 lenses, 10-control policies, schedul
   }
 });
 
-test("Legacy #sim=1.… hashes replay faithfully via PRESETS_V1_FROZEN with isV1Legacy=true and upgrade cleanly to v2", () => {
-  // All 6 v1 presets decode through PRESETS_V1_FROZEN (with neutral labour: "flexible_market")
+test("Legacy #sim=1.… hashes replay faithfully via PRESETS_V1_FROZEN with isV1Legacy=true and upgrade cleanly to v3", () => {
+  // All 6 v1 presets decode through PRESETS_V1_FROZEN (with neutral labour & housing)
   for (const [id, code] of Object.entries(PRESET_CODES)) {
     const dec = decodeSimHash(`1.${code}.10`);
     assert.ok(dec, `failed to decode legacy 1.${code}.10`);
     assert.equal(dec.version, 1);
     assert.equal(dec.isV1Legacy, true);
+    assert.equal(dec.isV2Legacy, false);
     assert.equal(dec.presetId, id);
     assert.equal(dec.turn, 10);
     assert.equal(dec.lens, "prosperity");
@@ -535,21 +569,23 @@ test("Legacy #sim=1.… hashes replay faithfully via PRESETS_V1_FROZEN with isV1
     assert.equal(dec.comparePreset, null);
     assert.deepEqual(dec.schedule, [{ turn: 0, policy: PRESETS_V1_FROZEN[id] }]);
     assert.equal(dec.schedule[0].policy.labour, "flexible_market");
+    assert.equal(dec.schedule[0].policy.housing, "status_quo_zoning");
 
-    // Re-encoding always writes v2 ("2.…") and preserves the EXACT v1 policy vector
+    // Re-encoding always writes v3 ("3.…") and preserves the EXACT v1 policy vector
     const upgraded = encodeSimHash(dec);
-    assert.ok(upgraded.startsWith("2."), `re-encoded v1 must write v2: ${upgraded}`);
+    assert.ok(upgraded.startsWith("3."), `re-encoded v1 must write v3: ${upgraded}`);
     const reDecoded = decodeSimHash(upgraded);
     assert.ok(reDecoded);
-    assert.equal(reDecoded.version, 2);
+    assert.equal(reDecoded.version, 3);
     assert.equal(reDecoded.isV1Legacy, false);
+    assert.equal(reDecoded.isV2Legacy, false);
     assert.deepEqual(reDecoded.schedule, dec.schedule);
 
-    if (id === "status_quo" || id === "free_market" || id === "tariff_wall") {
-      assert.equal(upgraded, `2.${code}.10`);
+    if (id === "status_quo" || id === "tariff_wall") {
+      assert.equal(upgraded, `3.${code}.10`);
     } else {
-      // nd, ss, cm differed in labour between v1 and v2, so re-encode uses custom 10-char packed policy!
-      assert.ok(upgraded.startsWith("2.c."), `v1 ${id} must upgrade via custom packed10, got ${upgraded}`);
+      // fm, nd, ss, cm differ in labour and/or housing in v3 PRESETS, so re-encode uses custom packed11!
+      assert.ok(upgraded.startsWith("3.c."), `v1 ${id} must upgrade via custom packed11, got ${upgraded}`);
     }
   }
 
@@ -562,6 +598,7 @@ test("Legacy #sim=1.… hashes replay faithfully via PRESETS_V1_FROZEN with isV1
   assert.ok(v1Custom);
   assert.equal(v1Custom.version, 1);
   assert.equal(v1Custom.isV1Legacy, true);
+  assert.equal(v1Custom.isV2Legacy, false);
   assert.equal(v1Custom.presetId, "custom");
   assert.equal(v1Custom.turn, 12);
   assert.equal(v1Custom.lens, "shortage");
@@ -571,6 +608,7 @@ test("Legacy #sim=1.… hashes replay faithfully via PRESETS_V1_FROZEN with isV1
     prices: "targeted_caps",
     money: "accommodating_fed",
     labour: "flexible_market",
+    housing: "status_quo_zoning",
     labor_tax: 0.33,
     corp_tax: 0.29,
     consumption_tax: 0.14,
@@ -580,35 +618,48 @@ test("Legacy #sim=1.… hashes replay faithfully via PRESETS_V1_FROZEN with isV1
   });
   assert.deepEqual(v1Custom.schedule[1].policy, PRESETS_V1_FROZEN.command_economy);
   assert.equal(v1Custom.schedule[1].policy.labour, "flexible_market");
+  assert.equal(v1Custom.schedule[1].policy.housing, "status_quo_zoning");
 
-  // v1 rejects v2-only extensions (.gr, !rules, *comparePreset, 10-char packed)
-  const packed10 = packPolicy(PRESETS.status_quo.policy);
+  // v1 rejects v2/v3-only extensions (.gr, .mg, !rules, -shock, _fed, *comparePreset, 10/11-char packed)
+  const packed10 = "0000ik5e73";
+  const packed11 = packPolicy(PRESETS.status_quo.policy);
   for (const invalidV1 of [
     "1.nd.10.gr",
+    "1.nd.10.mg",
     "1.nd.10!ls0",
+    "1.nd.10-en2",
+    "1.nd.10_311TX",
     "1.nd.10*sq",
+    "1.nd.10*u",
     "1.nd.10!ls0*sq",
     `1.c.${packed10}.10`,
     `1.nd.10~4.${packed10}`,
+    `1.c.${packed11}.10`,
+    `1.nd.10~4.${packed11}`,
   ]) {
-    assert.equal(decodeSimHash(invalidV1), null, `v1 must reject v2 feature: ${invalidV1}`);
+    assert.equal(decodeSimHash(invalidV1), null, `v1 must reject v2/v3 feature: ${invalidV1}`);
   }
 });
 
 test("Corrupt, malformed, and 400-case fuzz inputs strictly return null (never throw)", () => {
-  const validPacked10 = packPolicy(PRESETS.status_quo.policy);
+  const validPacked10 = "0000ik5e73";
+  const validPacked11 = packPolicy(PRESETS.status_quo.policy);
   const validPacked9 = "000ik5e73";
 
   const badInputs = [
     null, undefined, 0, 42, Number.NaN, {}, [], "", " ",
-    "2", "2.nd", "3.nd.10", "0.nd.10", "02.nd.10", "v2.nd.10",
+    "2", "2.nd", "4.nd.10", "0.nd.10", "02.nd.10", "v2.nd.10",
     "2.unknown.10", "2.toString.10", "2.constructor.10", "2.__proto__.10",
     "2.nd.10.toString", "2.nd.10.zz", "2.nd.10.gr.extra",
-    "2.nd.-1", "2.nd.01", "2.nd.1.5", "2.nd.51", "2.nd.999", "2.nd.NaN",
+    "2.nd.-1", "2.nd.01", "2.nd.1.5", "2.nd.21", "2.nd.51", "2.nd.999", "2.nd.NaN",
+    // v3-only dial codes rejected on v2 hashes
+    "2.nd.10!hz0", "2.nd.10!ft0", "2.nd.10!fp0", "2.nd.10!ai0", "2.nd.10!as0.fp0",
     "#sim=2.nd.10", "sim=2.nd.10", "2.nd.10&lens=pop", "2.nd.10 ", " 2.nd.10", "2.nd.10?x=1",
     // Wrong packed lengths per version
     `2.c.${validPacked9}.10`,
+    `2.c.${validPacked11}.10`,
     `2.nd.10~4.${validPacked9}`,
+    `2.nd.10~4.${validPacked11}`,
     `2.c.${validPacked10}`,
     `2.c.${validPacked10}.10.gr.extra`,
     // Out-of-bounds civic / slider digits in packed10
@@ -692,7 +743,7 @@ test("Corrupt, malformed, and 400-case fuzz inputs strictly return null (never t
         : baseValid.slice(0, pos) + baseValid.slice(pos + 1);
     const res = decodeSimHash(mutated);
     if (res !== null) {
-      assert.ok(res.version === 1 || res.version === 2);
+      assert.ok(res.version === 1 || res.version === 2 || res.version === 3);
       assert.ok(Array.isArray(res.schedule) && res.schedule.length >= 1);
       assert.ok(typeof res.rules === "object" && res.rules !== null);
     }

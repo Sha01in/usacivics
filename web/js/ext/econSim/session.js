@@ -1,13 +1,16 @@
-// Simulation session controller: lazy baseline loading, deterministic v0.2 engine &
-// cumulative zero-sum migration lifecycle, custom Model Book rules, lazy 4-pillar Shapley,
-// Advisor Council reactions, City View / Place Card / Map Cues integration, zero-jank
-// Swipe-Divider Split View, frame-safe autoplay, and `#sim=` v2/v1 replay.
+// Simulation session controller: lazy baseline loading, deterministic v0.5 engine &
+// cumulative zero-sum migration lifecycle, State-by-State Federalism, External Macro Shocks,
+// Threshold Crisis Events, custom Model Book rules, lazy 4-pillar Shapley, Advisor Council
+// headline reports, City View / Place Card / AK+HI Inset / Map Cues integration, zero-jank
+// Swipe-Divider Split View (including Uniform B-side), frame-safe autoplay, and `#sim=` v3/v2/v1 replay.
 
 import { buildBaseline } from "../../sim/baseline.js";
 import { run } from "../../sim/engine.js";
 import { buildModelBook } from "../../sim/book.js";
 import {
-  PARAMS_V2,
+  PARAMS_V3,
+  PRESETS_V2_FROZEN,
+  FEDERALISM_SCENARIOS,
   withOverrides,
   formatRulesSig,
   parseRulesSig,
@@ -19,15 +22,26 @@ import {
   policyAtTurn,
   clonePolicy,
   policiesEqual,
+  normalizeStateOverrides,
+  stateOverridesEqual,
+  detectFederalismScenario,
   PRESETS,
   DEFAULT_HORIZON,
   MAX_HORIZON,
 } from "../../sim/presets.js";
-import { encodeSimHash, decodeSimHash } from "../../sim/codec.js";
+import {
+  encodeSimHash,
+  decodeSimHash,
+  formatFedSig,
+  formatShockSig,
+  MAX_FED_GROUPS,
+} from "../../sim/codec.js";
+import { normalizeShock } from "../../sim/shocks.js";
+import { evaluateTrajectoryEvents, eventsUpTo } from "../../sim/events.js";
 import { projectTurn, projectTrajectory } from "../../sim/regional.js";
 import { computeShapleyAttribution } from "../../sim/shapley.js";
-import { buildCouncilLines } from "../../sim/council.js";
-import { BASELINE_YEAR, MODEL_VERSION } from "../../sim/types.js";
+import { buildHeadlineReport } from "../../sim/council.js";
+import { BASELINE_YEAR, MODEL_VERSION, STATE_ABBRS } from "../../sim/types.js";
 import { esc } from "../../format.js";
 import { createSimView } from "./projection.js";
 import { createSimHud } from "./hud.js";
@@ -36,16 +50,24 @@ import { SIM_LENS_IDS, buildSimLens } from "./lenses.js";
 import { registerShortageOverlay } from "./overlays.js";
 import { registerSimShareDecorator } from "./shareCard.js";
 import { installPlaceCard } from "./placeCard.js";
+import { installAkHiInset } from "./akhiInset.js";
 import { registerMapCues } from "./mapCues.js";
 import { createSplitView } from "./splitView.js";
 
 const PLAY_INTERVAL_MS = 380;
+const STATE_ABBR_SET = new Set(STATE_ABBRS);
+const EMPTY_EVENT_LOG = Object.freeze({
+  all: Object.freeze([]),
+  byTurn: Object.freeze([]),
+  activeByTurn: Object.freeze([]),
+});
 
 const METRIC_TO_LENS_ID = Object.freeze({
   prosperity: "sim-prosperity",
   shortage: "sim-shortage",
   trade_exposure: "sim-trade-exposure",
   growth: "sim-growth",
+  migration: "sim-migration",
 });
 
 const LENS_ID_TO_METRIC = Object.freeze({
@@ -54,10 +76,12 @@ const LENS_ID_TO_METRIC = Object.freeze({
   "sim-trade-exposure": "trade_exposure",
   "sim-trade_exposure": "trade_exposure",
   "sim-growth": "growth",
+  "sim-migration": "migration",
   prosperity: "prosperity",
   shortage: "shortage",
   trade_exposure: "trade_exposure",
   growth: "growth",
+  migration: "migration",
 });
 
 function toMetric(lensIdOrMetric) {
@@ -74,15 +98,36 @@ function toLensId(lensIdOrMetric) {
 }
 
 function presetLabelFor(presetId) {
+  if (presetId === "uniform") return "Uniform";
   if (presetId && PRESETS[presetId]) return PRESETS[presetId].label;
   if (presetId === "custom") return "Custom Policy";
   return PRESETS.status_quo.label;
 }
 
 function presetShortFor(presetId) {
+  if (presetId === "uniform") return "Uniform";
   if (presetId && PRESETS[presetId]) return PRESETS[presetId].short || PRESETS[presetId].label;
   if (presetId === "custom") return "Custom";
   return PRESETS.status_quo.short || PRESETS.status_quo.label;
+}
+
+function composeRegimeLabel(pId, scenarioId, count, { short = false } = {}) {
+  const baseLabel = short ? presetShortFor(pId) : presetLabelFor(pId);
+  if (!(count > 0)) return baseLabel;
+  const sc = scenarioId && Object.hasOwn(FEDERALISM_SCENARIOS, scenarioId)
+    ? FEDERALISM_SCENARIOS[scenarioId]
+    : null;
+  if (sc) {
+    const fedName = short ? (sc.short || sc.label) : sc.label;
+    return pId === "status_quo" ? fedName : `${baseLabel} + ${fedName}`;
+  }
+  const suffix = short ? `(${count}st)` : `(${count} ${count === 1 ? "state" : "states"})`;
+  return `${baseLabel} ${suffix}`;
+}
+
+function countFedGroups(overridesObj) {
+  const sig = formatFedSig(overridesObj);
+  return sig ? sig.split("_").length : 0;
 }
 
 async function fetchMacroBaseline(app) {
@@ -136,12 +181,22 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
 
   // Custom Model Book rules & provenance
   let overrides = {};
-  let activeParams = PARAMS_V2;
+  let activeParams = PARAMS_V3;
   let rulesSig = "";
   let rulesCount = 0;
   let isV1Legacy = false;
+  let isV2Legacy = false;
 
-  // Lazy Shapley cache: { key, result } keyed by scheduleSig|rulesSig|horizon
+  // v0.5 External Macro Shock, State-by-State Federalism, & Threshold Crisis Events
+  let shock = normalizeShock(null);
+  let shockSig = "";
+  let stateOverrides = {};
+  let fedSig = "";
+  let stateOverrideCount = 0;
+  let federalismScenarioId = "none";
+  let eventLog = EMPTY_EVENT_LOG;
+
+  // Lazy Shapley cache: { key, result } keyed by scheduleSig|rulesSig|fedSig|shockSig|horizon
   let shapleyCache = null;
 
   // Split View (Regime B) state
@@ -151,6 +206,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   let compareLabel = null;
   let compareTrajectory = null;
   let compareRegionalTurns = null;
+  let compareEventLog = EMPTY_EVENT_LOG;
   let compareView = null;
   let lastDistinctPresetId = null;
   let lastDistinctSchedule = null;
@@ -168,6 +224,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   let cleanupOverlay = null;
   let cleanupMapCues = null;
   let cleanupPlaceCard = null;
+  let cleanupAkHiInset = null;
   let cleanupShare = null;
   let hud = null;
   let civics = null;
@@ -249,21 +306,50 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     const clean = {};
     if (nextOverrides && typeof nextOverrides === "object") {
       for (const [k, v] of Object.entries(nextOverrides)) {
-        if (typeof v === "number" && Number.isFinite(v) && Object.hasOwn(PARAMS_V2, k)) {
-          if (Math.abs(v - PARAMS_V2[k].value) > 1e-12) clean[k] = v;
+        if (typeof v === "number" && Number.isFinite(v) && Object.hasOwn(PARAMS_V3, k)) {
+          if (Math.abs(v - PARAMS_V3[k].value) > 1e-12) clean[k] = v;
         }
       }
     }
     // Derive active overrides strictly from the canonical rulesSig round-trip so off-grid
-    // or non-dial floats can never run silently without appearing in `#sim=2.…!rules`.
+    // or non-dial floats can never run silently without appearing in `#sim=3.…!rules`.
     rulesSig = formatRulesSig(clean);
     const snapped = rulesSig ? (parseRulesSig(rulesSig) || {}) : {};
     overrides = { ...snapped };
-    activeParams = withOverrides(overrides, PARAMS_V2);
+    activeParams = withOverrides(overrides, PARAMS_V3);
     rulesCount = Object.keys(overrides).length;
     cachedBook = null;
     cachedBookParams = null;
     shapleyCache = null;
+  }
+
+  function setShockState(nextShock) {
+    shock = normalizeShock(nextShock);
+    shockSig = formatShockSig(shock);
+    shapleyCache = null;
+  }
+
+  function setStateOverridesState(nextOverrides) {
+    stateOverrides = normalizeStateOverrides(nextOverrides);
+    fedSig = formatFedSig(stateOverrides);
+    stateOverrideCount = Object.keys(stateOverrides).length;
+    federalismScenarioId = detectFederalismScenario(stateOverrides);
+    shapleyCache = null;
+  }
+
+  function clearLegacyReplay() {
+    if (!isV1Legacy && !isV2Legacy) return;
+    isV1Legacy = false;
+    isV2Legacy = false;
+    presetId = detectPresetId(schedule);
+  }
+
+  function checkFedGroupCap(candidateOverrides) {
+    if (countFedGroups(candidateOverrides) > MAX_FED_GROUPS) {
+      app?.ui?.toast?.(`Up to ${MAX_FED_GROUPS} distinct state policy packages can be encoded in a shareable link.`);
+      return false;
+    }
+    return true;
   }
 
   function getBookData(paramsArg) {
@@ -313,6 +399,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       trajectory,
       turnState,
       sqTurnState,
+      sqNoShockTurn: trajectory?.sqNoShockTurns?.[turn] ?? sqTurnState,
       national: turnState,
       sqNational: sqTurnState,
       regional,
@@ -325,7 +412,17 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       params: activeParams,
       rulesSig,
       rulesCount,
+      shock,
+      shockSig,
+      stateOverrides: { ...stateOverrides },
+      stateOverrideCount,
+      fedSig,
+      federalismScenarioId,
+      events: eventsUpTo(eventLog, turn),
+      eventLog,
+      activeEvents: eventLog.activeByTurn?.[turn] || [],
       isV1Legacy,
+      isV2Legacy,
       modelVersion: MODEL_VERSION,
       councilLines,
       splitOpen: Boolean(compareOpen && splitView?.isOpen?.()),
@@ -365,7 +462,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
 
   function scheduleCacheKey() {
     const baseSig = encodeSimHash({ presetId, schedule, turn: 0, lens: "prosperity" });
-    return `${baseSig}|${rulesSig}|${horizon}`;
+    return `${baseSig}|${rulesSig}|${fedSig}|${shockSig}|${horizon}`;
   }
 
   function requestShapley(metric, ctx) {
@@ -375,6 +472,8 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       const result = computeShapleyAttribution(baseline, schedule, {
         horizon,
         params: activeParams,
+        shock,
+        stateOverrides,
         trajectory,
       });
       shapleyCache = { key, result };
@@ -397,6 +496,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         onPlayToggle: () => togglePlay(),
         onReset: () => reset(),
         onOpenCivics: () => openCivicsModal("civics"),
+        onOpenStatesTab: () => openCivicsModal("states"),
         onOpenBook: () => openCivicsModal("book"),
         onLensChange: (metricOrId) => setLensId(metricOrId),
         onToggleSplit: () => toggleSplitView(),
@@ -411,16 +511,40 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         onShare: () => openShare(),
         onClose: () => close(),
         onSelectCity: (item) => selectCity(item),
+        onSelectState: (item) => selectState(item),
       });
     }
     if (!civics) {
       civics = createCivicsModal({
+        shock,
+        stateOverrides: { ...stateOverrides },
         getBookData: (paramsArg) => getBookData(paramsArg),
         onApply: (policy, meta) => {
+          let shockChanged = false;
+          if (meta?.shock !== undefined) {
+            const nextShock = normalizeShock(meta.shock);
+            if (nextShock.id !== shock.id || nextShock.onset !== shock.onset) {
+              setShockState(nextShock);
+              civics?.setShock?.(shock);
+              shockChanged = true;
+            }
+          }
+          if (meta?.stateOverrides !== undefined && !stateOverridesEqual(meta.stateOverrides, stateOverrides)) {
+            if (checkFedGroupCap(meta.stateOverrides)) {
+              setStateOverridesState(meta.stateOverrides);
+              civics?.setStateOverrides?.(stateOverrides);
+              if (stateOverrideCount === 0 && compareOpen && comparePresetId === "uniform") {
+                closeSplitView({ skipPublish: true });
+              }
+            } else {
+              civics?.setStateOverrides?.(stateOverrides);
+            }
+          }
           applyPolicy(policy, {
             mode: meta?.mode === "enact" ? "enact" : "restart",
             presetId: meta?.presetId,
             resetTurn: meta?.resetTurn === true,
+            forceCompareRecompute: shockChanged,
           });
         },
         onCompare: (policy, meta) => {
@@ -431,6 +555,18 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         },
         onResetRules: () => {
           resetRules();
+        },
+        onChangeShock: (nextShock) => {
+          setShock(nextShock);
+        },
+        onSetStateOverride: (abbr, pkg) => {
+          setStateOverride(abbr, pkg);
+        },
+        onApplyFederalismScenario: (scenarioId, customOverrides) => {
+          applyFederalismScenario(scenarioId, customOverrides);
+        },
+        onClearStateOverrides: () => {
+          clearStateOverrides();
         },
       });
     }
@@ -484,12 +620,15 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     const baselineDeficitGdp = trajectory?.sqTurns?.[0]?.deficitGdp ?? trajectory?.turns?.[0]?.deficitGdp;
     civics.open({
       tab,
+      initialTab: tab,
       policy: editablePolicy(),
       turn,
       year,
       baselineDeficitGdp,
       overrides: { ...overrides },
       params: activeParams,
+      shock,
+      stateOverrides: { ...stateOverrides },
     });
   }
 
@@ -512,10 +651,21 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   }
 
   function recomputeTrajectory() {
-    trajectory = run(baseline, schedule, { horizon, presetId, params: activeParams });
+    trajectory = run(baseline, schedule, {
+      horizon,
+      presetId,
+      params: activeParams,
+      shock,
+      stateOverrides,
+    });
     regionalTurns = baseline?.regional
-      ? projectTrajectory(baseline, trajectory, { params: activeParams }).turns
+      ? projectTrajectory(baseline, trajectory, {
+        params: activeParams,
+        stateOverrides,
+      }).turns
       : null;
+    eventLog = evaluateTrajectoryEvents(trajectory.turns, regionalTurns, activeParams);
+    trajectory.events = eventLog;
     shapleyCache = null;
   }
 
@@ -523,23 +673,44 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     if (!compareOpen || !baseline) {
       compareTrajectory = null;
       compareRegionalTurns = null;
+      compareEventLog = EMPTY_EVENT_LOG;
       compareView = null;
       return;
     }
-    const schedB = compareSchedule || makeSchedule(comparePresetId || "status_quo");
-    const pidB = comparePresetId || detectPresetId(schedB);
-    compareTrajectory = run(baseline, schedB, { horizon, presetId: pidB, params: activeParams });
+    const isUniform = comparePresetId === "uniform";
+    const schedB = isUniform
+      ? schedule
+      : (compareSchedule || makeSchedule(comparePresetId || "status_quo"));
+    const pidB = isUniform ? "uniform" : (comparePresetId || detectPresetId(schedB));
+    compareTrajectory = run(baseline, schedB, {
+      horizon,
+      presetId: isUniform ? presetId : pidB,
+      params: activeParams,
+      shock,
+      stateOverrides: {},
+    });
     compareRegionalTurns = baseline?.regional
-      ? projectTrajectory(baseline, compareTrajectory, { params: activeParams }).turns
+      ? projectTrajectory(baseline, compareTrajectory, {
+        params: activeParams,
+        stateOverrides: {},
+      }).turns
       : null;
+    compareEventLog = evaluateTrajectoryEvents(compareTrajectory.turns, compareRegionalTurns, activeParams);
+    compareTrajectory.events = compareEventLog;
   }
 
   function publish({ skipHashSync = false } = {}) {
     if (!isOpen || !baseline || !trajectory) return null;
     const turnState = trajectory.turns[turn];
     const sqTurnState = trajectory.sqTurns[turn] || turnState;
-    regional = regionalTurns?.[turn] ?? projectTurn(baseline, turnState, sqTurnState, { params: activeParams });
+    const sqNoShockTurn = trajectory.sqNoShockTurns?.[turn] ?? sqTurnState;
+    regional = regionalTurns?.[turn]
+      ?? projectTurn(baseline, turnState, sqTurnState, { params: activeParams, stateOverrides });
     rev += 1;
+
+    const turnEvents = eventLog.byTurn?.[turn] || [];
+    const eventsSoFar = eventsUpTo(eventLog, turn);
+    const activeEvents = eventLog.activeByTurn?.[turn] || [];
 
     const presetLabel = presetLabelFor(presetId);
     const simView = createSimView({
@@ -555,7 +726,16 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       baseline,
       rulesSig,
       rulesCount,
+      fedSig,
+      shockSig,
+      shock,
+      stateOverrides,
+      stateOverrideCount,
+      federalismScenarioId,
+      events: eventsSoFar,
+      activeEvents,
       isV1Legacy,
+      isV2Legacy,
       modelVersion: MODEL_VERSION,
       params: activeParams,
     });
@@ -576,10 +756,13 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         const turnStateB = compareTrajectory.turns[turn];
         const sqTurnStateB = compareTrajectory.sqTurns[turn] || turnStateB;
         const regionalB = compareRegionalTurns?.[turn]
-          ?? projectTurn(baseline, turnStateB, sqTurnStateB, { params: activeParams });
+          ?? projectTurn(baseline, turnStateB, sqTurnStateB, { params: activeParams, stateOverrides: {} });
         const pidB = comparePresetId || "status_quo";
         const labelB = compareLabel || presetLabelFor(pidB);
         activeCompareLabel = labelB;
+        const splitLabelA = stateOverrideCount > 0
+          ? composeRegimeLabel(presetId, federalismScenarioId, stateOverrideCount, { short: true })
+          : presetLabel;
         simViewB = createSimView({
           rev,
           turn,
@@ -593,7 +776,16 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
           baseline,
           rulesSig,
           rulesCount,
+          fedSig: "",
+          shockSig,
+          shock,
+          stateOverrides: {},
+          stateOverrideCount: 0,
+          federalismScenarioId: "none",
+          events: eventsUpTo(compareEventLog, turn),
+          activeEvents: compareEventLog.activeByTurn?.[turn] || [],
           isV1Legacy,
+          isV2Legacy,
           modelVersion: MODEL_VERSION,
           params: activeParams,
         });
@@ -605,13 +797,23 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
           national: turnStateB,
           sqNational: sqTurnStateB,
           simView: simViewB,
+          shockId: shock.id,
+          shock,
           modelVersion: MODEL_VERSION,
           rulesCount,
         });
+        const splitPayload = {
+          simViewB,
+          lensB,
+          labelA: splitLabelA,
+          labelB,
+          presetIdB: pidB,
+          hasOverrides: stateOverrideCount > 0,
+        };
         if (!splitView.isOpen()) {
-          splitView.open({ simViewB, lensB, labelA: presetLabel, labelB, presetIdB: pidB });
+          splitView.open(splitPayload);
         } else {
-          splitView.update({ simViewB, lensB, labelA: presetLabel, labelB, presetIdB: pidB });
+          splitView.update(splitPayload);
         }
       }
     } else {
@@ -620,15 +822,19 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     }
     compareView = simViewB;
 
+    const composedDisplayLabel = composeRegimeLabel(presetId, federalismScenarioId, stateOverrideCount);
+    const composedShortLabel = composeRegimeLabel(presetId, federalismScenarioId, stateOverrideCount, { short: true });
     const simLens = buildSimLens(lensId, baseline, regional, rev, {
       turn,
       year: turnState.year,
       presetId,
-      presetLabel,
+      presetLabel: composedDisplayLabel,
       compareLabel: activeCompareLabel,
       national: turnState,
       sqNational: sqTurnState,
       simView,
+      shockId: shock.id,
+      shock,
       modelVersion: MODEL_VERSION,
       rulesCount,
     });
@@ -637,17 +843,23 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     app?.invalidate?.();
     app?.emit?.("sim", simView);
 
-    councilLines = buildCouncilLines(turnState, sqTurnState, regional);
+    councilLines = buildHeadlineReport(turnState, sqTurnState, regional, turnEvents, {
+      shock,
+      stateOverrides,
+    });
 
     const splitActive = Boolean(compareOpen && splitView?.isOpen?.());
-    const isStatusQuo = schedule.every((e) => policiesEqual(e.policy, PRESETS.status_quo.policy));
+    const isStatusQuo = stateOverrideCount === 0
+      && schedule.every((e) => policiesEqual(e.policy, PRESETS.status_quo.policy));
     hud?.update({
       trajectory,
       turn,
       turnState,
       sqTurnState,
+      sqNoShockTurn,
       regional,
       presetId,
+      displayLabel: composedDisplayLabel,
       activeLens: activeMetric,
       playing,
       councilLines,
@@ -655,13 +867,27 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       splitOpen: splitActive,
       rulesCount,
       rulesSig,
+      fedSig,
+      shockSig,
+      shock,
+      stateOverrides: { ...stateOverrides },
+      stateOverrideCount,
+      federalismScenarioId,
+      events: eventLog,
+      activeEvents,
+      simView,
+      params: activeParams,
       isV1Legacy,
+      isV2Legacy,
       isStatusQuo,
+      onOpenStatesTab: () => openCivicsModal("states"),
+      onOpenBook: () => openCivicsModal("book"),
+      onRequestShapley: (metric, ctx) => requestShapley(metric, ctx),
     });
 
     const topLabel = splitActive
-      ? `${presetShortFor(presetId)} vs ${compareLabel || presetShortFor(comparePresetId)}`
-      : presetLabel;
+      ? `${composedShortLabel} vs ${compareLabel || presetShortFor(comparePresetId)}`
+      : composedDisplayLabel;
     updateTopbarTurn(turnState.year, topLabel);
 
     if (!skipHashSync) syncHash();
@@ -737,6 +963,13 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     if (comparePresetId === "status_quo" && (activeMetric === "prosperity" || activeMetric === "shortage")) {
       activeMetric = "growth";
       hud?.setLens?.(activeMetric);
+      return;
+    }
+    // When B is Uniform and national policy is Status Quo, B has 0.0% Prosperity vs SQ everywhere.
+    // Upgrade Prosperity -> Growth while strictly preserving Migration, Shortage, and Growth.
+    if (comparePresetId === "uniform" && presetId === "status_quo" && activeMetric === "prosperity") {
+      activeMetric = "growth";
+      hud?.setLens?.(activeMetric);
     }
   }
 
@@ -748,8 +981,14 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     let resolvedId = null;
     let resolvedSchedule = null;
     let resolvedLabel = null;
+    const requestedUniform = presetIdB === "uniform" || presetIdB === "u";
 
-    if (scheduleB) {
+    if (requestedUniform) {
+      if (stateOverrideCount === 0) return false;
+      resolvedId = "uniform";
+      resolvedSchedule = null;
+      resolvedLabel = labelB || "Uniform";
+    } else if (scheduleB) {
       resolvedSchedule = makeSchedule(scheduleB);
       resolvedId = presetIdB || detectPresetId(resolvedSchedule);
       resolvedLabel = labelB || presetLabelFor(resolvedId);
@@ -757,6 +996,10 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       resolvedId = presetIdB;
       resolvedSchedule = makeSchedule(presetIdB);
       resolvedLabel = labelB || presetLabelFor(presetIdB);
+    } else if (stateOverrideCount > 0) {
+      resolvedId = "uniform";
+      resolvedSchedule = null;
+      resolvedLabel = labelB || "Uniform";
     } else if (lastDistinctSchedule && lastDistinctPresetId !== presetId) {
       resolvedId = lastDistinctPresetId || detectPresetId(lastDistinctSchedule);
       resolvedSchedule = makeSchedule(lastDistinctSchedule);
@@ -767,6 +1010,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       resolvedLabel = presetLabelFor("status_quo");
     }
 
+    clearLegacyReplay();
     compareOpen = true;
     comparePresetId = resolvedId;
     compareSchedule = resolvedSchedule;
@@ -780,8 +1024,21 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
 
   function setComparePreset(presetIdB) {
     if (!isOpen || !baseline) return false;
+    if (presetIdB === "uniform" || presetIdB === "u") {
+      if (stateOverrideCount === 0) return false;
+      if (!compareOpen) return openSplitView("uniform");
+      clearLegacyReplay();
+      comparePresetId = "uniform";
+      compareSchedule = null;
+      compareLabel = "Uniform";
+      applySplitLensGuard();
+      recomputeCompareTrajectory();
+      publish();
+      return true;
+    }
     if (!presetIdB || !PRESETS[presetIdB]) return false;
     if (!compareOpen) return openSplitView(presetIdB);
+    clearLegacyReplay();
     comparePresetId = presetIdB;
     compareSchedule = makeSchedule(presetIdB);
     compareLabel = presetLabelFor(presetIdB);
@@ -799,6 +1056,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     compareLabel = null;
     compareTrajectory = null;
     compareRegionalTurns = null;
+    compareEventLog = EMPTY_EVENT_LOG;
     compareView = null;
 
     if (!fromController && splitView?.isOpen?.()) {
@@ -828,6 +1086,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     civics?.setParams?.(activeParams);
     if (!isOpen || !baseline) return null;
     stopPlay();
+    clearLegacyReplay();
     recomputeTrajectory();
     if (compareOpen) recomputeCompareTrajectory();
     return publish();
@@ -837,11 +1096,80 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     return applyRules({});
   }
 
+  function setShock(nextShock, { skipPublish = false } = {}) {
+    setShockState(nextShock);
+    civics?.setShock?.(shock);
+    if (!isOpen || !baseline) return null;
+    stopPlay();
+    clearLegacyReplay();
+    recomputeTrajectory();
+    if (compareOpen) recomputeCompareTrajectory();
+    return skipPublish ? null : publish();
+  }
+
+  function setStateOverride(abbr, pkg, { skipPublish = false } = {}) {
+    if (typeof abbr !== "string" || !STATE_ABBR_SET.has(abbr)) return null;
+    const next = { ...stateOverrides };
+    if (pkg == null) {
+      delete next[abbr];
+    } else {
+      next[abbr] = pkg;
+    }
+    if (!checkFedGroupCap(next)) {
+      civics?.setStateOverrides?.(stateOverrides);
+      return null;
+    }
+    setStateOverridesState(next);
+    civics?.setStateOverrides?.(stateOverrides);
+    if (stateOverrideCount === 0 && compareOpen && comparePresetId === "uniform") {
+      closeSplitView({ skipPublish: true });
+    }
+    if (!isOpen || !baseline) return null;
+    stopPlay();
+    clearLegacyReplay();
+    recomputeTrajectory();
+    return skipPublish ? null : publish();
+  }
+
+  function applyFederalismScenario(scenarioId, customOverrides = null, { skipPublish = false } = {}) {
+    let targetOverrides = null;
+    if (scenarioId === "none" || scenarioId == null || scenarioId === "") {
+      targetOverrides = {};
+    } else if (Object.hasOwn(FEDERALISM_SCENARIOS, scenarioId)) {
+      targetOverrides = FEDERALISM_SCENARIOS[scenarioId].overrides;
+    } else if (customOverrides && typeof customOverrides === "object") {
+      targetOverrides = customOverrides;
+    } else {
+      return null;
+    }
+    if (!checkFedGroupCap(targetOverrides)) {
+      civics?.setStateOverrides?.(stateOverrides);
+      return null;
+    }
+    setStateOverridesState(targetOverrides);
+    civics?.setStateOverrides?.(stateOverrides);
+    if (stateOverrideCount === 0 && compareOpen && comparePresetId === "uniform") {
+      closeSplitView({ skipPublish: true });
+    }
+    if (!isOpen || !baseline) return null;
+    stopPlay();
+    clearLegacyReplay();
+    recomputeTrajectory();
+    return skipPublish ? null : publish();
+  }
+
+  function clearStateOverrides(opts = {}) {
+    return applyFederalismScenario("none", null, opts);
+  }
+
   function hydrateDecoded(decoded) {
     isV1Legacy = Boolean(decoded.isV1Legacy);
+    isV2Legacy = Boolean(decoded.isV2Legacy);
     setRulesState(decoded.rules || {});
+    setShockState(decoded.shock || null);
+    setStateOverridesState(decoded.stateOverrides || {});
     schedule = makeSchedule(decoded.schedule);
-    if (isV1Legacy && decoded.presetId && PRESETS[decoded.presetId]) {
+    if ((isV1Legacy || isV2Legacy) && decoded.presetId && PRESETS[decoded.presetId]) {
       presetId = decoded.presetId;
     } else {
       presetId = decoded.presetId && PRESETS[decoded.presetId] && detectPresetId(schedule) === decoded.presetId
@@ -852,12 +1180,25 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     horizon = turn > DEFAULT_HORIZON ? MAX_HORIZON : DEFAULT_HORIZON;
     activeMetric = toMetric(decoded.lens) || "prosperity";
 
-    if (decoded.comparePreset && PRESETS[decoded.comparePreset] && !isCityMode()) {
+    if (decoded.comparePreset === "uniform" && stateOverrideCount > 0 && !isCityMode()) {
       compareOpen = true;
-      comparePresetId = decoded.comparePreset;
-      compareSchedule = makeSchedule(decoded.comparePreset);
-      compareLabel = presetLabelFor(decoded.comparePreset);
-      if (activeMetric === "trade_exposure") activeMetric = "growth";
+      comparePresetId = "uniform";
+      compareSchedule = null;
+      compareLabel = "Uniform";
+      applySplitLensGuard();
+    } else if (decoded.comparePreset && PRESETS[decoded.comparePreset] && !isCityMode()) {
+      compareOpen = true;
+      if (isV2Legacy && Object.hasOwn(PRESETS_V2_FROZEN, decoded.comparePreset)) {
+        const frozenB = PRESETS_V2_FROZEN[decoded.comparePreset];
+        compareSchedule = makeSchedule(frozenB);
+        comparePresetId = detectPresetId(compareSchedule);
+        compareLabel = `${presetLabelFor(decoded.comparePreset)} (v0.2)`;
+      } else {
+        comparePresetId = decoded.comparePreset;
+        compareSchedule = makeSchedule(decoded.comparePreset);
+        compareLabel = presetLabelFor(decoded.comparePreset);
+      }
+      applySplitLensGuard();
     } else {
       compareOpen = false;
       comparePresetId = null;
@@ -865,6 +1206,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       compareLabel = null;
       compareTrajectory = null;
       compareRegionalTurns = null;
+      compareEventLog = EMPTY_EVENT_LOG;
       compareView = null;
       if (splitView?.isOpen?.()) splitView.close({ silent: true });
     }
@@ -873,6 +1215,8 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     if (compareOpen) recomputeCompareTrajectory();
     civics?.setOverrides?.(overrides);
     civics?.setParams?.(activeParams);
+    civics?.setShock?.(shock);
+    civics?.setStateOverrides?.(stateOverrides);
   }
 
   async function open({ initialHash, openCivics = false, presetId: initialPreset } = {}) {
@@ -889,10 +1233,17 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         hydrateDecoded(decoded);
         skipHashSync = true;
       } else {
-        app?.ui?.toast?.("Simulation link could not be decoded — showing 2025 baseline.");
+        app?.ui?.toast?.(
+          trajectory
+            ? "Invalid simulation link — keeping current session."
+            : "Invalid simulation link — showing 2025 baseline.",
+        );
         if (!trajectory) {
           isV1Legacy = false;
+          isV2Legacy = false;
           setRulesState({});
+          setShockState(null);
+          setStateOverridesState({});
           schedule = makeSchedule("status_quo");
           presetId = "status_quo";
           turn = 0;
@@ -905,6 +1256,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     } else if (initialPreset && PRESETS[initialPreset]) {
       stopPlay();
       isV1Legacy = false;
+      isV2Legacy = false;
       schedule = makeSchedule(initialPreset);
       presetId = initialPreset;
       turn = 0;
@@ -913,7 +1265,10 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       if (compareOpen) recomputeCompareTrajectory();
     } else if (!trajectory) {
       isV1Legacy = false;
+      isV2Legacy = false;
       setRulesState({});
+      setShockState(null);
+      setStateOverridesState({});
       schedule = makeSchedule("status_quo");
       presetId = "status_quo";
       turn = 0;
@@ -940,7 +1295,11 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         mountUi();
         cleanupOverlay = registerShortageOverlay(app);
         cleanupMapCues = typeof app?.registerStaticLayer === "function" ? registerMapCues(app) : null;
-        cleanupPlaceCard = installPlaceCard(app);
+        cleanupPlaceCard = installPlaceCard(app, {
+          onSetStateOverride: (abbr, pkg) => setStateOverride(abbr, pkg),
+          onOpenStatesTab: () => openCivicsModal("states"),
+        });
+        cleanupAkHiInset = installAkHiInset(app);
         cleanupShare = registerSimShareDecorator(app, getStateSnapshot);
         if (app?.state) app.state.simPlaying = false;
         isOpen = true;
@@ -986,7 +1345,10 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     return currentTurnState();
   }
 
-  function applyPolicy(policy, { mode = "restart", presetId: hintPresetId, resetTurn = false, skipPublish = false } = {}) {
+  function applyPolicy(
+    policy,
+    { mode = "restart", presetId: hintPresetId, resetTurn = false, skipPublish = false, forceCompareRecompute = false } = {},
+  ) {
     if (!isOpen || !baseline) return null;
     stopPlay();
     const prevPresetId = presetId;
@@ -1014,9 +1376,14 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     if (prevPresetId !== presetId || !policiesEqual(policyAtTurn(prevSchedule, 0), policyAtTurn(schedule, 0))) {
       rememberPreviousRegime(prevPresetId, prevSchedule);
     }
-    isV1Legacy = false;
+    clearLegacyReplay();
     recomputeTrajectory();
-    if (compareOpen && compareTrajectory && compareTrajectory.turns.length <= horizon) {
+    if (compareOpen && (
+      comparePresetId === "uniform"
+      || forceCompareRecompute
+      || !compareTrajectory
+      || compareTrajectory.turns.length <= horizon
+    )) {
       recomputeCompareTrajectory();
     }
     return skipPublish ? null : publish();
@@ -1027,6 +1394,23 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     if (isCityMode()) {
       app?.ui?.toast?.("Close City View to compare regimes in Split View.");
       return null;
+    }
+    let shockChanged = false;
+    if (meta?.shock !== undefined) {
+      const nextShock = normalizeShock(meta.shock);
+      if (nextShock.id !== shock.id || nextShock.onset !== shock.onset) {
+        setShockState(nextShock);
+        civics?.setShock?.(shock);
+        shockChanged = true;
+      }
+    }
+    if (meta?.stateOverrides !== undefined && !stateOverridesEqual(meta.stateOverrides, stateOverrides)) {
+      if (checkFedGroupCap(meta.stateOverrides)) {
+        setStateOverridesState(meta.stateOverrides);
+        civics?.setStateOverrides?.(stateOverrides);
+      } else {
+        civics?.setStateOverrides?.(stateOverrides);
+      }
     }
     const prevPresetId = presetId;
     const prevSchedule = makeSchedule(schedule);
@@ -1039,11 +1423,18 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       presetId: meta?.presetId,
       resetTurn: false,
       skipPublish: true,
+      forceCompareRecompute: shockChanged,
     });
 
-    const targetBId = sameAsCurrent ? "status_quo" : prevPresetId;
-    const targetBSchedule = sameAsCurrent ? makeSchedule("status_quo") : prevSchedule;
-    const targetBLabel = sameAsCurrent ? presetLabelFor("status_quo") : prevLabel;
+    const targetBId = sameAsCurrent
+      ? (stateOverrideCount > 0 ? "uniform" : "status_quo")
+      : prevPresetId;
+    const targetBSchedule = targetBId === "uniform"
+      ? null
+      : (sameAsCurrent ? makeSchedule("status_quo") : prevSchedule);
+    const targetBLabel = targetBId === "uniform"
+      ? "Uniform"
+      : (sameAsCurrent ? presetLabelFor("status_quo") : prevLabel);
     openSplitView(targetBId, { scheduleB: targetBSchedule, labelB: targetBLabel, skipPublish: true });
     return publish();
   }
@@ -1102,16 +1493,61 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     return false;
   }
 
+  function selectState(stateItem) {
+    if (stateItem == null) return false;
+    const statesList = app?.w?.raw?.states || app?.data?.states || null;
+    let ref = null;
+    if (typeof stateItem === "number" && Number.isInteger(stateItem)) {
+      ref = stateItem;
+    } else if (typeof stateItem === "string") {
+      if (Array.isArray(statesList)) {
+        const idx = statesList.findIndex(
+          (s) => s && (s.abbr === stateItem || s.fips === stateItem || s.name === stateItem),
+        );
+        ref = idx >= 0 ? idx : stateItem;
+      } else {
+        ref = stateItem;
+      }
+    } else if (typeof stateItem === "object") {
+      const fips = stateItem.fips != null ? String(stateItem.fips).padStart(2, "0") : null;
+      const abbr = typeof stateItem.abbr === "string" ? stateItem.abbr : null;
+      if (Array.isArray(statesList)) {
+        const idx = statesList.findIndex(
+          (s) => s && ((fips && String(s.fips ?? "").padStart(2, "0") === fips) || (abbr && s.abbr === abbr)),
+        );
+        if (idx >= 0) ref = idx;
+      }
+      if (ref == null) {
+        ref = Number.isInteger(stateItem.idx) && stateItem.idx >= 0
+          ? stateItem.idx
+          : (abbr || fips || stateItem.name || null);
+      }
+    }
+    if (ref == null) return false;
+    if (typeof app?.selectState === "function") {
+      app.selectState(ref, { fly: true });
+      return true;
+    }
+    return false;
+  }
+
   function getHashValue() {
     if (!isOpen) return null;
     const rawCmp = compareOpen ? (splitView?.getPresetB?.() ?? comparePresetId) : null;
-    const comparePreset = rawCmp && PRESETS[rawCmp] ? rawCmp : null;
+    let comparePreset = null;
+    if (rawCmp === "uniform" || rawCmp === "u") {
+      comparePreset = stateOverrideCount > 0 ? "uniform" : null;
+    } else if (rawCmp && PRESETS[rawCmp]) {
+      comparePreset = rawCmp;
+    }
     return encodeSimHash({
       presetId,
       schedule,
       turn,
       lens: activeMetric,
       rules: overrides,
+      shock,
+      stateOverrides,
       comparePreset,
     });
   }
@@ -1122,7 +1558,10 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       return false;
     }
     const decoded = decodeSimHash(String(raw));
-    if (!decoded) return false;
+    if (!decoded) {
+      app?.ui?.toast?.("Invalid simulation link — keeping current session.");
+      return false;
+    }
     if (!isOpen) {
       await open({ initialHash: String(raw) });
       return isOpen;
@@ -1148,6 +1587,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       cleanupOverlay != null ||
       cleanupMapCues != null ||
       cleanupPlaceCard != null ||
+      cleanupAkHiInset != null ||
       cleanupShare != null ||
       app?.state?.simView != null ||
       app?.state?.compare != null ||
@@ -1165,6 +1605,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       ["overlay", cleanupOverlay],
       ["mapCues", cleanupMapCues],
       ["placeCard", cleanupPlaceCard],
+      ["akHiInset", cleanupAkHiInset],
       ["share", cleanupShare],
     ]) {
       if (typeof fn === "function") {
@@ -1174,6 +1615,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     cleanupOverlay = null;
     cleanupMapCues = null;
     cleanupPlaceCard = null;
+    cleanupAkHiInset = null;
     cleanupShare = null;
 
     if (app?.state) {
@@ -1225,6 +1667,10 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     applyPreset,
     applyRules,
     resetRules,
+    setShock,
+    setStateOverride,
+    applyFederalismScenario,
+    clearStateOverrides,
     reset,
     openSplitView,
     closeSplitView,
@@ -1233,7 +1679,10 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     requestShapley,
     setLensId,
     selectCity,
+    selectState,
     openCivics: () => openCivicsModal("civics"),
+    openStates: () => openCivicsModal("states"),
+    openStatesTab: () => openCivicsModal("states"),
     openModelBook: () => openCivicsModal("book"),
     getHashValue,
     applyHashValue,
@@ -1250,7 +1699,17 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     get params() { return activeParams; },
     get rulesSig() { return rulesSig; },
     get rulesCount() { return rulesCount; },
+    get shock() { return shock; },
+    get shockSig() { return shockSig; },
+    get stateOverrides() { return { ...stateOverrides }; },
+    get stateOverrideCount() { return stateOverrideCount; },
+    get fedSig() { return fedSig; },
+    get federalismScenarioId() { return federalismScenarioId; },
+    get events() { return eventsUpTo(eventLog, turn); },
+    get eventLog() { return eventLog; },
+    get activeEvents() { return eventLog.activeByTurn?.[turn] || []; },
     get isV1Legacy() { return isV1Legacy; },
+    get isV2Legacy() { return isV2Legacy; },
     get isSplitOpen() { return Boolean(compareOpen && splitView?.isOpen?.()); },
     get splitOpen() { return Boolean(compareOpen && splitView?.isOpen?.()); },
     get comparePresetId() { return compareOpen ? comparePresetId : null; },

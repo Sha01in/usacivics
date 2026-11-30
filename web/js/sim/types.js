@@ -1,8 +1,8 @@
-// Frozen v0.2 simulation contracts, constants, JSDoc typedefs, and lightweight validators.
+// Frozen v0.5 simulation contracts, constants, JSDoc typedefs, and lightweight validators.
 // Pure DOM-free ES module (imports nothing outside web/js/sim/).
 
-export const SIM_VERSION = 2;
-export const MODEL_VERSION = "PARAMS_V2";
+export const SIM_VERSION = 3;
+export const MODEL_VERSION = "PARAMS_V3";
 export const BASELINE_YEAR = 2025;
 export const QUARTERS_PER_TURN = 4;
 export const DT = 0.25;
@@ -14,6 +14,24 @@ export const LABOUR_OPTIONS = Object.freeze([
   "rigid_mandates",
 ]);
 export const DEFAULT_LABOUR_CIVIC = "flexible_market";
+
+// 5th Civic column options (defaulting to "status_quo_zoning" when absent on v1/v2 replay links).
+export const HOUSING_OPTIONS = Object.freeze([
+  "by_right_abundance",
+  "status_quo_zoning",
+  "exclusionary_zoning",
+  "rent_freeze_alloc",
+]);
+export const DEFAULT_HOUSING_CIVIC = "status_quo_zoning";
+
+// Canonical default civic value for every registered civic column (used by validatePolicy, presets.js, codec.js).
+export const CIVIC_DEFAULTS = Object.freeze({
+  ownership: "private",
+  prices: "market",
+  money: "independent_fed",
+  labour: DEFAULT_LABOUR_CIVIC,
+  housing: DEFAULT_HOUSING_CIVIC,
+});
 
 // 4 mutually exclusive, collectively exhaustive Shapley policy attribution pillars.
 export const SHAPLEY_PILLARS = Object.freeze([
@@ -58,31 +76,79 @@ export const SIM_LENS_METRICS = Object.freeze([
   "shortage",
   "trade_exposure",
   "growth",
+  "migration",
 ]);
 export const SIM_LENS_CODES = Object.freeze({
   prosperity: "pr",
   shortage: "sh",
   trade_exposure: "tr",
   growth: "gr",
+  migration: "mg",
 });
 export const CODE_TO_SIM_LENS = Object.freeze({
   pr: "prosperity",
   sh: "shortage",
   tr: "trade_exposure",
   gr: "growth",
+  mg: "migration",
 });
 export const SIM_LENS_ID_TO_CODE = Object.freeze({
   "sim-prosperity": "pr",
   "sim-shortage": "sh",
   "sim-trade-exposure": "tr",
   "sim-growth": "gr",
+  "sim-migration": "mg",
 });
 export const CODE_TO_SIM_LENS_ID = Object.freeze({
   pr: "sim-prosperity",
   sh: "sim-shortage",
   tr: "sim-trade-exposure",
   gr: "sim-growth",
+  mg: "sim-migration",
 });
+
+// External Scenario Lab macro shocks (shared counterfactual world; URL codes omit "none").
+export const SHOCK_IDS = Object.freeze([
+  "none",
+  "energy_shock",
+  "ai_boom",
+  "credit_crunch",
+  "supply_chain",
+]);
+export const DEFAULT_SHOCK_ID = "none";
+export const DEFAULT_SHOCK_ONSET = 2;
+export const SHOCK_CODES = Object.freeze({
+  energy_shock: "en",
+  ai_boom: "ai",
+  credit_crunch: "cc",
+  supply_chain: "sc",
+});
+export const CODE_TO_SHOCK = Object.freeze({
+  en: "energy_shock",
+  ai: "ai_boom",
+  cc: "credit_crunch",
+  sc: "supply_chain",
+});
+
+// Deterministic threshold crisis / stress event IDs (evaluated via hysteresis state machine).
+export const EVENT_IDS = Object.freeze([
+  "bond_stress",
+  "acute_rationing",
+  "inflation_spiral",
+  "housing_crunch",
+  "state_fiscal_squeeze",
+]);
+
+// Frozen 49-entry canonical sorted postal list matching web/data/states.json (48 CONUS + DC).
+// Explicitly excludes off-map AK and HI, which are display-split read-only in v0.5.
+export const STATE_ABBRS = Object.freeze([
+  "AL", "AR", "AZ", "CA", "CO", "CT", "DC", "DE", "FL", "GA",
+  "IA", "ID", "IL", "IN", "KS", "KY", "LA", "MA", "MD", "ME",
+  "MI", "MN", "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ",
+  "NM", "NV", "NY", "OH", "OK", "OR", "PA", "RI", "SC", "SD",
+  "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY",
+]);
+export const OFFMAP_STATE_ABBRS = Object.freeze(["AK", "HI"]);
 
 export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
 
@@ -91,17 +157,22 @@ export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
  * @typedef {"market"|"targeted_caps"|"general_controls"} PricesCivic
  * @typedef {"independent_fed"|"accommodating_fed"|"treasury_directed"} MoneyCivic
  * @typedef {"flexible_market"|"collective_bargaining"|"rigid_mandates"} LabourCivic
+ * @typedef {"by_right_abundance"|"status_quo_zoning"|"exclusionary_zoning"|"rent_freeze_alloc"} HousingCivic
  * @typedef {"status_quo"|"free_market"|"nordic_model"|"tariff_wall"|"state_socialism"|"command_economy"} PresetId
  * @typedef {"sq"|"fm"|"nd"|"tw"|"ss"|"cm"} PresetCode
- * @typedef {"prosperity"|"shortage"|"trade_exposure"|"growth"} SimLensMetric
+ * @typedef {"prosperity"|"shortage"|"trade_exposure"|"growth"|"migration"} SimLensMetric
  * @typedef {"taxes"|"spending"|"civics"|"trade"} ShapleyPillar
  * @typedef {"economy"|"commerce"|"people"|"prosperity"|"knowledge"|"energy"} CouncilAdvisorId
+ * @typedef {"none"|"energy_shock"|"ai_boom"|"credit_crunch"|"supply_chain"} ShockId
+ * @typedef {"en"|"ai"|"cc"|"sc"} ShockCode
+ * @typedef {"bond_stress"|"acute_rationing"|"inflation_spiral"|"housing_crunch"|"state_fiscal_squeeze"} EventId
  *
  * @typedef {Object} PolicyPackage
  * @property {OwnershipCivic} ownership
  * @property {PricesCivic} prices
  * @property {MoneyCivic} money
  * @property {LabourCivic} [labour]    // v0.2 4th civic; defaults to "flexible_market" for v1 compatibility
+ * @property {HousingCivic} [housing]  // v0.5 5th civic; defaults to "status_quo_zoning" for v1/v2 compatibility
  * @property {number} labor_tax        // 0.10 .. 0.60 (step 0.01)
  * @property {number} corp_tax         // 0.05 .. 0.55 (step 0.01)
  * @property {number} consumption_tax  // 0.00 .. 0.30 (step 0.01)
@@ -110,6 +181,50 @@ export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
  * @property {number} tariff_rate      // 0.00 .. 0.60 (step 0.01)
  *
  * @typedef {Array<{ turn: number, policy: PolicyPackage }>} PolicySchedule
+ *
+ * @typedef {Object} StatePolicyOverride
+ * @property {number} [taxDelta]            // Relative combined state tax delta in [-0.06, +0.08], step 0.01, default 0
+ * @property {HousingCivic|null} [housing]  // State housing civic override (null = follow national)
+ * @property {LabourCivic|null} [labour]    // State labour civic override (null = follow national)
+ *
+ * @typedef {Object} ShockSpec
+ * @property {ShockId} id
+ * @property {number} onsetTurn             // Integer turn >= 1 when shock begins (0 when id === "none")
+ *
+ * @typedef {Object} ThresholdEvent
+ * @property {EventId} id
+ * @property {string} label
+ * @property {CouncilAdvisorId} advisorId
+ * @property {"active"|"resolved"} status
+ * @property {number} onsetTurn
+ * @property {number} onsetYear
+ * @property {number|null} [resolvedTurn]
+ * @property {string|null} [stateAbbr]      // Set when id === "state_fiscal_squeeze"
+ * @property {string} summary
+ * @property {string} metricLabel
+ * @property {number} metricValue
+ *
+ * @typedef {Object} AkHiStateBaseline
+ * @property {string} fips
+ * @property {"AK"|"HI"} abbr
+ * @property {string} name
+ * @property {number} population
+ * @property {number} gdp_usd
+ * @property {number} median_income
+ * @property {number} median_rent
+ * @property {number} home_value
+ * @property {number} unemployment
+ * @property {number} rent_burden
+ *
+ * @typedef {Object} AkHiSplit
+ * @property {string} source
+ * @property {{ AK: number, HI: number }} pop_share
+ * @property {{ AK: number, HI: number }} gdp_share
+ * @property {{ AK: number, HI: number }} emp_share
+ * @property {number} overseas_gov_gdp_usd
+ * @property {Record<string, number>} ak_sector_shares
+ * @property {AkHiStateBaseline} AK
+ * @property {AkHiStateBaseline} HI
  *
  * @typedef {Object} ParamSpec
  * @property {number} value
@@ -121,13 +236,13 @@ export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
  * @property {string} cite
  *
  * @typedef {Object} ModelBookDial
- * @property {string} code             // Frozen 2-char URL code (ls, el, iu, pc, rd, fm, sq, ps, dy, as)
- * @property {string} key              // Parameter key inside PARAMS_V2
- * @property {number} min              // Safe dial lower bound (subset of PARAMS_V2[key].range)
- * @property {number} max              // Safe dial upper bound (subset of PARAMS_V2[key].range)
+ * @property {string} code             // Frozen 2-char URL code (ls, el, iu, pc, rd, fm, sq, ps, dy, as, hz, ft)
+ * @property {string} key              // Parameter key inside PARAMS_V3
+ * @property {number} min              // Safe dial lower bound (subset of PARAMS_V3[key].range)
+ * @property {number} max              // Safe dial upper bound (subset of PARAMS_V3[key].range)
  * @property {number} step             // Step increment for range slider & base-36 codec
  * @property {number} maxStep          // Max integer step index (0..maxStep, <= 35)
- * @property {number} defaultValue     // Canonical PARAMS_V2[key].value
+ * @property {number} defaultValue     // Canonical PARAMS_V3[key].value
  * @property {string} unit             // Display unit
  * @property {string} format           // Formatter hint (dec1, dec2, dec3, pct2)
  * @property {string} label            // Neutral short UI label
@@ -229,7 +344,7 @@ export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
  *
  * @typedef {Object} CompareState
  * @property {number} x
- * @property {PresetId} presetId
+ * @property {PresetId|"uniform"} presetId
  * @property {string} label
  * @property {SimView} simView
  * @property {object} lens
@@ -328,6 +443,7 @@ export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
  * @property {number} horizon
  * @property {NationalTurnState[]} turns
  * @property {NationalTurnState[]} sqTurns
+ * @property {ThresholdEvent[]} [events]
  *
  * @typedef {Object} ProjectedCity
  * @property {number} population
@@ -353,6 +469,12 @@ export const VALID_BASES = Object.freeze(["cited", "calibrated", "assumption"]);
  * @property {NationalTurnState} sqNation
  * @property {string} [rulesSig]
  * @property {number} [rulesCount]
+ * @property {string} [fedSig]
+ * @property {string} [shockSig]
+ * @property {Record<string, StatePolicyOverride>} [stateOverrides]
+ * @property {ShockSpec} [shock]
+ * @property {ThresholdEvent[]} [events]
+ * @property {{ AK: StateMicroRecord, HI: StateMicroRecord }|null} [akHi]
  * @property {boolean} [isV1Legacy]
  * @property {(city: object) => (ProjectedCity | null)} city
  * @property {(stateIdx: number) => (ProjectedState | null)} state
@@ -391,15 +513,20 @@ export function validatePolicy(policy, civics, sliders) {
   const errs = [];
   if (!policy || typeof policy !== "object") return ["policy must be an object"];
   for (const [col, def] of Object.entries(civics)) {
-    // Allow missing `labour` on legacy v1 policy objects by defaulting safely to flexible_market.
-    const val = col === "labour" && policy[col] === undefined ? DEFAULT_LABOUR_CIVIC : policy[col];
+    // Default omitted civics via CIVIC_DEFAULTS so legacy v1/v2 policy objects validate cleanly.
+    const val = policy[col] === undefined && Object.hasOwn(CIVIC_DEFAULTS, col)
+      ? CIVIC_DEFAULTS[col]
+      : policy[col];
     if (!def.options.some((o) => o.id === val)) {
       errs.push(`invalid civic ${col}="${val}"`);
     }
   }
-  // If caller passed a v1 civics map without `labour`, still validate an explicit `policy.labour`.
+  // If caller passed a reduced legacy civics map, still validate any explicit `labour` or `housing`.
   if (!Object.hasOwn(civics, "labour") && policy.labour !== undefined && !LABOUR_OPTIONS.includes(policy.labour)) {
     errs.push(`invalid civic labour="${policy.labour}"`);
+  }
+  if (!Object.hasOwn(civics, "housing") && policy.housing !== undefined && !HOUSING_OPTIONS.includes(policy.housing)) {
+    errs.push(`invalid civic housing="${policy.housing}"`);
   }
   for (const s of sliders) {
     const val = policy[s.key];
@@ -457,6 +584,43 @@ export function validateMacroBaseline(doc, nationGdpIndustries = null) {
   }
   if (Object.keys(sec).length !== SECTOR_KEYS.length) {
     errs.push(`sectors has ${Object.keys(sec).length} keys, expected ${SECTOR_KEYS.length}`);
+  }
+  if (doc.ak_hi_split !== undefined) {
+    const sp = doc.ak_hi_split;
+    if (!sp || typeof sp !== "object") {
+      errs.push("ak_hi_split must be an object");
+    } else {
+      if (typeof sp.source !== "string" || !sp.source.trim()) errs.push("ak_hi_split.source must be non-empty string");
+      for (const shareKey of ["pop_share", "gdp_share", "emp_share"]) {
+        const sh = sp[shareKey];
+        if (!sh || typeof sh.AK !== "number" || typeof sh.HI !== "number" || Math.abs(sh.AK + sh.HI - 1) > 1e-6) {
+          errs.push(`ak_hi_split.${shareKey} AK+HI must sum to 1.0`);
+        }
+      }
+      const secShares = sp.ak_sector_shares;
+      if (!secShares || typeof secShares !== "object") {
+        errs.push("ak_hi_split.ak_sector_shares missing");
+      } else {
+        for (const k of SECTOR_KEYS) {
+          const v = secShares[k];
+          if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) {
+            errs.push(`ak_hi_split.ak_sector_shares.${k} must be in [0, 1]`);
+          }
+        }
+      }
+      for (const stCode of OFFMAP_STATE_ABBRS) {
+        const st = sp[stCode];
+        if (!st || typeof st !== "object") {
+          errs.push(`ak_hi_split.${stCode} missing`);
+        } else {
+          for (const f of ["population", "gdp_usd", "median_income", "median_rent", "home_value", "unemployment", "rent_burden"]) {
+            if (typeof st[f] !== "number" || !Number.isFinite(st[f]) || st[f] <= 0) {
+              errs.push(`ak_hi_split.${stCode}.${f} must be > 0`);
+            }
+          }
+        }
+      }
+    }
   }
   return errs;
 }

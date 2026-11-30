@@ -1,11 +1,16 @@
-/* USACiv Economic Simulator — 3-Mode Waterfall / Shapley / This Year Drawer styles.
+/* USACiv Economic Simulator — 4-Mode Waterfall / Shapley / This Year / Events Drawer
+   and Metro / State Movers styles (with live zero-sum state migration ledger footer).
    Loaded alongside web/css/econsim.css; reuses .es-wf-row geometry without shifting HUD height. */
+
+#econsim-drawer.es-drawer {
+  padding: 7px 14px 8px;
+}
 
 .es-drawer-sec-head {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 4px;
+  margin-bottom: 5px;
 }
 
 .es-drawer-sec-head h4 {
@@ -20,7 +25,7 @@
   gap: 6px 10px;
 }
 
-/* Segmented mode toggle: By channel | By policy pillar | This year */
+/* Segmented mode toggle: By channel | By policy pillar | This year | Events */
 .es-drawer-seg,
 .es-drawer-metrics {
   display: inline-flex;
@@ -33,6 +38,9 @@
 
 .es-drawer-seg-btn,
 .es-drawer-metric-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: none;
   background: none;
   padding: 2.5px 8px;
@@ -81,6 +89,22 @@
   color: var(--ink-dim);
 }
 
+.es-evt-tab-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 7px;
+  background: rgba(239, 116, 100, 0.26);
+  border: 1px solid rgba(239, 116, 100, 0.72);
+  color: var(--es-danger);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 /* Widen value column cleanly for "−14.00 log pts" without wrapping */
 .es-wf-row {
   grid-template-columns: 124px 1fr minmax(92px, auto);
@@ -127,8 +151,210 @@
   color: var(--es-neg);
 }
 
+/* ---------- 4th Drawer Mode: Deterministic Threshold Events ---------- */
+.es-events-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(201, 164, 92, 0.4) transparent;
+}
+
+.es-event-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(201, 164, 92, 0.28);
+  border-left: 3px solid var(--es-warn);
+}
+
+.es-event-card.active {
+  background: rgba(194, 70, 61, 0.14);
+  border-color: rgba(239, 116, 100, 0.52);
+  border-left-color: var(--es-danger);
+}
+
+.es-event-card.resolved {
+  background: rgba(46, 156, 138, 0.08);
+  border-color: rgba(125, 194, 176, 0.3);
+  border-left-color: var(--es-pos);
+  opacity: 0.88;
+}
+
+.es-event-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.es-event-yr {
+  font-family: var(--serif);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.es-event-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.es-evt-pill {
+  flex: none;
+  padding: 0.5px 5.5px;
+  border-radius: 8px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.es-evt-pill.active {
+  background: rgba(194, 70, 61, 0.26);
+  border: 1px solid rgba(239, 116, 100, 0.78);
+  color: var(--es-danger);
+}
+
+.es-evt-pill.resolved {
+  background: rgba(46, 156, 138, 0.18);
+  border: 1px solid rgba(125, 194, 176, 0.55);
+  color: var(--es-pos);
+}
+
+.es-event-desc {
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: var(--ink-dim);
+}
+
+.es-events-foot {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(201, 164, 92, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+}
+
+.es-events-book-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+/* ---------- Right Panel: Metros | States Movers Toggle & Zero-Sum Footer ---------- */
+.es-movers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.es-movers-head h4 {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.es-movers-seg {
+  flex: none;
+}
+
+.es-state-row {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+
+.es-state-ov-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: 1px;
+  background: var(--es-violet);
+  box-shadow: 0 0 5px rgba(139, 92, 246, 0.7);
+}
+
+.es-state-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.es-state-gdp {
+  font-size: 10px;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.es-state-gdp.pos { color: var(--es-pos); }
+.es-state-gdp.neg { color: var(--es-neg); }
+
+.es-muni-pill {
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 600;
+  background: rgba(240, 182, 90, 0.16);
+  border: 1px solid rgba(240, 182, 90, 0.55);
+  color: var(--es-warn);
+  font-variant-numeric: tabular-nums;
+}
+
+.es-ledger-foot {
+  margin-top: 5px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(201, 164, 92, 0.08);
+  border: 1px solid rgba(201, 164, 92, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.es-ledger-foot b {
+  color: var(--gold-bright);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media (max-width: 1320px) {
+  .es-drawer-seg-btn,
+  .es-drawer-metric-btn {
+    padding: 2px 6.5px;
+    font-size: 10.5px;
+  }
+}
+
 @media (max-width: 720px) {
   .es-wf-row {
     grid-template-columns: 108px 1fr minmax(82px, auto);
+  }
+  .es-movers-head {
+    flex-wrap: wrap;
   }
 }

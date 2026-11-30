@@ -1,8 +1,9 @@
-/* Simulated quick-panel card (#city-panel .es-place) and CSS-only 2025 baseline tagging.
-   Zero impact in Explore mode (body.econsim-open is absent and .es-place is removed). */
+/* Simulated quick-panel card (#city-panel .es-place), State Policy expander,
+   Cross-State metro mix, Off-map AK/HI inset row (#econsim-akhi-row), and CSS-only 2025 baseline tagging.
+   Zero impact in Explore mode (body.econsim-open is absent and injected nodes are removed). */
 
 body.econsim-open #city-panel .cp-section:not(.es-place) h3::after {
-  content: " · 2025 baseline";
+  content: " \00b7  2025 baseline";
   flex: none;
   height: auto;
   margin-left: auto;
@@ -87,6 +88,240 @@ body.econsim-open #city-panel .cp-section:not(.es-place) h3::after {
   color: #ffb2a6;
 }
 
+.es-chip-fed {
+  border-color: rgba(167, 139, 250, .68);
+  background: rgba(91, 61, 181, .28);
+  color: #e4dbff;
+}
+
+/* ---------- State Policy Row & Collapsible Expander ---------- */
+.es-state-pol {
+  margin: 0 0 8px;
+  padding: 7px 8px;
+  border-radius: 5px;
+  background: rgba(9, 14, 21, .45);
+  border: 1px solid rgba(167, 139, 250, .35);
+}
+
+.es-sp-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.es-sp-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: #c9b7ff;
+}
+
+.es-sp-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.es-sp-all {
+  background: none;
+  border: none;
+  padding: 1px 4px;
+  cursor: pointer;
+  font: 600 10.5px var(--sans, -apple-system, system-ui, sans-serif);
+  color: var(--gold, #c9a45c);
+}
+
+.es-sp-all:hover,
+.es-sp-all:focus-visible {
+  color: var(--gold-bright, #ecd08e);
+  text-decoration: underline;
+}
+
+.es-sp-toggle {
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font: 600 10.5px var(--sans, -apple-system, system-ui, sans-serif);
+  color: #e4dbff;
+  background: rgba(109, 77, 210, .28);
+  border: 1px solid rgba(167, 139, 250, .58);
+}
+
+.es-sp-toggle:hover,
+.es-sp-toggle:focus-visible,
+.es-sp-toggle[aria-expanded="true"] {
+  background: rgba(124, 92, 224, .44);
+  border-color: #c4b5fd;
+}
+
+.es-sp-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.es-sp-follow {
+  font-size: 11px;
+  color: var(--ink-dim, #b9ab88);
+  font-style: italic;
+}
+
+.es-sp-exp {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(167, 139, 250, .3);
+}
+
+.es-sp-note {
+  margin: 0 0 6px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--ink-dim, #b9ab88);
+}
+
+.es-sp-archs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.es-sp-arch {
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  font: 600 10.5px var(--sans, -apple-system, system-ui, sans-serif);
+  color: var(--ink, #efe4c6);
+  background: rgba(0, 0, 0, .28);
+  border: 1px solid rgba(201, 164, 92, .28);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.es-sp-arch:hover,
+.es-sp-arch:focus-visible {
+  border-color: rgba(167, 139, 250, .72);
+  background: rgba(109, 77, 210, .22);
+}
+
+.es-sp-arch.active {
+  border-color: #a78bfa;
+  background: rgba(109, 77, 210, .38);
+  color: #f3eeff;
+}
+
+.es-sp-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.es-sp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10.5px;
+  color: var(--ink-dim, #b9ab88);
+}
+
+.es-sp-fhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 10px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--ink-dim, #b9ab88);
+}
+
+.es-sp-fval {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #e4dbff;
+  text-transform: none;
+}
+
+.es-sp-range {
+  width: 100%;
+  accent-color: #a78bfa;
+  cursor: pointer;
+}
+
+.es-sp-select {
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font: 11.5px var(--sans, -apple-system, system-ui, sans-serif);
+  color: var(--ink, #efe4c6);
+  background: rgba(8, 13, 20, .9);
+  border: 1px solid rgba(201, 164, 92, .38);
+}
+
+.es-sp-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.es-sp-apply,
+.es-sp-reset {
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font: 600 11px var(--sans, -apple-system, system-ui, sans-serif);
+}
+
+.es-sp-apply {
+  color: #161024;
+  background: linear-gradient(180deg, #d8ccff, #a78bfa);
+  border: 1px solid #c4b5fd;
+}
+
+.es-sp-apply:hover {
+  filter: brightness(1.06);
+}
+
+.es-sp-reset {
+  color: var(--ink-dim, #b9ab88);
+  background: rgba(0, 0, 0, .28);
+  border: 1px solid rgba(201, 164, 92, .32);
+}
+
+.es-sp-reset:hover {
+  color: var(--ink, #efe4c6);
+  border-color: var(--gold, #c9a45c);
+}
+
+/* ---------- Cross-State Metro Policy Mix Row ---------- */
+.es-city-mix {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(9, 14, 21, .42);
+  border: 1px solid rgba(201, 164, 92, .28);
+}
+
+.es-city-mix-line {
+  font-size: 11px;
+  color: var(--ink, #efe4c6);
+  line-height: 1.35;
+}
+
+.es-city-mix-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+/* ---------- Place Card Stats & Movers ---------- */
 .es-place-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -211,3 +446,194 @@ body.econsim-open #city-panel .cp-section:not(.es-place) h3::after {
 .es-cmp-row .pos { color: #8ee8cc; font-weight: 600; }
 .es-cmp-row .neg { color: #f6a48e; font-weight: 600; }
 .es-cmp-row .warn { color: #f8cf7a; font-weight: 600; }
+
+/* ---------- Off-Map AK & HI Inset Row (#econsim-akhi-row inside #minimap-wrap) ---------- */
+#econsim-akhi-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 5px;
+  width: 100%;
+}
+
+#econsim-akhi-row[hidden] {
+  display: none;
+}
+
+.es-akhi-tile {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 50px;
+  padding: 6px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  background: linear-gradient(180deg, rgba(24, 36, 50, .94), rgba(12, 19, 28, .96));
+  border: 1px solid rgba(201, 164, 92, .38);
+  color: var(--ink, #efe4c6);
+}
+
+.es-akhi-tile:hover,
+.es-akhi-tile:focus-visible {
+  border-color: var(--gold, #c9a45c);
+  background: linear-gradient(180deg, rgba(34, 50, 68, .96), rgba(16, 25, 36, .96));
+}
+
+.es-akhi-tile.active {
+  border-color: var(--gold-bright, #ecd08e);
+  box-shadow: 0 0 0 1px rgba(236, 208, 142, .45);
+}
+
+.es-akhi-hex {
+  flex: none;
+  width: 24px;
+  height: 27px;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  background: var(--akhi-col, #526273);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .55);
+}
+
+.es-akhi-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.es-akhi-top {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.es-akhi-abbr {
+  font: 700 12px var(--serif, Georgia, serif);
+  letter-spacing: .06em;
+  color: var(--gold-bright, #ecd08e);
+}
+
+.es-akhi-val {
+  font: 600 11.5px var(--sans, -apple-system, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #efe4c6);
+  white-space: nowrap;
+}
+
+.es-akhi-sub {
+  font: 500 9.5px var(--sans, -apple-system, system-ui, sans-serif);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--ink-dim, #b9ab88);
+}
+
+.es-akhi-pop {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 7px);
+  width: 266px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 11px 9px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(24, 37, 52, .98), rgba(12, 19, 28, .98));
+  border: 1px solid rgba(201, 164, 92, .65);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .58);
+  z-index: 14;
+}
+
+.es-akhi-pop[hidden] {
+  display: none;
+}
+
+.es-akhi-pop-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.es-akhi-pop-tw {
+  min-width: 0;
+}
+
+.es-akhi-pop-title {
+  margin: 0;
+  font: 700 12.5px var(--serif, Georgia, serif);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--gold-bright, #ecd08e);
+}
+
+.es-akhi-pop-sub {
+  font-size: 10px;
+  color: var(--ink-dim, #b9ab88);
+  margin-top: 2px;
+}
+
+.es-akhi-pop-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--ink-dim, #b9ab88);
+  background: rgba(0, 0, 0, .28);
+  border: 1px solid rgba(201, 164, 92, .3);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.es-akhi-pop-close:hover {
+  color: var(--gold-bright, #ecd08e);
+  border-color: var(--gold, #c9a45c);
+}
+
+.es-akhi-chips {
+  margin-bottom: 6px;
+}
+
+.es-akhi-grid {
+  gap: 4px 7px;
+}
+
+.es-akhi-note {
+  margin: 7px 0 0;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(201, 164, 92, .24);
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--ink-dim, #b9ab88);
+}
+
+/* ---------- City View Cross-State Policy Mix Chips (when econSim is open) ---------- */
+.cv-sim-mix {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(201, 164, 92, .25);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cv-sim-mix-line {
+  font-size: 10.5px;
+  color: var(--ink-dim, #b9ab88);
+  line-height: 1.35;
+}
+
+.cv-sim-mix-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cv-sim-chip.fed {
+  border-color: rgba(167, 139, 250, .68);
+  background: rgba(91, 61, 181, .28);
+  color: #e4dbff;
+}

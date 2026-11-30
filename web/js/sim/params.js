@@ -1,13 +1,16 @@
-// Complete scalar-only parameter registry (PARAMS_V2), Civ IV Civic columns (incl. Labour),
-// Fiscal/Trade Sliders, 6 Preset Loadouts, frozen v0.1.0 preset vectors, and Model Book Dials.
+// Complete scalar-only parameter registry (PARAMS_V3), Civ IV Civic columns (incl. Labour & Housing),
+// Fiscal/Trade Sliders, 6 Preset Loadouts, frozen v0.1.0 & v0.2.0 preset vectors, Federalism archetypes
+// & scenarios, Scenario Lab shock profiles, and Model Book Dials.
 // Pure DOM-free ES module (imports nothing outside web/js/sim/).
 //
 // Provenance rules:
 // - "cited": verified against a specific published paper/table (strictly 3 scalars:
 //   taylor_pi_indep, taylor_y_indep, debt_yield_slope).
 // - "calibrated": structural functional-form calibration (tunable within `range` with logged diff).
-// - Every numeric constant used by mechanisms.js / engine.js / regional.js lives here so
-//   both the engine and the in-app Model Book read the exact same registry.
+// - "assumption": stylized Scenario Lab external shock profiles and stylized v0.5 assumption scalars
+//   (housing, federalism, shock interactions, and threshold-event bounds).
+// - Every numeric constant used by mechanisms.js / engine.js / regional.js / federalism.js /
+//   shocks.js / events.js lives here so both the engine and the in-app Model Book read one registry.
 
 function deepFreeze(obj) {
   if (obj && typeof obj === "object" && !Object.isFrozen(obj)) {
@@ -21,7 +24,7 @@ const P = (value, range, basis, unit, group, label, cite) => ({
   value, range, basis, unit, group, label, cite,
 });
 
-export const PARAMS_V2 = deepFreeze({
+export const PARAMS_V3 = deepFreeze({
   // --- Growth, Production, Capital & Public Investment ---
   alpha_k: P(0.34, [0.28, 0.40], "calibrated", "share", "growth",
     "Private capital income share (alpha)",
@@ -470,13 +473,187 @@ export const PARAMS_V2 = deepFreeze({
   home_soe_disc: P(0.35, [0.10, 0.70], "calibrated", "slope", "regional",
     "Private residential valuation discount under state ownership expansion",
     "Calibrated private property-rights and asset-market capitalization discount under elevated SOE share"),
+
+  // --- Housing & Land Civic + Geographic Supply Constraint Proxy (v0.5) ---
+  housing_halflife_yr: P(2.0, [0.5, 4.0], "assumption", "years", "housing",
+    "Half-life of housing and land-use civic transition",
+    "Stylized assumption; direction per Ganong & Shoag (2017), JUE 102 permitting and construction supply lags"),
+  housing_omega_byright: P(1.022, [1.000, 1.050], "assumption", "ratio", "housing",
+    "Spatial-allocation TFP multiplier: By-Right Permitting civic",
+    "Stylized assumption; direction per Hsieh & Moretti (2019), AEJ:Macro 11(2) spatial housing-supply misallocation gains"),
+  housing_omega_sq: P(1.000, [1.000, 1.000], "assumption", "ratio", "housing",
+    "Spatial-allocation TFP multiplier: Status Quo Zoning civic",
+    "Stylized assumption; U.S. 2025 baseline zoning spatial-allocation normalization (1.000)"),
+  housing_omega_excl: P(0.982, [0.940, 1.000], "assumption", "ratio", "housing",
+    "Spatial-allocation TFP multiplier: Restrictive Zoning civic",
+    "Stylized assumption; direction per Hsieh & Moretti (2019), AEJ:Macro 11(2) tighter land-use spatial misallocation drag"),
+  housing_omega_freeze: P(0.968, [0.920, 0.990], "assumption", "ratio", "housing",
+    "Spatial-allocation TFP multiplier: Rent Freeze & Allocation civic",
+    "Stylized assumption; direction per Glaeser & Luttmer (2003), AER 93(4) and Diamond, McQuade & Qian (2019), AER 109(9) misallocation under rent controls"),
+  housing_shelter_byright: P(-0.035, [-0.080, 0.000], "assumption", "share", "housing",
+    "Real shelter cost wedge: By-Right Permitting civic",
+    "Stylized assumption; direction per Mast (2023), JUE 133 and Molloy (2020) new multifamily supply rent moderation"),
+  housing_shelter_sq: P(0.000, [0.000, 0.000], "assumption", "share", "housing",
+    "Real shelter cost wedge: Status Quo Zoning civic",
+    "Stylized assumption; U.S. 2025 baseline shelter cost normalization (0.000)"),
+  housing_shelter_excl: P(0.045, [0.000, 0.100], "assumption", "share", "housing",
+    "Real shelter cost wedge: Restrictive Zoning civic",
+    "Stylized assumption; direction per Gyourko & Molloy (2015), Handbook of Regional & Urban Economics Vol. 5 zoning supply tax"),
+  housing_shelter_freeze: P(0.020, [-0.020, 0.060], "assumption", "share", "housing",
+    "Quality-adjusted shelter wedge: Rent Freeze & Allocation civic",
+    "Stylized assumption; direction per Diamond, McQuade & Qian (2019), AER 109(9) maintenance and search frictions net of statutory caps"),
+  housing_q1_inc: P(1.35, [1.00, 1.80], "assumption", "ratio", "housing",
+    "Excess shelter-cost incidence on Q1 real purchasing power",
+    "Stylized assumption; direction per BLS Consumer Expenditure Survey higher renter housing budget share in Q1"),
+  housing_sup_byright: P(0.24, [0.05, 0.45], "assumption", "ratio", "housing",
+    "Regional housing supply expansion shift: By-Right Permitting",
+    "Stylized assumption; direction per Saiz (2010), QJE 125(3) and Mast (2023), JUE 133 upzoning supply elasticity lift"),
+  housing_sup_sq: P(0.00, [0.00, 0.00], "assumption", "ratio", "housing",
+    "Regional housing supply shift: Status Quo Zoning",
+    "Stylized assumption; U.S. 2025 baseline regional housing supply normalization (0.00)"),
+  housing_sup_excl: P(-0.22, [-0.40, -0.05], "assumption", "ratio", "housing",
+    "Regional housing supply contraction shift: Restrictive Zoning",
+    "Stylized assumption; direction per Gyourko & Molloy (2015) discretionary permitting restriction on local housing supply"),
+  housing_sup_freeze: P(-0.28, [-0.45, -0.08], "assumption", "ratio", "housing",
+    "Regional housing supply contraction shift: Rent Freeze & Allocation",
+    "Stylized assumption; direction per Diamond, McQuade & Qian (2019), AER 109(9) rental stock withdrawal and conversion under binding rent freezes"),
+  housing_rent_cap_bite: P(0.35, [0.15, 0.60], "assumption", "share", "housing",
+    "Statutory observed rent suppression under Rent Freeze & Allocation",
+    "Stylized assumption; direction per Diamond, McQuade & Qian (2019), AER 109(9) controlled-unit headline rent cap"),
+  housing_shortage_freeze: P(0.10, [0.04, 0.20], "assumption", "index", "housing",
+    "Local housing waitlist shortage intensity under Rent Freeze & Allocation",
+    "Stylized assumption; direction per Glaeser & Luttmer (2003), AER 93(4) queue rationing in rent-frozen metros"),
+  housing_lock_freeze: P(0.35, [0.10, 0.60], "assumption", "share", "housing",
+    "Incumbent household mobility lock-in under Rent Freeze & Allocation",
+    "Stylized assumption; direction per Diamond, McQuade & Qian (2019), AER 109(9) reduced tenant mobility in rent-controlled units"),
+  housing_geo_water_wt: P(0.90, [0.50, 1.20], "assumption", "weight", "housing",
+    "Hex geographic supply-constraint weight on adjacent water share",
+    "Stylized assumption; direction per Saiz (2010), QJE 125(3) coastal and water-body undevelopable land proxy"),
+  housing_geo_steep_wt: P(0.55, [0.25, 0.90], "assumption", "weight", "housing",
+    "Hex geographic supply-constraint weight on steep-relief share",
+    "Stylized assumption; direction per Saiz (2010), QJE 125(3) high-slope terrain undevelopable land proxy"),
+  housing_geo_wetland_wt: P(0.65, [0.30, 1.00], "assumption", "weight", "housing",
+    "Hex geographic supply-constraint weight on wetland share",
+    "Stylized assumption; direction per Saiz (2010), QJE 125(3) wetland undevelopable land proxy"),
+  housing_geo_dev_wt: P(0.35, [0.10, 0.65], "assumption", "weight", "housing",
+    "Hex geographic supply-constraint weight on existing developed share",
+    "Stylized assumption; direction per Saiz (2010), QJE 125(3) built-out urban infill scarcity proxy"),
+  housing_geo_base: P(0.50, [0.25, 0.75], "assumption", "offset", "housing",
+    "Baseline intercept scaling geographic supply-constraint incidence",
+    "Stylized assumption; direction per Saiz (2010), QJE 125(3) baseline responsiveness in unconstrained metros"),
+
+  // --- State-by-State Federalism & Interstate Reallocation (v0.5) ---
+  fed_tax_wt_labor: P(0.85, [0.50, 1.10], "assumption", "weight", "federalism",
+    "Personal income and payroll share of relative state tax delta",
+    "Stylized assumption; direction per Census Annual Survey of State Government Tax Collections PIT share"),
+  fed_tax_wt_corp: P(0.75, [0.40, 1.10], "assumption", "weight", "federalism",
+    "Corporate and business-capital share of relative state tax delta",
+    "Stylized assumption; direction per Suarez Serrato & Zidar (2016), AER 106(9) state business tax wedge"),
+  fed_tax_wt_cons: P(0.25, [0.00, 0.60], "assumption", "weight", "federalism",
+    "Sales and excise share of relative state tax delta",
+    "Stylized assumption; direction per Census Annual Survey of State Government Tax Collections sales tax share"),
+  fed_cap_halflife_yr: P(3.5, [1.5, 6.0], "assumption", "years", "federalism",
+    "Half-life of interstate firm and capital competitiveness stock",
+    "Stylized assumption; direction per Suarez Serrato & Zidar (2016), AER 106(9) multi-year business location adjustment"),
+  fed_cap_tax_elas: P(1.30, [0.60, 2.80], "assumption", "semi-elas", "federalism",
+    "Interstate capital allocation sensitivity to state tax delta",
+    "Stylized assumption; direction per Suarez Serrato & Zidar (2016), AER 106(9) and Fajgelbaum et al. (2019), REStud 86(1) state tax firm mobility"),
+  fed_cap_civic_wt: P(0.95, [0.50, 2.00], "assumption", "weight", "federalism",
+    "Interstate capital allocation weight on state housing and labour civics",
+    "Stylized assumption; direction per Hsieh & Moretti (2019), AEJ:Macro 11(2) and Hopenhayn & Rogerson (1993) local productivity reallocation"),
+  fed_cap_pub_offset: P(0.30, [0.00, 1.00], "assumption", "ratio", "federalism",
+    "Productive local public-service offset from auto-balanced state tax revenue",
+    "Stylized assumption; direction per Fajgelbaum et al. (2019), REStud 86(1) valuation of state public services financed by own-source revenue"),
+  fed_cap_clamp: P(0.30, [0.15, 0.45], "assumption", "log-cap", "federalism",
+    "Symmetric log bound on centered interstate business competitiveness shift",
+    "Stylized assumption; numerical stability bound on extreme state divergence"),
+  fed_cap_mob_base: P(0.50, [0.25, 0.75], "assumption", "weight", "federalism",
+    "Baseline sector mobility intercept for interstate capital reallocation",
+    "Stylized assumption; direction per Fajgelbaum et al. (2019), REStud 86(1) higher interstate mobility in capital-intensive tradable sectors"),
+  fed_mig_tax_elas: P(0.10, [0.05, 0.35], "assumption", "rate/yr", "federalism",
+    "Annual household migration sensitivity to state after-tax take-home factor",
+    "Stylized assumption; direction per Moretti & Wilson (2017), AER 107(7) and Kleven et al. (2020), JEP 34(2) interstate tax migration"),
+  fed_mig_cap_pass: P(0.35, [0.20, 0.75], "assumption", "ratio", "federalism",
+    "Damping factor on persistent state business competitiveness in annual migration",
+    "Stylized assumption; direction per Blanchard & Katz (1992) and Census 2022-2024 state domestic migration flow bounds"),
+  fed_muni_spread_slope: P(0.20, [0.15, 0.90], "assumption", "slope", "federalism",
+    "Smooth municipal financing spread slope on lagged structural competitiveness-stock erosion",
+    "Stylized assumption; direction per Poterba & Rueben (1999) balanced-budget state credit spread response to lagged structural competitiveness erosion (k_tilde_u - k_bar; -gdpVsSq_u single-turn fallback)"),
+  fed_muni_stress_thresh: P(0.035, [0.02, 0.08], "assumption", "ratio", "federalism",
+    "Lagged structural competitiveness-stock erosion threshold (k_tilde_u - k_bar; -gdpVsSq_u single-turn fallback) where municipal financing spread activates",
+    "Stylized assumption; direction per Poterba & Rueben (1999) sub-national fiscal stress inflection on lagged competitiveness-stock erosion"),
+
+  // --- Scenario Lab External Shock Institutional Interactions (v0.5) ---
+  shock_ai_soe_elas: P(0.65, [0.00, 1.50], "assumption", "elasticity", "shocks",
+    "AI productivity adoption sensitivity to private enterprise share",
+    "Stylized assumption; direction per Bartelsman, Haltiwanger & Scarpetta (2013), AER 103(1) private reallocation and technology adoption"),
+  shock_ai_lab_pen: P(0.45, [0.15, 0.75], "assumption", "ratio", "shocks",
+    "AI adoption dampening under restrictive employment mandates",
+    "Stylized assumption; direction per Acemoglu & Restrepo (2018), AER 108(6) and Bartelsman et al. (2013) labor-reallocation friction in technology adoption"),
+  shock_ai_corp_elas: P(0.25, [0.05, 0.50], "assumption", "elasticity", "shocks",
+    "AI capital-adoption sensitivity to corporate net-of-tax return",
+    "Stylized assumption; direction per Akcigit et al. (2022) after-tax incentive response of frontier R&D and software investment"),
+  shock_energy_pc_amp: P(1.35, [1.00, 2.00], "assumption", "ratio", "shocks",
+    "Energy-shock repressed-gap amplification when price controls bind",
+    "Stylized assumption; direction per Hamilton (2003) and Weitzman (1991) fuel-rationing intensification under supply shocks"),
+  shock_sc_armington_cut: P(0.35, [0.15, 0.60], "assumption", "share", "shocks",
+    "Temporary short-run Armington trade-substitution cut during supply-chain shock",
+    "Stylized assumption; direction per Boehm, Flaaen & Pandalai-Nayar (2019), RESTAT 101(1) short-run imported-input complementarity"),
+  shock_credit_spread_pass: P(1.00, [0.50, 1.50], "assumption", "ratio", "shocks",
+    "Private user-cost pass-through multiplier for credit-crunch financing spread",
+    "Stylized assumption; direction per Gilchrist & Zakrajsek (2012), AER 102(4) corporate credit-spread transmission to real investment"),
+
+  // --- Deterministic Threshold Crisis Event Bounds (v0.5, hysteresis on/off) ---
+  evt_bond_def_on: P(0.08, [0.05, 0.12], "assumption", "share GDP", "events",
+    "Sovereign Bond Stress onset deficit/GDP threshold (paired with tmrw_debt_thresh2)",
+    "Stylized assumption; direction per Laubach (2009) and CBO fiscal-stress monitoring benchmarks"),
+  evt_bond_debt_off: P(1.38, [1.20, 1.50], "assumption", "ratio GDP", "events",
+    "Sovereign Bond Stress hysteresis exit Debt/GDP threshold",
+    "Stylized assumption; hysteresis exit band below tmrw_debt_thresh2 preventing ticker oscillation"),
+  evt_bond_def_off: P(0.06, [0.03, 0.09], "assumption", "share GDP", "events",
+    "Sovereign Bond Stress hysteresis exit deficit/GDP threshold",
+    "Stylized assumption; hysteresis exit band below evt_bond_def_on preventing ticker oscillation"),
+  evt_ration_on: P(0.20, [0.12, 0.30], "assumption", "index", "events",
+    "Acute Rationing onset Shortage Index threshold",
+    "Stylized assumption; direction per Weitzman (1991) severe goods-queue threshold"),
+  evt_ration_off: P(0.14, [0.08, 0.22], "assumption", "index", "events",
+    "Acute Rationing hysteresis exit Shortage Index threshold",
+    "Stylized assumption; hysteresis exit band below evt_ration_on preventing ticker oscillation"),
+  evt_infl_on: P(0.10, [0.06, 0.15], "assumption", "rate/yr", "events",
+    "Unanchored Inflation onset expected-inflation threshold",
+    "Stylized assumption; double-digit unanchored expected-inflation regime-stress monitoring threshold"),
+  evt_infl_off: P(0.07, [0.04, 0.11], "assumption", "rate/yr", "events",
+    "Unanchored Inflation hysteresis exit expected-inflation threshold",
+    "Stylized assumption; hysteresis exit band below evt_infl_on preventing ticker oscillation"),
+  evt_hous_burden_on: P(0.31, [0.27, 0.36], "assumption", "share", "events",
+    "Housing Affordability Squeeze onset national rent-burden threshold",
+    "Stylized assumption; direction per HUD 30%-of-income cost-burden benchmark"),
+  evt_hous_burden_off: P(0.28, [0.24, 0.32], "assumption", "share", "events",
+    "Housing Affordability Squeeze hysteresis exit national rent-burden threshold",
+    "Stylized assumption; hysteresis exit band below evt_hous_burden_on preventing ticker oscillation"),
+  evt_hous_short_on: P(0.06, [0.03, 0.12], "assumption", "index", "events",
+    "Housing Affordability Squeeze onset housing waitlist shortage threshold",
+    "Stylized assumption; direction per Glaeser & Luttmer (2003) binding rent-freeze waitlist severity"),
+  evt_hous_short_off: P(0.03, [0.01, 0.07], "assumption", "index", "events",
+    "Housing Affordability Squeeze hysteresis exit housing waitlist shortage threshold",
+    "Stylized assumption; hysteresis exit band below evt_hous_short_on preventing ticker oscillation"),
+  evt_state_gdp_on: P(-0.06, [-0.12, -0.03], "assumption", "ratio", "events",
+    "State Fiscal Squeeze onset relative state-minus-national GDP loss threshold",
+    "Stylized assumption; direction per Poterba & Rueben (1999) state revenue-base contraction stress"),
+  evt_state_gdp_off: P(-0.04, [-0.08, -0.01], "assumption", "ratio", "events",
+    "State Fiscal Squeeze hysteresis exit relative state-minus-national GDP threshold",
+    "Stylized assumption; hysteresis exit band above evt_state_gdp_on preventing ticker oscillation"),
+  evt_state_mig_on: P(-0.004, [-0.010, -0.001], "assumption", "rate/yr", "events",
+    "State Fiscal Squeeze onset annual state net out-migration rate",
+    "Stylized assumption; direction per Census domestic migration outflow stress benchmark"),
 });
 
-// Backward-compatible alias so Wave 0/1 callers importing PARAMS_V1 resolve cleanly to PARAMS_V2.
-export const PARAMS_V1 = PARAMS_V2;
+// Backward-compatible aliases so legacy callers importing PARAMS_V1 or PARAMS_V2 resolve to PARAMS_V3.
+export const PARAMS_V2 = PARAMS_V3;
+export const PARAMS_V1 = PARAMS_V3;
 
 // Fixed zero-sum quintile pre-tax wage-compression shift vector (sums identically to 0.000).
-// Exported outside PARAMS_V2 so PARAMS_V2 remains strictly scalar and mechanisms.js uses zero magic literals.
+// Exported outside PARAMS_V3 so PARAMS_V3 remains strictly scalar and mechanisms.js uses zero magic literals.
 export const LABOUR_COMP_SHIFTS = Object.freeze([0.055, 0.075, 0.045, 0.025, -0.200]);
 
 export const CIVICS = deepFreeze({
@@ -542,6 +719,45 @@ export const CIVICS = deepFreeze({
       },
     ],
   },
+  housing: {
+    id: "housing",
+    label: "Housing",
+    subtitle: "Land-use permitting & rental markets",
+    options: [
+      {
+        id: "by_right_abundance",
+        label: "By-Right Permitting",
+        summary: "Ministerial multifamily and ADU permitting; expands new supply and eases rent burdens while trading off local discretionary review and neighborhood density limits.",
+        omegaKey: "housing_omega_byright",
+        shelterKey: "housing_shelter_byright",
+        supplyKey: "housing_sup_byright",
+      },
+      {
+        id: "status_quo_zoning",
+        label: "Status Quo Zoning",
+        summary: "Existing 2025 local zoning and permitting rules (U.S. baseline), preserving current land-use governance and neighborhood character.",
+        omegaKey: "housing_omega_sq",
+        shelterKey: "housing_shelter_sq",
+        supplyKey: "housing_sup_sq",
+      },
+      {
+        id: "exclusionary_zoning",
+        label: "Restrictive Zoning",
+        summary: "Tighter lot minimums, height limits, and discretionary review; preserves lower-density land use while constraining new housing supply and raising shelter costs.",
+        omegaKey: "housing_omega_excl",
+        shelterKey: "housing_shelter_excl",
+        supplyKey: "housing_sup_excl",
+      },
+      {
+        id: "rent_freeze_alloc",
+        label: "Rent Freeze & Allocation",
+        summary: "Binding rent ceilings and waitlist allocation; shields incumbent tenants from statutory rent hikes while reducing new construction, maintenance, and mobility.",
+        omegaKey: "housing_omega_freeze",
+        shelterKey: "housing_shelter_freeze",
+        supplyKey: "housing_sup_freeze",
+      },
+    ],
+  },
 });
 
 export const SLIDERS = deepFreeze([
@@ -566,15 +782,16 @@ export const CODE_TO_PRESET = deepFreeze(
   Object.fromEntries(Object.entries(PRESET_CODES).map(([id, code]) => [code, id])),
 );
 
-// Frozen v0.1.0 preset policy vectors + neutral Labour civic ("flexible_market").
+// Frozen v0.1.0 preset policy vectors + neutral Labour ("flexible_market") & Housing ("status_quo_zoning").
 // Used strictly by codec.js when decoding legacy `#sim=1.…` links so historical replay links
-// preserve their exact original loadouts rather than inheriting v0.2 preset revisions.
+// preserve their exact original loadouts rather than inheriting v0.2/v0.5 preset revisions.
 export const PRESETS_V1_FROZEN = deepFreeze({
   status_quo: {
     ownership: "private",
     prices: "market",
     money: "independent_fed",
     labour: "flexible_market",
+    housing: "status_quo_zoning",
     labor_tax: 0.28,
     corp_tax: 0.25,
     consumption_tax: 0.05,
@@ -587,6 +804,7 @@ export const PRESETS_V1_FROZEN = deepFreeze({
     prices: "market",
     money: "independent_fed",
     labour: "flexible_market",
+    housing: "status_quo_zoning",
     labor_tax: 0.23,
     corp_tax: 0.15,
     consumption_tax: 0.05,
@@ -599,6 +817,7 @@ export const PRESETS_V1_FROZEN = deepFreeze({
     prices: "market",
     money: "independent_fed",
     labour: "flexible_market",
+    housing: "status_quo_zoning",
     labor_tax: 0.38,
     corp_tax: 0.21,
     consumption_tax: 0.22,
@@ -611,6 +830,7 @@ export const PRESETS_V1_FROZEN = deepFreeze({
     prices: "market",
     money: "independent_fed",
     labour: "flexible_market",
+    housing: "status_quo_zoning",
     labor_tax: 0.28,
     corp_tax: 0.25,
     consumption_tax: 0.05,
@@ -623,6 +843,7 @@ export const PRESETS_V1_FROZEN = deepFreeze({
     prices: "targeted_caps",
     money: "accommodating_fed",
     labour: "flexible_market",
+    housing: "status_quo_zoning",
     labor_tax: 0.44,
     corp_tax: 0.45,
     consumption_tax: 0.08,
@@ -635,6 +856,91 @@ export const PRESETS_V1_FROZEN = deepFreeze({
     prices: "general_controls",
     money: "treasury_directed",
     labour: "flexible_market",
+    housing: "status_quo_zoning",
+    labor_tax: 0.52,
+    corp_tax: 0.55,
+    consumption_tax: 0.10,
+    transfers: 0.225,
+    public_invest: 0.080,
+    tariff_rate: 0.50,
+  },
+});
+
+// Frozen v0.2.0 preset policy vectors + neutral Housing civic ("status_quo_zoning").
+// Used strictly by codec.js when decoding legacy `#sim=2.…` links so v0.2 replay links
+// preserve their exact v0.2 loadouts rather than inheriting v0.5 Housing civic revisions.
+export const PRESETS_V2_FROZEN = deepFreeze({
+  status_quo: {
+    ownership: "private",
+    prices: "market",
+    money: "independent_fed",
+    labour: "flexible_market",
+    housing: "status_quo_zoning",
+    labor_tax: 0.28,
+    corp_tax: 0.25,
+    consumption_tax: 0.05,
+    transfers: 0.130,
+    public_invest: 0.055,
+    tariff_rate: 0.03,
+  },
+  free_market: {
+    ownership: "private",
+    prices: "market",
+    money: "independent_fed",
+    labour: "flexible_market",
+    housing: "status_quo_zoning",
+    labor_tax: 0.23,
+    corp_tax: 0.15,
+    consumption_tax: 0.05,
+    transfers: 0.100,
+    public_invest: 0.055,
+    tariff_rate: 0.00,
+  },
+  nordic_model: {
+    ownership: "mixed",
+    prices: "market",
+    money: "independent_fed",
+    labour: "collective_bargaining",
+    housing: "status_quo_zoning",
+    labor_tax: 0.38,
+    corp_tax: 0.21,
+    consumption_tax: 0.22,
+    transfers: 0.205,
+    public_invest: 0.075,
+    tariff_rate: 0.01,
+  },
+  tariff_wall: {
+    ownership: "private",
+    prices: "market",
+    money: "independent_fed",
+    labour: "flexible_market",
+    housing: "status_quo_zoning",
+    labor_tax: 0.28,
+    corp_tax: 0.25,
+    consumption_tax: 0.05,
+    transfers: 0.130,
+    public_invest: 0.055,
+    tariff_rate: 0.45,
+  },
+  state_socialism: {
+    ownership: "state_led",
+    prices: "targeted_caps",
+    money: "accommodating_fed",
+    labour: "rigid_mandates",
+    housing: "status_quo_zoning",
+    labor_tax: 0.44,
+    corp_tax: 0.45,
+    consumption_tax: 0.08,
+    transfers: 0.210,
+    public_invest: 0.070,
+    tariff_rate: 0.20,
+  },
+  command_economy: {
+    ownership: "command",
+    prices: "general_controls",
+    money: "treasury_directed",
+    labour: "rigid_mandates",
+    housing: "status_quo_zoning",
     labor_tax: 0.52,
     corp_tax: 0.55,
     consumption_tax: 0.10,
@@ -656,6 +962,7 @@ export const PRESETS = deepFreeze({
       prices: "market",
       money: "independent_fed",
       labour: "flexible_market",
+      housing: "status_quo_zoning",
       labor_tax: 0.28,
       corp_tax: 0.25,
       consumption_tax: 0.05,
@@ -669,12 +976,13 @@ export const PRESETS = deepFreeze({
     code: "fm",
     label: "Free Market",
     short: "Free Market",
-    summary: "Lower labor & corporate taxes paired with transfer restraint, at-will labour, open trade, and steady infrastructure.",
+    summary: "Lower labor & corporate taxes paired with transfer restraint, at-will labour, by-right permitting, open trade, and steady infrastructure.",
     policy: {
       ownership: "private",
       prices: "market",
       money: "independent_fed",
       labour: "flexible_market",
+      housing: "by_right_abundance",
       labor_tax: 0.23,
       corp_tax: 0.15,
       consumption_tax: 0.05,
@@ -694,6 +1002,7 @@ export const PRESETS = deepFreeze({
       prices: "market",
       money: "independent_fed",
       labour: "collective_bargaining",
+      housing: "status_quo_zoning",
       labor_tax: 0.38,
       corp_tax: 0.21,
       consumption_tax: 0.22,
@@ -707,12 +1016,13 @@ export const PRESETS = deepFreeze({
     code: "tw",
     label: "Tariff Wall",
     short: "Tariff Wall",
-    summary: "45% across-the-board goods tariffs with Status Quo fiscal, monetary, and labour settings, isolating import-input, retaliation, and customs-revenue channels.",
+    summary: "45% across-the-board goods tariffs with Status Quo fiscal, monetary, labour, and housing settings, isolating import-input, retaliation, and customs-revenue channels.",
     policy: {
       ownership: "private",
       prices: "market",
       money: "independent_fed",
       labour: "flexible_market",
+      housing: "status_quo_zoning",
       labor_tax: 0.28,
       corp_tax: 0.25,
       consumption_tax: 0.05,
@@ -726,12 +1036,13 @@ export const PRESETS = deepFreeze({
     code: "ss",
     label: "State Socialism",
     short: "State Socialism",
-    summary: "State-led commanding heights, targeted price caps, strict job protection, accommodating central bank, high taxes & 20% tariffs.",
+    summary: "State-led commanding heights, targeted price caps, strict job protection, status quo zoning, accommodating central bank, high taxes & 20% tariffs.",
     policy: {
       ownership: "state_led",
       prices: "targeted_caps",
       money: "accommodating_fed",
       labour: "rigid_mandates",
+      housing: "status_quo_zoning",
       labor_tax: 0.44,
       corp_tax: 0.45,
       consumption_tax: 0.08,
@@ -745,12 +1056,13 @@ export const PRESETS = deepFreeze({
     code: "cm",
     label: "Command Economy",
     short: "Command",
-    summary: "Comprehensive state monopoly, economy-wide price controls, strict job protection, Treasury-directed deficit monetization, and 50% tariffs.",
+    summary: "Comprehensive state monopoly, economy-wide price controls, strict job protection, rent freeze & allocation, Treasury-directed deficit monetization, and 50% tariffs.",
     policy: {
       ownership: "command",
       prices: "general_controls",
       money: "treasury_directed",
       labour: "rigid_mandates",
+      housing: "rent_freeze_alloc",
       labor_tax: 0.52,
       corp_tax: 0.55,
       consumption_tax: 0.10,
@@ -761,8 +1073,260 @@ export const PRESETS = deepFreeze({
   },
 });
 
+// Relative per-state combined tax delta range (15 integer steps 0..14; step 6 = 0.00 default).
+// Framed strictly as changes from each state's 2025 baseline (auto-balanced state operating budget).
+export const STATE_TAX_DELTA_RANGE = deepFreeze({
+  min: -0.06,
+  max: 0.08,
+  step: 0.01,
+  default: 0,
+  defaultStep: 6,
+  maxStep: 14,
+});
+
+// 6 neutral state-level policy override archetypes (changes relative to each state's 2025 baseline).
+export const STATE_ARCHETYPES = deepFreeze({
+  baseline: {
+    id: "baseline",
+    label: "Baseline",
+    summary: "Follow national policy with zero state-specific tax or civic changes.",
+    override: { taxDelta: 0, housing: null, labour: null },
+  },
+  permitting_reform: {
+    id: "permitting_reform",
+    label: "Permitting Reform",
+    summary: "Adopt by-right housing permitting relative to this state's 2025 baseline.",
+    override: { taxDelta: 0, housing: "by_right_abundance", labour: null },
+  },
+  tighter_zoning: {
+    id: "tighter_zoning",
+    label: "Tighter Zoning",
+    summary: "Adopt restrictive zoning relative to this state's 2025 baseline.",
+    override: { taxDelta: 0, housing: "exclusionary_zoning", labour: null },
+  },
+  rent_freeze: {
+    id: "rent_freeze",
+    label: "Rent Freeze",
+    summary: "Adopt rent freeze and waitlist allocation relative to this state's 2025 baseline.",
+    override: { taxDelta: 0, housing: "rent_freeze_alloc", labour: null },
+  },
+  lower_taxes: {
+    id: "lower_taxes",
+    label: "Lower State Taxes",
+    summary: "Cut state combined tax rates by 3 pp from this state's 2025 baseline (budget auto-balanced).",
+    override: { taxDelta: -0.03, housing: null, labour: null },
+  },
+  higher_taxes: {
+    id: "higher_taxes",
+    label: "Higher State Taxes",
+    summary: "Raise state combined tax rates by 3 pp from this state's 2025 baseline (budget auto-balanced).",
+    override: { taxDelta: 0.03, housing: null, labour: null },
+  },
+});
+
+const SYM_HIGH_PKG = { taxDelta: 0.03, housing: "exclusionary_zoning", labour: null };
+const SYM_LOW_PKG = { taxDelta: -0.03, housing: "by_right_abundance", labour: null };
+
+const COASTAL_7 = ["CA", "NY", "IL", "NJ", "MA", "WA", "OR"];
+const SUNBELT_8 = ["TX", "FL", "TN", "NC", "AZ", "GA", "UT", "ID"];
+
+function buildPairedOverrides(highStates, lowStates) {
+  const out = {};
+  for (const s of highStates) out[s] = { ...SYM_HIGH_PKG };
+  for (const s of lowStates) out[s] = { ...SYM_LOW_PKG };
+  return out;
+}
+
+// 4 paired symmetric curated Federalism scenarios (matched canonically by expanded overrides; no URL scenario codes).
+// Pure +/-3 pp tax + 1-tier housing contrast (Restrictive Zoning vs. By-Right Permitting) with identical national labour rules.
+export const FEDERALISM_SCENARIOS = deepFreeze({
+  ca_tx_fl: {
+    id: "ca_tx_fl",
+    label: "Three-State Contrast (CA \u2191 / TX\u00b7FL \u2193)",
+    short: "CA \u00b7 TX \u00b7 FL",
+    pairId: "ca_tx_fl_mirror",
+    summary: "Contrasts +3 pp state taxes and restrictive zoning in California against -3 pp state taxes and by-right permitting in Texas and Florida (same national labour rules, relative to each state's 2025 baseline).",
+    overrides: buildPairedOverrides(["CA"], ["TX", "FL"]),
+  },
+  ca_tx_fl_mirror: {
+    id: "ca_tx_fl_mirror",
+    label: "Three-State Mirror (TX\u00b7FL \u2191 / CA \u2193)",
+    short: "TX\u00b7FL \u00b7 CA",
+    pairId: "ca_tx_fl",
+    summary: "Exact symmetric swap: contrasts +3 pp state taxes and restrictive zoning in Texas and Florida against -3 pp state taxes and by-right permitting in California (same national labour rules, relative to each state's 2025 baseline).",
+    overrides: buildPairedOverrides(["TX", "FL"], ["CA"]),
+  },
+  divergent_regions: {
+    id: "divergent_regions",
+    label: "Divergent Regions (7 \u2191 / 8 \u2193)",
+    short: "7 vs. 8 States",
+    pairId: "divergent_regions_mirror",
+    summary: "Applies +3 pp state taxes and restrictive zoning across 7 states (CA, NY, IL, NJ, MA, WA, OR) versus -3 pp state taxes and by-right permitting across 8 states (TX, FL, TN, NC, AZ, GA, UT, ID), relative to each state's 2025 baseline.",
+    overrides: buildPairedOverrides(COASTAL_7, SUNBELT_8),
+  },
+  divergent_regions_mirror: {
+    id: "divergent_regions_mirror",
+    label: "Divergent Regions Mirror (8 \u2191 / 7 \u2193)",
+    short: "8 vs. 7 States",
+    pairId: "divergent_regions",
+    summary: "Exact symmetric swap: applies +3 pp state taxes and restrictive zoning across 8 states (TX, FL, TN, NC, AZ, GA, UT, ID) versus -3 pp state taxes and by-right permitting across 7 states (CA, NY, IL, NJ, MA, WA, OR), relative to each state's 2025 baseline.",
+    overrides: buildPairedOverrides(SUNBELT_8, COASTAL_7),
+  },
+});
+
+// External Scenario Lab macro shock profiles (frozen outside scalar PARAMS_V3; tagged basis: "assumption").
+// Applied identically to active, compare B, and Status Quo counterfactual paths so Shapley/waterfall identities stay exact.
+export const SHOCK_PROFILES = deepFreeze({
+  none: {
+    id: "none",
+    code: "no",
+    label: "No External Shock",
+    short: "None",
+    basis: "assumption",
+    defaultOnsetTurn: 0,
+    rampQuarters: 0,
+    peakQuarters: 0,
+    tailQuarters: 0,
+    summary: "Baseline world with zero exogenous macro shocks (exact v0.2 identity).",
+    note: "Neutral shared counterfactual world.",
+    impulses: {
+      cpiImpulse: 0,
+      tfpLevelDrag: 0,
+      tfpGrowthBoost: 0,
+      userCostSpread: 0,
+      demandImpulse: 0,
+      importPriceLogSpike: 0,
+      armingtonTightenWeight: 0,
+      energyCapAmpWeight: 0,
+      aiAdoptionSensitive: false,
+    },
+    sectorTilts: {},
+  },
+  energy_shock: {
+    id: "energy_shock",
+    code: "en",
+    label: "Energy Price Shock",
+    short: "Energy Shock",
+    basis: "assumption",
+    defaultOnsetTurn: 2,
+    rampQuarters: 2,
+    peakQuarters: 6,
+    tailQuarters: 6,
+    summary: "+2.2 pp cost-push CPI impulse and -1.4% energy-input TFP drag over Years 2-5; boosts energy-producing mining states while squeezing transport, utilities, and manufacturing.",
+    note: "Stylized scenario assumption modeled on global oil/gas supply disruptions (Hamilton 2003); amplifies shortages when price caps bind.",
+    impulses: {
+      cpiImpulse: 0.022,
+      tfpLevelDrag: 0.014,
+      tfpGrowthBoost: 0,
+      userCostSpread: 0,
+      demandImpulse: 0,
+      importPriceLogSpike: 0,
+      armingtonTightenWeight: 0,
+      energyCapAmpWeight: 1,
+      aiAdoptionSensitive: false,
+    },
+    sectorTilts: {
+      mining: 0.18,
+      transportation: -0.05,
+      utilities: -0.04,
+      manufacturing: -0.03,
+      agriculture: -0.02,
+    },
+  },
+  ai_boom: {
+    id: "ai_boom",
+    code: "ai",
+    label: "AI Productivity Boom",
+    short: "AI Boom",
+    basis: "assumption",
+    defaultOnsetTurn: 2,
+    rampQuarters: 4,
+    peakQuarters: 28,
+    tailQuarters: 8,
+    summary: "+0.80%/yr frontier TFP surge over Years 2-11 tilted toward information and professional services; adoption scales with private enterprise share, labour flexibility, and after-tax corporate returns.",
+    note: "Stylized scenario assumption; institutional adoption direction per Bartelsman et al. (2013), Acemoglu & Restrepo (2018), and Akcigit et al. (2022).",
+    impulses: {
+      cpiImpulse: 0,
+      tfpLevelDrag: 0,
+      tfpGrowthBoost: 0.008,
+      userCostSpread: 0,
+      demandImpulse: 0,
+      importPriceLogSpike: 0,
+      armingtonTightenWeight: 0,
+      energyCapAmpWeight: 0,
+      aiAdoptionSensitive: true,
+    },
+    sectorTilts: {
+      information: 0.14,
+      professional: 0.10,
+      finance: 0.04,
+      management: 0.03,
+    },
+  },
+  credit_crunch: {
+    id: "credit_crunch",
+    code: "cc",
+    label: "Credit Crunch",
+    short: "Credit Crunch",
+    basis: "assumption",
+    defaultOnsetTurn: 2,
+    rampQuarters: 2,
+    peakQuarters: 4,
+    tailQuarters: 6,
+    summary: "+350 bps private financing spread and -2.8% aggregate demand shock over Years 2-4; activates slack-dependent fiscal multipliers and tests sovereign debt headroom.",
+    note: "Stylized scenario assumption; credit-spread transmission direction per Gilchrist & Zakrajsek (2012), AER 102(4).",
+    impulses: {
+      cpiImpulse: 0,
+      tfpLevelDrag: 0,
+      tfpGrowthBoost: 0,
+      userCostSpread: 0.035,
+      demandImpulse: -0.028,
+      importPriceLogSpike: 0,
+      armingtonTightenWeight: 0,
+      energyCapAmpWeight: 0,
+      aiAdoptionSensitive: false,
+    },
+    sectorTilts: {
+      construction: -0.08,
+      finance: -0.06,
+      real_estate: -0.05,
+      manufacturing: -0.04,
+    },
+  },
+  supply_chain: {
+    id: "supply_chain",
+    code: "sc",
+    label: "Supply-Chain Disruption",
+    short: "Supply Chain",
+    basis: "assumption",
+    defaultOnsetTurn: 2,
+    rampQuarters: 2,
+    peakQuarters: 3,
+    tailQuarters: 6,
+    summary: "+14% landed foreign input price spike and temporary short-run trade substitution tightening over Years 2-4, concentrated in import-intensive manufacturing and freight hubs.",
+    note: "Stylized scenario assumption modeled on global container and intermediate-goods bottlenecks (Boehm et al. 2019).",
+    impulses: {
+      cpiImpulse: 0.012,
+      tfpLevelDrag: 0,
+      tfpGrowthBoost: 0,
+      userCostSpread: 0,
+      demandImpulse: 0,
+      importPriceLogSpike: 0.14,
+      armingtonTightenWeight: 1,
+      energyCapAmpWeight: 0,
+      aiAdoptionSensitive: false,
+    },
+    sectorTilts: {
+      manufacturing: -0.07,
+      wholesale: -0.04,
+      transportation: -0.04,
+      retail: -0.03,
+    },
+  },
+});
+
 function makeDial(code, key, min, max, step, format, label, note) {
-  const spec = PARAMS_V2[key];
+  const spec = PARAMS_V3[key];
   const maxStep = Math.ceil((max - min) / step - 1e-9);
   return {
     code,
@@ -779,7 +1343,7 @@ function makeDial(code, key, min, max, step, format, label, note) {
   };
 }
 
-// Top-10 safe tweakable Model Book elasticity dials (frozen, append-only 2-char URL codes).
+// 14 safe tweakable Model Book elasticity dials (frozen, append-only 2-char URL codes; v0.2's ls..as preserved).
 export const MODEL_BOOK_DIALS = deepFreeze([
   makeDial("ls", "labor_supply_total", 0.20, 0.50, 0.01, "dec2",
     "Labor Supply Elasticity",
@@ -811,6 +1375,18 @@ export const MODEL_BOOK_DIALS = deepFreeze([
   makeDial("as", "armington_sigma", 2.0, 4.5, 0.1, "dec1",
     "Armington Trade Elasticity",
     "Long-run trade volume substitution elasticity for tariffs and foreign retaliation."),
+  makeDial("hz", "housing_omega_byright", 1.000, 1.050, 0.002, "dec3",
+    "By-Right Housing TFP Multiplier",
+    "Spatial-allocation productivity gain from nationwide or state by-right permitting (Hsieh & Moretti)."),
+  makeDial("ft", "fed_cap_tax_elas", 0.60, 2.80, 0.10, "dec2",
+    "Interstate Tax Mobility Elasticity",
+    "State business and capital reallocation sensitivity to relative state tax deltas (Suarez Serrato & Zidar)."),
+  makeDial("fp", "fed_cap_pub_offset", 0.00, 1.00, 0.05, "dec2",
+    "State Public-Service Tax Offset",
+    "Share of auto-balanced state tax revenue valued by firms as productive local public services (0 = pure tax drag, 1 = full offset)."),
+  makeDial("ai", "shock_ai_soe_elas", 0.00, 1.50, 0.05, "dec2",
+    "AI Adoption Private-Share Sensitivity",
+    "Elasticity of AI Productivity Boom TFP gains to private enterprise share (0 = regime-neutral AI adoption)."),
 ]);
 
 export const MODEL_BOOK_DIAL_BY_CODE = deepFreeze(
@@ -868,7 +1444,7 @@ function isParamRegistry(obj) {
 /**
  * Encode modified Model Book dial overrides as a deterministic rules signature:
  * dot-separated `<2-char-code><base36-step>` tokens in strictly ascending code order,
- * omitting dials equal to their PARAMS_V2 default. Returns "" when no dials differ.
+ * omitting dials equal to their PARAMS_V3 default. Returns "" when no dials differ.
  *
  * @param {Record<string, number>|Map<string, number>|null|undefined} overrides
  * @returns {string}
@@ -929,23 +1505,23 @@ export function parseRulesSig(sig) {
 
 /**
  * Return a memoized, deeply frozen parameter registry applying clamped overrides on top of `base`
- * without ever mutating `PARAMS_V2` or `base`.
+ * without ever mutating `PARAMS_V3` or `base`.
  *
- * Canonical call: `withOverrides(overrides, base = PARAMS_V2)`.
+ * Canonical call: `withOverrides(overrides, base = PARAMS_V3)`.
  * Also safely handles `(base, overrides)` if a registry is passed as the first argument.
  *
  * @param {Record<string, number>|Map<string, number>|null|undefined} overrides
- * @param {object} [base=PARAMS_V2]
- * @returns {typeof PARAMS_V2}
+ * @param {object} [base=PARAMS_V3]
+ * @returns {typeof PARAMS_V3}
  */
-export function withOverrides(overrides = null, base = PARAMS_V2) {
+export function withOverrides(overrides = null, base = PARAMS_V3) {
   let effOverrides = overrides;
   let effBase = base;
   if (isParamRegistry(overrides) && !isParamRegistry(base)) {
     effBase = overrides;
     effOverrides = base;
   }
-  if (!effBase || typeof effBase !== "object") effBase = PARAMS_V2;
+  if (!effBase || typeof effBase !== "object") effBase = PARAMS_V3;
 
   const entries = readOverrideEntries(effOverrides);
   if (entries.length === 0) return effBase;
@@ -966,7 +1542,7 @@ export function withOverrides(overrides = null, base = PARAMS_V2) {
 
   normalized.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 
-  const useMemo = effBase === PARAMS_V2;
+  const useMemo = effBase === PARAMS_V3;
   const cacheKey = useMemo
     ? normalized.map(([k, v]) => `${k}=${v}`).join("|")
     : null;
@@ -995,8 +1571,8 @@ export function withOverrides(overrides = null, base = PARAMS_V2) {
   return frozen;
 }
 
-/** Extract a plain key -> scalar number map from PARAMS_V2 (or custom overrides). */
-export function paramValues(registry = PARAMS_V2) {
+/** Extract a plain key -> scalar number map from PARAMS_V3 (or custom overrides). */
+export function paramValues(registry = PARAMS_V3) {
   const out = {};
   for (const [k, spec] of Object.entries(registry)) out[k] = spec.value;
   return out;

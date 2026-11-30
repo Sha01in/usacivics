@@ -4,11 +4,81 @@
 // above the canvas. Dragging updates compare.x and calls app.requestDraw() ONLY.
 
 import { lensColors } from "../../world.js";
-import { PRESETS } from "../../sim/params.js";
+import { PRESETS, FEDERALISM_SCENARIOS } from "../../sim/params.js";
 
 export const SPLIT_MIN_FRAC = 0.15;
 export const SPLIT_MAX_FRAC = 0.85;
 export const SPLIT_DEFAULT_FRAC = 0.50;
+export const UNIFORM_COMPARE_ID = "uniform";
+export const UNIFORM_COMPARE_LABEL = "Uniform (No Overrides)";
+
+const SPLIT_PLAQUE_MAX_CHARS = 26;
+
+function stripFedParens(str) {
+  return String(str || "")
+    .replace(/\s*\((?:[^)]*[\u2191\u2193\u00b7]|[^)]*\bvs\.?\b[^)]*|[A-Z]{2}(?:\s*[,/]\s*[A-Z]{2})+)\)\s*/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function shortPresetLabel(rawLeft, presetId) {
+  if (presetId && PRESETS[presetId]) return PRESETS[presetId].short || PRESETS[presetId].label;
+  const clean = String(rawLeft || "").trim();
+  for (const p of Object.values(PRESETS)) {
+    if (p.label === clean || p.short === clean) return p.short || p.label;
+  }
+  if (/^custom\s+policy$/i.test(clean)) return "Custom";
+  return clean;
+}
+
+function shortFedLabel(rawRight, fedScenarioId) {
+  if (fedScenarioId && fedScenarioId !== "none" && FEDERALISM_SCENARIOS[fedScenarioId]) {
+    return FEDERALISM_SCENARIOS[fedScenarioId].short || stripFedParens(FEDERALISM_SCENARIOS[fedScenarioId].label);
+  }
+  const clean = stripFedParens(rawRight);
+  for (const sc of Object.values(FEDERALISM_SCENARIOS)) {
+    if (stripFedParens(sc.label).toLowerCase() === clean.toLowerCase()) {
+      return sc.short || clean;
+    }
+  }
+  return clean;
+}
+
+/**
+ * Format a concise A-side Split View plaque label so curated federalism scenarios
+ * (e.g. "Three-State Contrast") and composed labels ("Command + CA · TX · FL") never
+ * truncate with "..." inside .es-split-plaque-a.
+ */
+export function formatSplitPlaqueLabel(rawLabel, simView = null) {
+  const sv = simView || null;
+  const ovCount = Number.isFinite(sv?.stateOverrideCount)
+    ? sv.stateOverrideCount
+    : (sv?.stateOverrides && typeof sv.stateOverrides === "object" ? Object.keys(sv.stateOverrides).length : 0);
+  const fedId = typeof sv?.federalismScenarioId === "string" ? sv.federalismScenarioId : "none";
+  const pid = typeof sv?.presetId === "string" ? sv.presetId : "";
+
+  let text = stripFedParens(rawLabel);
+
+  // If overrides are active and caller passed plain Status Quo, promote the federalism label.
+  if (ovCount > 0 && (!text || (pid === "status_quo" && /^status quo\b/i.test(text)))) {
+    const sc = fedId && fedId !== "none" ? FEDERALISM_SCENARIOS[fedId] : null;
+    text = sc ? stripFedParens(sc.label) : `${ovCount} ${ovCount === 1 ? "State" : "States"}`;
+  }
+
+  // Composed "National + Federalism": shorten to presetShort + fedShort when too wide for plaque.
+  const plusIdx = text.indexOf(" + ");
+  if (plusIdx > 0 && text.length > SPLIT_PLAQUE_MAX_CHARS) {
+    const leftRaw = text.slice(0, plusIdx).trim();
+    const rightRaw = text.slice(plusIdx + 3).trim();
+    const leftShort = shortPresetLabel(leftRaw, pid);
+    const candidate = `${leftShort} + ${rightRaw}`;
+    if (candidate.length <= SPLIT_PLAQUE_MAX_CHARS) return candidate;
+    const rightShort = shortFedLabel(rightRaw, fedId);
+    return `${leftShort} + ${rightShort}`;
+  }
+
+  return text || "Regime A";
+}
 
 function clampFrac(f) {
   const n = Number(f);
@@ -17,6 +87,7 @@ function clampFrac(f) {
 }
 
 function defaultLabelForPreset(presetId, fallback) {
+  if (presetId === UNIFORM_COMPARE_ID) return UNIFORM_COMPARE_LABEL;
   if (presetId && PRESETS[presetId]) return PRESETS[presetId].label;
   if (presetId === "custom") return "Custom Policy";
   return fallback;
@@ -34,6 +105,7 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
   let curPresetIdB = "status_quo";
   let curLabelA = "Regime A";
   let curLabelB = PRESETS.status_quo.label;
+  let curHasOverrides = false;
   let curSimViewB = null;
   let curLensB = null;
   let curColors = null;
@@ -82,11 +154,44 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     return { colors: curColors, dim: curDim };
   }
 
-  function syncSelectOptions(presetId, label) {
+  function inferHasOverrides(explicit) {
+    if (explicit !== undefined) return Boolean(explicit);
+    const sv = app?.state?.simView;
+    if (typeof sv?.stateOverrideCount === "number") return sv.stateOverrideCount > 0;
+    if (sv?.stateOverrides && typeof sv.stateOverrides === "object") {
+      return Object.keys(sv.stateOverrides).length > 0;
+    }
+    return curHasOverrides;
+  }
+
+  function syncSelectOptions(presetId, label, hasOverrides = curHasOverrides) {
     if (!selectBEl || typeof document === "undefined") return;
+    const isUniform = presetId === UNIFORM_COMPARE_ID;
     const isPreset = Boolean(presetId && Object.hasOwn(PRESETS, presetId));
+
+    // Show "Uniform (No Overrides)" ONLY when active A-side has state overrides.
+    let uniformOpt = selectBEl.querySelector?.('option[data-uniform="1"]') || null;
+    if (hasOverrides) {
+      if (!uniformOpt) {
+        uniformOpt = document.createElement("option");
+        uniformOpt.setAttribute?.("data-uniform", "1");
+        uniformOpt.value = UNIFORM_COMPARE_ID;
+        uniformOpt.textContent = UNIFORM_COMPARE_LABEL;
+        if (typeof selectBEl.insertBefore === "function" && selectBEl.firstChild) {
+          selectBEl.insertBefore(uniformOpt, selectBEl.firstChild);
+        } else {
+          selectBEl.appendChild?.(uniformOpt);
+        }
+      } else {
+        uniformOpt.value = UNIFORM_COMPARE_ID;
+        uniformOpt.textContent = UNIFORM_COMPARE_LABEL;
+      }
+    } else if (uniformOpt) {
+      uniformOpt.remove?.();
+    }
+
     let customOpt = selectBEl.querySelector?.('option[data-custom="1"]') || null;
-    if (!isPreset && presetId) {
+    if (!isPreset && !isUniform && presetId) {
       if (!customOpt) {
         customOpt = document.createElement("option");
         customOpt.setAttribute?.("data-custom", "1");
@@ -97,7 +202,9 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     } else if (customOpt) {
       customOpt.remove?.();
     }
-    selectBEl.value = String(presetId || "status_quo");
+
+    const effectiveValue = isUniform && !hasOverrides ? "status_quo" : String(presetId || "status_quo");
+    selectBEl.value = effectiveValue;
   }
 
   function syncDividerDom(x) {
@@ -111,8 +218,12 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
   }
 
   function syncPlaquesDom() {
-    if (labelAEl) labelAEl.textContent = curLabelA;
-    syncSelectOptions(curPresetIdB, curLabelB);
+    if (labelAEl) {
+      const displayA = formatSplitPlaqueLabel(curLabelA, app?.state?.simView);
+      labelAEl.textContent = displayA;
+      labelAEl.setAttribute?.("title", curLabelA);
+    }
+    syncSelectOptions(curPresetIdB, curLabelB, curHasOverrides);
   }
 
   function publishCompare(x) {
@@ -203,6 +314,7 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     selectBEl.className = "es-split-select";
     selectBEl.setAttribute?.("data-split-select-b", "");
     selectBEl.setAttribute?.("aria-label", "Compare regime (right side)");
+    if (selectBEl.style) selectBEl.style.maxWidth = "200px";
     for (const preset of Object.values(PRESETS)) {
       const opt = document.createElement("option");
       opt.value = preset.id;
@@ -363,6 +475,7 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     labelB,
     presetIdB,
     xFrac,
+    hasOverrides,
   } = {}) {
     if (destroyed) return;
     if (xFrac !== undefined) dividerFrac = clampFrac(xFrac);
@@ -370,6 +483,9 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     curSimViewB = simViewB;
     curLensB = lensB;
     curPresetIdB = presetIdB ?? simViewB?.presetId ?? "status_quo";
+    curHasOverrides = hasOverrides !== undefined
+      ? Boolean(hasOverrides)
+      : (inferHasOverrides(undefined) || curPresetIdB === UNIFORM_COMPARE_ID);
     curLabelA = labelA ?? app?.state?.simView?.presetLabel ?? defaultLabelForPreset(app?.state?.simView?.presetId, "Regime A");
     curLabelB = labelB ?? simViewB?.presetLabel ?? defaultLabelForPreset(curPresetIdB, "Status Quo 2025");
 
@@ -399,6 +515,7 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     labelA,
     labelB,
     presetIdB,
+    hasOverrides,
   } = {}) {
     if (!openState || destroyed) return;
     let needsBake = false;
@@ -411,6 +528,9 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
       needsBake = true;
     }
     if (presetIdB !== undefined) curPresetIdB = presetIdB;
+    if (hasOverrides !== undefined || app?.state?.simView) {
+      curHasOverrides = inferHasOverrides(hasOverrides);
+    }
     if (labelA !== undefined) curLabelA = labelA;
     if (labelB !== undefined) curLabelB = labelB;
 
@@ -447,6 +567,7 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     const wasOpen = openState;
     const hadCompare = Boolean(app?.state?.compare);
     openState = false;
+    curHasOverrides = false;
     curSimViewB = null;
     curLensB = null;
     curColors = null;

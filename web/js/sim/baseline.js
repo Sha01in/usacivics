@@ -1,4 +1,4 @@
-// Baseline normalizer for the USACiv Economic Strategy Simulator (v0.2).
+// Baseline normalizer for the USACiv Economic Strategy Simulator (v0.5).
 // Pure DOM-free ES module (imports nothing outside web/js/sim/).
 //
 // Converts shipped static JSON datasets (nation, states, cities, counties, trade,
@@ -12,10 +12,116 @@ import {
   WORKER_YIELD_SECTORS,
   validateMacroBaseline,
 } from "./types.js";
-import { PARAMS_V2 } from "./params.js";
+import { PARAMS_V3 } from "./params.js";
 
 const N_SECTORS = SECTOR_KEYS.length;
 const YIELD_KEYS = Object.freeze(["food", "production", "gold", "science", "culture"]);
+
+// Pointy-top "odd-r" hex neighbour offsets matching web/js/hex.js (kept self-contained so sim/ has zero external imports).
+const HEX_NEIGHBOURS = [
+  [[1, 0], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1]], // even rows
+  [[1, 0], [1, 1], [0, 1], [-1, 0], [0, -1], [1, -1]],   // odd rows
+];
+
+function hexNeighbour(idx, dir, cols, rows) {
+  const c = idx % cols;
+  const r = (idx / cols) | 0;
+  const [dc, dr] = HEX_NEIGHBOURS[r & 1][dir];
+  const nc = c + dc;
+  const nr = r + dr;
+  return nc < 0 || nr < 0 || nc >= cols || nr >= rows ? -1 : nr * cols + nc;
+}
+
+/**
+ * Calibrated geographic housing supply constraint proxy phi_geo in [0.05, 0.95] from shipped
+ * world.json water (1-ring + footprint), relief, pct.wetland, and pct.developed.
+ * Higher phi_geo = tighter geographic buildable-land constraints (direction per Saiz 2010 QJE).
+ */
+function computeGeoConstraintForCells(cells, rawWorld, weights) {
+  if (!Array.isArray(cells) || cells.length === 0 || !rawWorld) return null;
+  const water = rawWorld.water;
+  const relief = rawWorld.relief;
+  const pct = rawWorld.pct;
+  const cols = rawWorld.grid?.cols ?? 0;
+  const rows = rawWorld.grid?.rows ?? 0;
+  const nCells = rawWorld.owner?.length ?? water?.length ?? 0;
+  if (!Array.isArray(water) || !Array.isArray(relief) || nCells <= 0) return null;
+
+  const fSet = new Set();
+  for (let k = 0; k < cells.length; k++) {
+    const idx = cells[k];
+    if (typeof idx === "number" && idx >= 0 && idx < nCells) fSet.add(idx);
+  }
+  if (fSet.size === 0) return null;
+
+  const ring = new Set(fSet);
+  if (cols > 0 && rows > 0) {
+    for (const idx of fSet) {
+      for (let d = 0; d < 6; d++) {
+        const nb = hexNeighbour(idx, d, cols, rows);
+        if (nb >= 0 && nb < nCells) ring.add(nb);
+      }
+    }
+  }
+
+  let waterCount = 0;
+  for (const idx of ring) {
+    if (water[idx] > 0) waterCount++;
+  }
+  const fracWater = ring.size > 0 ? waterCount / ring.size : 0;
+
+  const wetland = Array.isArray(pct?.wetland) ? pct.wetland : null;
+  const developed = Array.isArray(pct?.developed) ? pct.developed : null;
+  let steepSum = 0;
+  let wetSum = 0;
+  let devSum = 0;
+  for (const idx of fSet) {
+    const r = relief[idx] || 0;
+    steepSum += r >= 2 ? 1 : r === 1 ? 0.55 : 0;
+    if (wetland) wetSum += (wetland[idx] || 0) / 100;
+    if (developed) devSum += (developed[idx] || 0) / 100;
+  }
+
+  const n = fSet.size;
+  const raw = weights.water * fracWater
+    + weights.steep * (steepSum / n)
+    + weights.wetland * (wetSum / n)
+    + weights.dev * (devSum / n);
+  return clamp(raw, 0.05, 0.95);
+}
+
+/** Freeze and normalize macro_baseline.json `ak_hi_split` metadata for display-only AK/HI cards. */
+function buildAkHiSplit(rawSplit) {
+  if (!rawSplit || typeof rawSplit !== "object") return null;
+  const akSectorShares = new Float64Array(N_SECTORS);
+  for (let i = 0; i < N_SECTORS; i++) {
+    const k = SECTOR_KEYS[i];
+    const v = rawSplit.ak_sector_shares?.[k];
+    akSectorShares[i] = typeof v === "number" && Number.isFinite(v) ? clamp(v, 0, 1) : 0.5;
+  }
+  const akPop = finiteOr(rawSplit.AK?.population, 0);
+  const hiPop = finiteOr(rawSplit.HI?.population, 0);
+  const exactPopShareAk = akPop + hiPop > 0
+    ? akPop / (akPop + hiPop)
+    : finiteOr(rawSplit.pop_share?.AK, 0.341061);
+  return Object.freeze({
+    source: String(rawSplit.source || ""),
+    pop_share: Object.freeze({ AK: exactPopShareAk, HI: 1 - exactPopShareAk }),
+    gdp_share: Object.freeze({
+      AK: finiteOr(rawSplit.gdp_share?.AK, 0.38),
+      HI: finiteOr(rawSplit.gdp_share?.HI, 0.62),
+    }),
+    emp_share: Object.freeze({
+      AK: finiteOr(rawSplit.emp_share?.AK, 0.348),
+      HI: finiteOr(rawSplit.emp_share?.HI, 0.652),
+    }),
+    overseas_gov_gdp_usd: finiteOr(rawSplit.overseas_gov_gdp_usd, 0),
+    ak_sector_shares: Object.freeze({ ...rawSplit.ak_sector_shares }),
+    akSectorShares,
+    AK: Object.freeze({ ...rawSplit.AK }),
+    HI: Object.freeze({ ...rawSplit.HI }),
+  });
+}
 
 // Bitmask indices for baseline-null yields on each CBSA (e.g. 4 employed:null micros).
 export const YIELD_NULL_FOOD = 1 << 0;
@@ -507,8 +613,8 @@ export function buildBaseline({
     const ruralPop0 = Math.max(0, pop0 - sumCityPop);
 
     // 3. FAF5 merchandise trade exposure per zone, CBSA, state, and AK_HI
-    const tradeOpenCap = PARAMS_V2.trade_open_cap.value;
-    const gammaTilt = PARAMS_V2.regional_trade_tilt.value;
+    const tradeOpenCap = PARAMS_V3.trade_open_cap.value;
+    const gammaTilt = PARAMS_V3.regional_trade_tilt.value;
     const zones = Array.isArray(trade?.zones) ? trade.zones : [];
     const nZones = zones.length;
     const zoneMeta = new Array(nZones);
@@ -689,6 +795,136 @@ export function buildBaseline({
       }
     }
 
+    // 4b. Cross-state metro footprint-cell shares (by mapped hex area in world.owner)
+    // and calibrated geographic housing supply constraint/elasticity proxy from world.json.
+    const geoWeights = {
+      water: PARAMS_V3.housing_geo_water_wt.value,
+      steep: PARAMS_V3.housing_geo_steep_wt.value,
+      wetland: PARAMS_V3.housing_geo_wetland_wt.value,
+      dev: PARAMS_V3.housing_geo_dev_wt.value,
+    };
+    const geoBase = PARAMS_V3.housing_geo_base.value;
+    const fallbackGeoConstraint = 0.25;
+
+    const cityStateShares = new Array(nCities);
+    const cityGeoConstraint = new Float64Array(nCities);
+    const cityGeoElasticity = new Float64Array(nCities);
+
+    for (let c = 0; c < nCities; c++) {
+      const meta = cityMeta[c];
+      const fp = Array.isArray(cityList[c].footprint) ? cityList[c].footprint : [];
+      const listed = meta.states;
+      const listedRank = new Map();
+      for (let j = 0; j < listed.length; j++) listedRank.set(listed[j], j);
+
+      // Count mapped US hex cells in this CBSA's footprint per state.
+      const listedCounts = new Map();
+      const anyCounts = new Map();
+      let listedTotal = 0;
+      let anyTotal = 0;
+      if (nCells > 0) {
+        for (let k = 0; k < fp.length; k++) {
+          const cell = fp[k];
+          if (cell < 0 || cell >= nCells) continue;
+          const st = cellToState[cell];
+          if (st < 0 || st >= nStates) continue;
+          anyCounts.set(st, (anyCounts.get(st) || 0) + 1);
+          anyTotal++;
+          const ab = stateMeta[st].abbr;
+          if (listedRank.size === 0 || listedRank.has(ab)) {
+            listedCounts.set(st, (listedCounts.get(st) || 0) + 1);
+            listedTotal++;
+          }
+        }
+      }
+
+      const useCounts = listedTotal > 0 ? listedCounts : anyCounts;
+      const useTotal = listedTotal > 0 ? listedTotal : anyTotal;
+      if (useTotal > 0) {
+        const entries = [];
+        for (const [stIdx, cnt] of useCounts.entries()) {
+          entries.push({
+            stateIdx: stIdx,
+            abbr: stateMeta[stIdx].abbr,
+            share: cnt / useTotal,
+          });
+        }
+        entries.sort((a, b) => {
+          if (b.share !== a.share) return b.share - a.share;
+          const ra = listedRank.has(a.abbr) ? listedRank.get(a.abbr) : 999;
+          const rb = listedRank.has(b.abbr) ? listedRank.get(b.abbr) : 999;
+          if (ra !== rb) return ra - rb;
+          return a.abbr < b.abbr ? -1 : a.abbr > b.abbr ? 1 : 0;
+        });
+        // Reconcile sub-ULP rounding dust on the largest share so shares sum identically to 1.0.
+        let sumShare = 0;
+        for (let k = 0; k < entries.length; k++) sumShare += entries[k].share;
+        if (entries.length > 0 && Math.abs(sumShare - 1) > 0) {
+          entries[0].share += 1 - sumShare;
+        }
+        cityStateShares[c] = Object.freeze(entries.map((e) => Object.freeze(e)));
+      } else if (meta.stateIdx >= 0) {
+        cityStateShares[c] = Object.freeze([
+          Object.freeze({
+            stateIdx: meta.stateIdx,
+            abbr: stateMeta[meta.stateIdx].abbr,
+            share: 1,
+          }),
+        ]);
+      } else {
+        cityStateShares[c] = Object.freeze([]);
+      }
+
+      const geoCells = fp.length > 0 ? fp : (meta.cell >= 0 ? [meta.cell] : []);
+      const phi = computeGeoConstraintForCells(geoCells, rawWorld, geoWeights);
+      const phiVal = phi !== null ? phi : fallbackGeoConstraint;
+      cityGeoConstraint[c] = phiVal;
+      cityGeoElasticity[c] = geoBase + phiVal;
+    }
+
+    const stateCells = Array.from({ length: nStates }, () => []);
+    for (let i = 0; i < nCells; i++) {
+      const st = cellToState[i];
+      if (st >= 0 && st < nStates) stateCells[st].push(i);
+    }
+
+    const stateGeoConstraint = new Float64Array(nStateUnits);
+    const stateGeoElasticity = new Float64Array(nStateUnits);
+    let natGeoNum = 0;
+    let natGeoDen = 0;
+    const stateHasGeo = new Uint8Array(nStates);
+
+    for (let s = 0; s < nStates; s++) {
+      let phi = computeGeoConstraintForCells(stateCells[s], rawWorld, geoWeights);
+      if (phi === null) {
+        // Fallback for states with 0 mapped hex cells (e.g. DC): GDP-weighted average of CBSAs listing this state.
+        const abbr = stateMeta[s].abbr;
+        let cNum = 0;
+        let cDen = 0;
+        for (let c = 0; c < nCities; c++) {
+          if (cityMeta[c].stateIdx === s || cityMeta[c].states.includes(abbr)) {
+            const w = cityGdp0[c] > 0 ? cityGdp0[c] : 1;
+            cNum += cityGeoConstraint[c] * w;
+            cDen += w;
+          }
+        }
+        if (cDen > 0) phi = cNum / cDen;
+      }
+      if (phi !== null) {
+        stateGeoConstraint[s] = phi;
+        stateHasGeo[s] = 1;
+        natGeoNum += phi * stateGdp0[s];
+        natGeoDen += stateGdp0[s];
+      }
+    }
+    const natMeanGeoConstraint = natGeoDen > 0 ? natGeoNum / natGeoDen : fallbackGeoConstraint;
+    for (let s = 0; s < nStates; s++) {
+      if (!stateHasGeo[s]) stateGeoConstraint[s] = natMeanGeoConstraint;
+      stateGeoElasticity[s] = geoBase + stateGeoConstraint[s];
+    }
+    stateGeoConstraint[akHiIdx] = natMeanGeoConstraint;
+    stateGeoElasticity[akHiIdx] = geoBase + natMeanGeoConstraint;
+
     // 5. Optional null-safe county summary (never required for hex projection)
     const countySummary = buildCountySummary(
       counties,
@@ -705,6 +941,8 @@ export function buildBaseline({
       science: Object.freeze(WORKER_YIELD_SECTORS.science.map((k) => SECTOR_INDEX[k])),
       culture: Object.freeze(WORKER_YIELD_SECTORS.culture.map((k) => SECTOR_INDEX[k])),
     });
+
+    const akHiSplitReg = buildAkHiSplit(macroCopy.ak_hi_split);
 
     regional = {
       nStates,
@@ -736,6 +974,8 @@ export function buildBaseline({
       stateRawPriceCapWeight,
       stateTradeOpen,
       stateTradeTiltWeight,
+      stateGeoConstraint,
+      stateGeoElasticity,
       cityMeta,
       cityById,
       cityGdp0,
@@ -759,6 +999,9 @@ export function buildBaseline({
       cityTradeOpen,
       cityZoneIdx,
       cityTradeTiltWeight,
+      cityStateShares,
+      cityGeoConstraint,
+      cityGeoElasticity,
       zoneMeta,
       zoneGdp0,
       zoneTradeUsd0,
@@ -767,8 +1010,11 @@ export function buildBaseline({
       cellToCity,
       counties: countySummary,
       workerYieldSectorIndices,
+      akHiSplit: akHiSplitReg,
     };
   }
+
+  const akHiSplit = regional ? regional.akHiSplit : buildAkHiSplit(macroCopy.ak_hi_split);
 
   return {
     year0,
@@ -793,6 +1039,7 @@ export function buildBaseline({
     sectorPriceCapWeight,
     sectorCycBeta,
     macro: macroCopy,
+    akHiSplit,
     regional,
   };
 }

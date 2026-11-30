@@ -2,7 +2,10 @@
 // Hooks into app.registerShareDecorator (main.js) and composeImage (share.js).
 // Zero impact on Explore mode when app.state.simView == null.
 
-import { PRESETS } from "../../sim/params.js";
+import { PRESETS, FEDERALISM_SCENARIOS, SHOCK_PROFILES } from "../../sim/params.js";
+import { normalizeStateOverrides, detectFederalismScenario } from "../../sim/presets.js";
+import { normalizeShock } from "../../sim/shocks.js";
+import { formatFedSig, formatShockSig } from "../../sim/codec.js";
 import { BASELINE_YEAR, MODEL_VERSION } from "../../sim/types.js";
 import { SIM_BRAND, getShareBrandOverrides, getCompareShareOverrides } from "./brand.js";
 import { formatSignedPct } from "./waterfall.js";
@@ -10,6 +13,7 @@ import { formatSignedPct } from "./waterfall.js";
 const SERIF = '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
 const SANS = '-apple-system, "Segoe UI", system-ui, sans-serif';
 const SHORTAGE_SPLIT_THRESHOLD = 0.005;
+const MAX_STATES_IN_PLAQUE = 6;
 
 const COLORS = Object.freeze({
   gold: "#c9a45c",
@@ -20,6 +24,8 @@ const COLORS = Object.freeze({
   neg: "#e89578",
   warn: "#f0b65a",
   danger: "#ef7464",
+  fedBorder: "#a78bfa",
+  fedInk: "#e4dbff",
   tileBg: "rgba(10, 17, 25, 0.72)",
   tileBorder: "rgba(201, 164, 92, 0.34)",
   plaqueBg: "rgba(17, 26, 37, 0.90)",
@@ -74,8 +80,26 @@ function shortMetroName(item) {
 }
 
 function shortRegimeLabel(presetId, fullLabel) {
+  if (presetId === "uniform" || presetId === "u") return "Uniform";
   if (presetId && PRESETS[presetId]?.short) return PRESETS[presetId].short;
   return String(fullLabel || "Custom Policy");
+}
+
+function federalismDisplayName(scenarioId) {
+  const sc = scenarioId && FEDERALISM_SCENARIOS[scenarioId];
+  if (sc && typeof sc.label === "string") {
+    const stripped = sc.label.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    return stripped || sc.label;
+  }
+  return "State Policy Lab";
+}
+
+export function formatOverriddenStatesPlaque(states, maxShown = MAX_STATES_IN_PLAQUE) {
+  if (!Array.isArray(states) || states.length === 0) return "";
+  if (states.length <= maxShown) {
+    return `STATES WITH OWN POLICY: ${states.join(" \u00b7 ")}`;
+  }
+  return `STATES WITH OWN POLICY: ${states.slice(0, maxShown).join(" \u00b7 ")} +${states.length - maxShown} more`;
 }
 
 function deltaColor(val, deadzone = 0.001) {
@@ -109,6 +133,24 @@ function assertRulesProvenance(simView, name = "simView") {
   if (typeof simView?.rulesSig !== "string") {
     throw new Error(`shareCard: ${name}.rulesSig must be a string ("" for default rules)`);
   }
+  if (typeof simView?.fedSig !== "string") {
+    throw new Error(`shareCard: ${name}.fedSig must be a string ("" for uniform national policy)`);
+  }
+  if (typeof simView?.shockSig !== "string") {
+    throw new Error(`shareCard: ${name}.shockSig must be a string ("" for no external shock)`);
+  }
+  const expectedFedSig = formatFedSig(simView.stateOverrides);
+  if (expectedFedSig !== simView.fedSig) {
+    throw new Error(
+      `shareCard: ${name}.fedSig ("${simView.fedSig}") does not match ${name}.stateOverrides ("${expectedFedSig}")`,
+    );
+  }
+  const expectedShockSig = formatShockSig(simView.shock);
+  if (expectedShockSig !== simView.shockSig) {
+    throw new Error(
+      `shareCard: ${name}.shockSig ("${simView.shockSig}") does not match ${name}.shock ("${expectedShockSig}")`,
+    );
+  }
 }
 
 function resolveRulesCount(simView, extra) {
@@ -118,6 +160,47 @@ function resolveRulesCount(simView, extra) {
     return simView.rulesSig.split(".").filter(Boolean).length;
   }
   return 0;
+}
+
+function resolveStateOverrides(simView, extra) {
+  const raw = simView?.stateOverrides ?? extra?.stateOverrides ?? null;
+  return normalizeStateOverrides(raw);
+}
+
+function resolveShockSpec(simView, extra) {
+  const raw = simView?.shock ?? extra?.shock ?? null;
+  return normalizeShock(raw);
+}
+
+function readAkHiChipText(akHi, lens) {
+  if (!akHi || !lens || !lens.isSim) return null;
+  const metric = lens.metric || (
+    lens.id === "sim-prosperity" ? "prosperity"
+      : lens.id === "sim-growth" ? "growth"
+        : lens.id === "sim-shortage" ? "shortage"
+          : lens.id === "sim-migration" ? "migration"
+            : lens.id === "sim-trade-exposure" ? "trade_exposure"
+              : null
+  );
+  if (!metric || metric === "trade_exposure") return null;
+
+  let val = null;
+  let formatted = null;
+  if (metric === "prosperity") {
+    val = akHi.gdpVsSq ?? akHi.vsSq?.gdp ?? null;
+    if (Number.isFinite(val)) formatted = formatSignedPct(val, 1);
+  } else if (metric === "growth") {
+    val = akHi.growth ?? (Number.isFinite(akHi.gdpHat) ? akHi.gdpHat - 1 : null);
+    if (Number.isFinite(val)) formatted = formatSignedPct(val, 1);
+  } else if (metric === "shortage") {
+    val = akHi.shortage ?? null;
+    if (Number.isFinite(val)) formatted = `${(val * 100).toFixed(1)}%`;
+  } else if (metric === "migration") {
+    val = akHi.cum_migration_rate ?? null;
+    if (Number.isFinite(val)) formatted = formatSignedPct(val, 1);
+  }
+  if (formatted == null) return null;
+  return { text: `AK+HI (off-map) ${formatted}`, value: val, metric };
 }
 
 function resolveSnapshot(simView, extra, app, origSelection) {
@@ -149,6 +232,42 @@ function resolveSnapshot(simView, extra, app, origSelection) {
       : SIM_BRAND.modelVersion;
   const rulesCount = resolveRulesCount(simView, extra);
 
+  const stateOverrides = resolveStateOverrides(simView, extra);
+  const hasFederalism = Object.keys(stateOverrides).length > 0;
+  const federalismScenarioId = hasFederalism
+    ? (simView?.federalismScenarioId && FEDERALISM_SCENARIOS[simView.federalismScenarioId]
+      ? simView.federalismScenarioId
+      : detectFederalismScenario(stateOverrides))
+    : "none";
+  const overriddenStates = hasFederalism
+    ? (FEDERALISM_SCENARIOS[federalismScenarioId]
+      ? Object.keys(FEDERALISM_SCENARIOS[federalismScenarioId].overrides)
+      : Object.keys(stateOverrides))
+    : [];
+  const fedName = hasFederalism ? federalismDisplayName(federalismScenarioId) : "";
+  const fedSlug = hasFederalism
+    ? (federalismScenarioId && federalismScenarioId !== "custom" && federalismScenarioId !== "none"
+      ? federalismScenarioId
+      : "state-policy-lab")
+    : "";
+  const isUniformNational = presetId === "status_quo";
+  const displayLabel = hasFederalism
+    ? (isUniformNational ? fedName : `${presetLabel} + ${fedName}`)
+    : presetLabel;
+  const displayShort = hasFederalism
+    ? (isUniformNational ? fedName : `${shortRegimeLabel(presetId, presetLabel)} + ${fedName}`)
+    : shortRegimeLabel(presetId, presetLabel);
+  const displaySlug = hasFederalism
+    ? (isUniformNational ? fedSlug : `${slugPreset(presetId)}-${slugPreset(fedSlug)}`)
+    : presetId;
+
+  const shock = resolveShockSpec(simView, extra);
+  const hasShock = shock.id !== "none";
+  const shockProfile = hasShock ? (SHOCK_PROFILES[shock.id] || null) : null;
+  const shockLabel = hasShock ? (shockProfile?.short || shockProfile?.label || shock.id) : "";
+  const shockOnset = hasShock ? (shock.onset || shock.onsetTurn || shockProfile?.defaultOnsetTurn || 2) : 0;
+  const shockHeaderTag = hasShock ? `${shockLabel.toUpperCase()} (Y${shockOnset})` : "";
+
   const selectedCity = app?.state?.selectedCity ?? null;
   const selectedState = app?.state?.selectedState ?? null;
   const cityProj = selectedCity && typeof simView?.city === "function" ? simView.city(selectedCity) : null;
@@ -160,12 +279,17 @@ function resolveSnapshot(simView, extra, app, origSelection) {
     const svB = cmp.simView;
     const natB = svB?.national ?? svB?.nation ?? null;
     const sqB = svB?.sqNational ?? svB?.sqNation ?? sqNational ?? natB;
-    const presetIdB = cmp.presetId ?? svB?.presetId ?? "status_quo";
+    const rawIdB = cmp.presetId ?? svB?.presetId ?? "status_quo";
+    const presetIdB = rawIdB === "u" ? "uniform" : rawIdB;
     const presetLabelB =
-      cmp.label ||
-      svB?.presetLabel ||
-      PRESETS[presetIdB]?.label ||
-      (presetIdB === "custom" ? "Custom Policy" : PRESETS.status_quo.label);
+      presetIdB === "uniform"
+        ? "Uniform"
+        : (
+          cmp.label ||
+          svB?.presetLabel ||
+          PRESETS[presetIdB]?.label ||
+          (presetIdB === "custom" ? "Custom Policy" : PRESETS.status_quo.label)
+        );
     const cityProjB = selectedCity && typeof svB?.city === "function" ? svB.city(selectedCity) : null;
     const stateProjB = selectedState != null && typeof svB?.state === "function" ? svB.state(selectedState) : null;
     compare = {
@@ -180,18 +304,35 @@ function resolveSnapshot(simView, extra, app, origSelection) {
   }
 
   const isV1Legacy = Boolean(simView?.isV1Legacy || cmp?.simView?.isV1Legacy);
+  const isV2Legacy = !isV1Legacy && Boolean(simView?.isV2Legacy || cmp?.simView?.isV2Legacy);
+  const isScenarioLab = hasFederalism || hasShock;
 
   return {
     presetId,
     presetLabel,
+    displayLabel,
+    displayShort,
+    displaySlug,
     turn,
     year,
     modelVersion,
     rulesCount,
     isV1Legacy,
+    isV2Legacy,
+    isScenarioLab,
+    stateOverrides,
+    hasFederalism,
+    federalismScenarioId,
+    overriddenStates,
+    shock,
+    hasShock,
+    shockLabel,
+    shockOnset,
+    shockHeaderTag,
     national,
     sqNational,
     regional,
+    akHi: regional?.akHi ?? null,
     selectedCity,
     selectedState,
     cityProj,
@@ -213,7 +354,7 @@ export function paintCompareMapPlaques(ctx, geom, snap) {
   const plaqueH = 26;
   const py = Math.max(8, mapH - plaqueH - 12);
   const padX = 18;
-  const maxPlaqueW = 208;
+  const maxPlaqueW = 280;
 
   const drawPlaque = (side, text, alignRight) => {
     ctx.save();
@@ -236,8 +377,82 @@ export function paintCompareMapPlaques(ctx, geom, snap) {
     ctx.restore();
   };
 
-  drawPlaque("A", shortRegimeLabel(snap.presetId, snap.presetLabel), false);
-  drawPlaque("B", shortRegimeLabel(snap.compare.presetId, snap.compare.presetLabel), true);
+  const labelA = snap.displayShort || shortRegimeLabel(snap.presetId, snap.presetLabel);
+  const labelB = shortRegimeLabel(snap.compare.presetId, snap.compare.presetLabel);
+  drawPlaque("A", labelA, false);
+  drawPlaque("B", labelB, true);
+}
+
+/**
+ * Paint the bottom-left Federalism state-override plaque (`STATES WITH OWN POLICY: CA · TX · FL`)
+ * strictly inside the map canvas (`y ∈ [0, geom.mapH]`). Returns the top Y edge drawn so an
+ * optional AK+HI chip can stack cleanly above it.
+ */
+export function paintFederalismMapPlaque(ctx, geom, snap, bottomEdgeY = null) {
+  if (!snap?.hasFederalism || !Array.isArray(snap.overriddenStates) || snap.overriddenStates.length === 0) {
+    return bottomEdgeY;
+  }
+  const mapH = geom?.mapH ?? 782;
+  const plaqueH = 26;
+  const padX = 18;
+  const maxPlaqueW = 460;
+  const bottomY = Number.isFinite(bottomEdgeY) ? bottomEdgeY : (mapH - 12);
+  const py = Math.max(8, bottomY - plaqueH);
+  const rawLabel = formatOverriddenStatesPlaque(snap.overriddenStates, MAX_STATES_IN_PLAQUE);
+
+  ctx.save();
+  ctx.font = `700 11.5px ${SANS}`;
+  const label = fitText(ctx, geom, rawLabel, maxPlaqueW - 22);
+  const tw = ctx.measureText ? ctx.measureText(label).width : label.length * 6.8;
+  const bw = Math.min(maxPlaqueW, Math.ceil(tw + 22));
+
+  ctx.fillStyle = COLORS.plaqueBg;
+  ctx.fillRect(padX, py, bw, plaqueH);
+  ctx.strokeStyle = COLORS.fedBorder;
+  ctx.lineWidth = 1.25;
+  ctx.strokeRect(padX + 0.5, py + 0.5, bw - 1, plaqueH - 1);
+
+  ctx.fillStyle = COLORS.fedInk;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, padX + 11, py + plaqueH / 2 + 0.5);
+  ctx.restore();
+  return py - 6;
+}
+
+/**
+ * Paint the compact off-map `AK+HI (off-map) ±X.X%` chip bottom-left above plaques.
+ * Automatically hidden on Trade Exposure (`sim-trade-exposure`) and non-sim lenses.
+ */
+export function paintAkHiMapChip(ctx, geom, snap, lens = null, bottomEdgeY = null) {
+  const chip = readAkHiChipText(snap?.akHi ?? snap?.regional?.akHi ?? null, lens);
+  if (!chip) return bottomEdgeY;
+
+  const mapH = geom?.mapH ?? 782;
+  const chipH = 24;
+  const padX = 18;
+  const maxChipW = 240;
+  const bottomY = Number.isFinite(bottomEdgeY) ? bottomEdgeY : (mapH - 12);
+  const py = Math.max(8, bottomY - chipH);
+
+  ctx.save();
+  ctx.font = `600 11px ${SANS}`;
+  const label = fitText(ctx, geom, chip.text, maxChipW - 20);
+  const tw = ctx.measureText ? ctx.measureText(label).width : label.length * 6.2;
+  const bw = Math.min(maxChipW, Math.ceil(tw + 20));
+
+  ctx.fillStyle = COLORS.plaqueBg;
+  ctx.fillRect(padX, py, bw, chipH);
+  ctx.strokeStyle = COLORS.tileBorder;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(padX + 0.5, py + 0.5, bw - 1, chipH - 1);
+
+  ctx.fillStyle = COLORS.ink;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, padX + 10, py + chipH / 2 + 0.5);
+  ctx.restore();
+  return py - 6;
 }
 
 /**
@@ -251,6 +466,8 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
   const bottomLimit = y0 + capH - 4;
   const cmp = snap.compare || null;
   const modelVer = snap.modelVersion || SIM_BRAND.modelVersion;
+  const regimeTitle = snap.displayLabel || snap.presetLabel || "Simulation";
+  const hasShock = Boolean(snap.hasShock && snap.shockHeaderTag);
 
   const nat = snap.national;
   const sq = snap.sqNational || nat;
@@ -307,11 +524,20 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
 
   const rightReserve = (hasRamp ? rw + (isExploreLens ? 12 : 20) : 0) + (isExploreLens ? exploreW + 12 : 0);
   const headerMaxW = Math.max(150, centerW - rightReserve);
-  const headerLabel = cmp
-    ? `${snap.presetLabel.toUpperCase()} vs ${cmp.presetLabel.toUpperCase()} \u00b7 YEAR ${snap.turn} (${snap.year})`
-    : isExploreLens
-      ? `${snap.presetLabel.toUpperCase()} \u00b7 YEAR ${snap.turn} (${snap.year}) VS SQ`
-      : `${snap.presetLabel.toUpperCase()} \u00b7 YEAR ${snap.turn} (${snap.year}) VS. STATUS QUO ${snap.year} \u00b7 ${modelVer}`;
+  const regimeUpper = regimeTitle.toUpperCase();
+  let headerLabel;
+  if (cmp) {
+    const cmpUpper = String(cmp.presetLabel || "Uniform").toUpperCase();
+    headerLabel = hasShock
+      ? `${regimeUpper} vs ${cmpUpper} \u00b7 ${snap.shockHeaderTag} \u00b7 YEAR ${snap.turn} (${snap.year})`
+      : `${regimeUpper} vs ${cmpUpper} \u00b7 YEAR ${snap.turn} (${snap.year})`;
+  } else if (hasShock) {
+    headerLabel = `${regimeUpper} \u00b7 ${snap.shockHeaderTag} \u00b7 YEAR ${snap.turn} (${snap.year})`;
+  } else if (isExploreLens) {
+    headerLabel = `${regimeUpper} \u00b7 YEAR ${snap.turn} (${snap.year}) VS SQ`;
+  } else {
+    headerLabel = `${regimeUpper} \u00b7 YEAR ${snap.turn} (${snap.year}) VS. STATUS QUO ${snap.year} \u00b7 ${modelVer}`;
+  }
 
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
@@ -375,7 +601,9 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
         ? `B ${formatSignedPct(tmrwVsSqB, 1)}`
         : nat?.tomorrowParts?.debtFactor != null && nat.tomorrowParts.debtFactor < 0.95
           ? `Debt ${nat.tomorrowParts.debtFactor.toFixed(2)}\u00d7`
-          : "vs Status Quo",
+          : hasShock
+            ? "vs SQ (same shock)"
+            : "vs Status Quo",
       subPx: 10.5,
       tone: "normal",
     },
@@ -505,7 +733,8 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
 
     ctx.font = `600 13px ${SANS}`;
     ctx.fillStyle = deltaColor(gdpVsSq);
-    const lineA = `A: ${shortRegimeLabel(snap.presetId, snap.presetLabel)} (${formatSignedPct(gdpVsSq, 1)})`;
+    const shortA = snap.displayShort || shortRegimeLabel(snap.presetId, snap.presetLabel);
+    const lineA = `A: ${shortA} (${formatSignedPct(gdpVsSq, 1)})`;
     ctx.fillText(fitText(ctx, geom, lineA, rightMaxW), rx, y0 + 42);
 
     ctx.fillStyle = deltaColor(gdpVsSqB);
@@ -540,7 +769,10 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
 
       ctx.font = `italic 14px ${SERIF}`;
       ctx.fillStyle = COLORS.inkDim;
-      ctx.fillText(fitText(ctx, geom, `Baseline ${snap.year} \u00b7 Status Quo reference`, rightMaxW), rx, y0 + 45);
+      const baseText = hasShock
+        ? `Baseline ${snap.year} \u00b7 SQ (same shock)`
+        : `Baseline ${snap.year} \u00b7 Status Quo reference`;
+      ctx.fillText(fitText(ctx, geom, baseText, rightMaxW), rx, y0 + 45);
     }
   }
 
@@ -550,14 +782,14 @@ export function paintSimShareCaption(ctx, geom, snap, lens = null) {
 /**
  * Pure share-info decorator step invoked by registerSimShareDecorator.
  * Returns `info` untouched when app.state.simView == null.
- * Throws fail-closed if simView.rulesSig (or compare.simView.rulesSig) is missing.
+ * Throws fail-closed if simView (or compare.simView) is missing string rulesSig, fedSig, or shockSig.
  */
 export function decorateSimShareInfo(info, app, getState) {
   const simView = app?.state?.simView;
   if (!simView) return info;
 
-  // Fail-closed guard (Fable #89 §3): require explicit string rulesSig so custom-rule
-  // provenance can never be silently omitted on a Share Card.
+  // Fail-closed guard (Fable #89 §3 & v0.5): require explicit string rulesSig, fedSig, and shockSig
+  // so custom rules, state overrides, or external shocks can never be silently omitted on a Share Card.
   assertRulesProvenance(simView, "simView");
 
   const compare = app?.state?.compare ?? null;
@@ -575,24 +807,34 @@ export function decorateSimShareInfo(info, app, getState) {
 
   const brand = isCompare
     ? getCompareShareOverrides({
-      regimeA: snap.presetLabel,
+      regimeA: snap.displayLabel,
       regimeB: snap.compare.presetLabel,
       year: snap.year,
       rulesCount: snap.rulesCount,
       modelVersion: snap.modelVersion,
       isV1Legacy: snap.isV1Legacy,
+      isV2Legacy: snap.isV2Legacy,
+      isScenarioLab: snap.isScenarioLab,
     })
     : getShareBrandOverrides({
-      regimeLabel: snap.presetLabel,
+      regimeLabel: snap.displayLabel,
       year: snap.year,
       rulesCount: snap.rulesCount,
       modelVersion: snap.modelVersion,
       isV1Legacy: snap.isV1Legacy,
+      isV2Legacy: snap.isV2Legacy,
+      isScenarioLab: snap.isScenarioLab,
     });
 
   const fileName = isCompare
-    ? `usaciv-compare-${slugPreset(snap.presetId)}-vs-${slugPreset(snap.compare.presetId)}-${snap.year}.png`
-    : `usaciv-sim-${slugPreset(snap.presetId)}-${snap.year}.png`;
+    ? `usaciv-compare-${slugPreset(snap.displaySlug)}-vs-${slugPreset(snap.compare.presetId)}-${snap.year}.png`
+    : `usaciv-sim-${slugPreset(snap.displaySlug)}-${snap.year}.png`;
+
+  // Preserve the full composed national + federalism label in single-view subtitle too so long
+  // composed titles (e.g. "Command Economy + Three-State Contrast") remain legible untruncated.
+  const subtitle = !isCompare && snap.hasFederalism && snap.presetId !== "status_quo"
+    ? `${snap.displayLabel} \u00b7 Year ${snap.year}`
+    : brand.subtitle;
 
   return {
     ...info,
@@ -602,14 +844,23 @@ export function decorateSimShareInfo(info, app, getState) {
     hideDefaultLens: true,
     selection: null,
     title: brand.title,
-    subtitle: brand.subtitle,
+    subtitle,
     badge: brand.badge,
     site: brand.site,
     credit: compactShareCredit(brand),
     fileName,
     decorate(ctx, geom) {
       paintSimShareCaption(ctx, geom, snap, info?.lens ?? null);
-      if (isCompare) paintCompareMapPlaques(ctx, geom, snap);
+      const mapH = geom?.mapH ?? 782;
+      let leftBottomY = mapH - 12;
+      if (isCompare) {
+        paintCompareMapPlaques(ctx, geom, snap);
+        leftBottomY = Math.max(8, mapH - 26 - 12 - 6);
+      }
+      if (snap.hasFederalism) {
+        leftBottomY = paintFederalismMapPlaque(ctx, geom, snap, leftBottomY);
+      }
+      paintAkHiMapChip(ctx, geom, snap, info?.lens ?? null, leftBottomY);
     },
   };
 }

@@ -19,6 +19,7 @@ function injectCss() {
 function injectSessionCss() {
   injectStyleLink("econsim-drawer-css", "../../../css/econsim-drawer.css");
   injectStyleLink("econsim-place-css", "../../../css/econsim-place.css");
+  injectStyleLink("econsim-lab-css", "../../../css/econsim-lab.css");
 }
 
 /**
