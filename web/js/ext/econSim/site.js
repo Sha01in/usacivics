@@ -1,22 +1,142 @@
-// Canonical production site origin for static `/s/<slug>/` Open Graph & Twitter/X card URLs.
+// Canonical production identity, site origin, and zero-backend feedback URL builders
+// for USACivics (https://civics.playxtechnologies.com).
 //
-// Configuration for production launch:
-//   - Leave empty ("") for local development and Docker runs (`http://127.0.0.1:8770`).
-//     When empty, `tools/build_share_pages.js` omits absolute `og:url` / `og:image` / `canonical`
-//     tags while keeping relative redirects (`../../#sim=...`) functional, and `brand.js` falls
-//     back to `"usaciv-sim"` on exported Share Cards.
-//   - Before public launch, follow this exact 4-step deploy sequence:
-//       1. Set SITE_ORIGIN below to the canonical HTTPS origin with no trailing slash
-//          (e.g. `"https://usaciv.example.com"`).
-//       2. Re-capture all 11 1200x630 OG PNGs so baked card footers carry the live host:
-//          `node tools/capture_og_cards.js`
-//       3. Rebuild static `/s/<slug>/`, `web/about.html`, and `web/index.html` OG tags:
-//          `node tools/build_share_pages.js`
-//       4. Verify zero drift & non-empty origin:
-//          `node tools/build_share_pages.js --check --require-origin`
-//     (Note: once SITE_ORIGIN is non-empty, update the two localhost empty-origin test
-//      assertions in `tests/js/v10_sensitivity.test.js` and `tests/js/v10_launch.test.js`.)
+// Deployment / OG regeneration sequence whenever SITE_ORIGIN or branding changes:
+//   1. Update SITE_ORIGIN below (canonical HTTPS origin, no trailing slash, no path).
+//   2. Re-capture all 11 1200x630 OG PNGs so baked card footers carry the live host:
+//      `node tools/capture_og_cards.js`
+//   3. Rebuild static `/s/<slug>/`, `web/about.html`, and `web/index.html` OG tags:
+//      `node tools/build_share_pages.js`
+//   4. Verify zero drift & valid HTTPS origin:
+//      `node tools/build_share_pages.js --check --require-origin`
 //
-// Core `web/js/ui/share.js` `SITE_URL` remains intentionally untouched (`""`).
+// Core `web/js/app/share.js` `SITE_URL` remains intentionally untouched (`""`).
 
-export const SITE_ORIGIN = "";
+import { MODEL_VERSION } from "../../sim/types.js";
+
+export const SITE_ORIGIN = "https://civics.playxtechnologies.com";
+export const CREATOR_X_HANDLE = "Sha01in";
+export const CREATOR_X_URL = "https://x.com/Sha01in";
+export const GITHUB_REPO_URL = "https://github.com/Sha01in/usacivics";
+export const GITHUB_DISCUSSIONS_URL = "https://github.com/Sha01in/usacivics/discussions";
+export const CREATOR_BIO_LINE = "Built by a former Firaxis Civ IV & Civ V and Tesla Autopilot engineer.";
+
+const DEFAULT_PROVENANCE_SUMMARY = "3 cited / 139 calibrated / 55 assumption";
+const SIM_HASH_SAFE_RE = /^[0-9a-zA-Z.~!*_-]{1,512}$/;
+const MAX_TITLE_LEN = 120;
+const MAX_VERSION_LEN = 40;
+const MAX_PROV_LEN = 120;
+const MAX_BODY_LEN = 1000;
+const MAX_ISSUE_URL_LEN = 1800;
+const MAX_X_LABEL_LEN = 80;
+const X_TCO_URL_LEN = 23;
+const MAX_X_TEXT_LEN = 260;
+const MAX_X_PROSE_LEN = MAX_X_TEXT_LEN - X_TCO_URL_LEN - 1;
+
+function normalizeSimHash(raw) {
+  if (typeof raw !== "string") return "";
+  let s = raw.trim();
+  if (!s) return "";
+  const hashIdx = s.indexOf("#");
+  if (hashIdx >= 0) s = s.slice(hashIdx + 1);
+  if (s.includes("=")) {
+    try {
+      const sp = new URLSearchParams(s);
+      s = sp.get("sim") || "";
+    } catch {
+      s = "";
+    }
+  }
+  s = s.trim();
+  return SIM_HASH_SAFE_RE.test(s) ? s : "";
+}
+
+function cleanSingleLine(str, maxLen) {
+  if (typeof str !== "string") return "";
+  return str.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLen);
+}
+
+/**
+ * Build a prefilled GitHub new-issue URL for model critiques or defect reports,
+ * carrying the live scenario URL, MODEL_VERSION, and parameter provenance summary.
+ *
+ * @param {{ simHash?: string, modelVersion?: string, provenanceSummary?: string, title?: string }} [opts]
+ * @returns {string}
+ */
+export function buildFeedbackIssueUrl({
+  simHash = "",
+  modelVersion = MODEL_VERSION,
+  provenanceSummary = DEFAULT_PROVENANCE_SUMMARY,
+  title = "",
+} = {}) {
+  const cleanHash = normalizeSimHash(simHash);
+  const scenarioUrl = cleanHash ? `${SITE_ORIGIN}/#sim=${cleanHash}` : `${SITE_ORIGIN}/`;
+  const cleanVer = cleanSingleLine(modelVersion, MAX_VERSION_LEN) || MODEL_VERSION;
+  const cleanProv = cleanSingleLine(provenanceSummary, MAX_PROV_LEN) || DEFAULT_PROVENANCE_SUMMARY;
+  let cleanTitle = cleanSingleLine(title, MAX_TITLE_LEN)
+    || (cleanHash ? `Model critique / issue (${cleanHash.slice(0, 32)})` : "Model critique / issue");
+
+  let body = [
+    `Scenario: ${scenarioUrl}`,
+    `Model: ${cleanVer}`,
+    `Provenance: ${cleanProv}`,
+    "",
+    "### Critique / What looks off",
+    "",
+  ].join("\n");
+
+  if (body.length > MAX_BODY_LEN) {
+    body = body.slice(0, MAX_BODY_LEN);
+  }
+
+  const base = `${GITHUB_REPO_URL}/issues/new`;
+  const makeUrl = (t, b) => `${base}?${new URLSearchParams({ title: t, body: b }).toString()}`;
+  let url = makeUrl(cleanTitle, body);
+
+  if (url.length > MAX_ISSUE_URL_LEN) {
+    while (cleanTitle.length > 24 && url.length > MAX_ISSUE_URL_LEN) {
+      cleanTitle = cleanTitle.slice(0, Math.max(24, Math.floor(cleanTitle.length * 0.75)));
+      url = makeUrl(cleanTitle, body);
+    }
+    while (body.length > 64 && url.length > MAX_ISSUE_URL_LEN) {
+      body = body.slice(0, Math.max(64, Math.floor(body.length * 0.75)));
+      url = makeUrl(cleanTitle, body);
+    }
+  }
+
+  return url;
+}
+
+/**
+ * Build an X (Twitter) intent URL mentioning `@Sha01in` with the live scenario URL
+ * (or the canonical site root when no valid simulation hash is supplied).
+ * Never slices `scenarioUrl`: only surrounding prose is bounded to stay under X's
+ * character limit while accounting for X's fixed 23-character t.co URL length.
+ *
+ * @param {{ simHash?: string, label?: string }} [opts]
+ * @returns {string}
+ */
+export function buildXReplyUrl({ simHash = "", label = "" } = {}) {
+  const cleanHash = normalizeSimHash(simHash);
+  const scenarioUrl = cleanHash ? `${SITE_ORIGIN}/#sim=${cleanHash}` : `${SITE_ORIGIN}/`;
+  const prefix = `@${CREATOR_X_HANDLE}`;
+  const cleanLabel = cleanSingleLine(label, MAX_X_LABEL_LEN);
+
+  let prose;
+  if (cleanHash) {
+    prose = cleanLabel
+      ? `${prefix} Testing ${cleanLabel} on USACivics:`
+      : `${prefix} Testing a scenario on USACivics:`;
+  } else {
+    prose = cleanLabel
+      ? `${prefix} ${cleanLabel} on USACivics:`
+      : `${prefix} Exploring USACivics:`;
+  }
+
+  if (prose.length > MAX_X_PROSE_LEN) {
+    prose = prose.slice(0, MAX_X_PROSE_LEN).trimEnd();
+  }
+
+  const text = `${prose} ${scenarioUrl}`;
+  return `https://x.com/intent/tweet?${new URLSearchParams({ text }).toString()}`;
+}

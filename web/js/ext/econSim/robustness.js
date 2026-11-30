@@ -13,6 +13,11 @@ import {
   EMPIRICAL_BENCHMARKS,
 } from "../../sim/sensitivity.js";
 import { esc } from "../../format.js";
+import {
+  CREATOR_X_HANDLE,
+  buildFeedbackIssueUrl,
+  buildXReplyUrl,
+} from "./site.js";
 
 const MINUS = "\u2212";
 const ARROW = "\u2192";
@@ -440,6 +445,27 @@ export function createRobustnessPanel({ onApplyBundle } = {}) {
     `</details>`;
   }
 
+  function readLiveFeedbackContext(opts) {
+    const winApp = typeof window !== "undefined" ? window.__app : null;
+    let simHash = "";
+    if (typeof opts?.simHash === "string" && opts.simHash.trim()) {
+      simHash = opts.simHash.trim();
+    } else if (typeof winApp?.state?.simHash === "string" && winApp.state.simHash.trim()) {
+      simHash = winApp.state.simHash.trim();
+    } else if (typeof location !== "undefined" && typeof location.hash === "string") {
+      simHash = location.hash;
+    }
+    let label = "";
+    if (typeof opts?.label === "string" && opts.label.trim()) {
+      label = opts.label.trim();
+    } else if (typeof winApp?.state?.simScenario?.title === "string" && winApp.state.simScenario.title.trim()) {
+      label = winApp.state.simScenario.title.trim();
+    } else if (typeof winApp?.state?.simView?.presetLabel === "string" && winApp.state.simView.presetLabel.trim()) {
+      label = winApp.state.simView.presetLabel.trim();
+    }
+    return { simHash, label };
+  }
+
   function renderProvenanceFooterHtml(counts) {
     const parts = [
       `${counts.cited} cited`,
@@ -447,10 +473,23 @@ export function createRobustnessPanel({ onApplyBundle } = {}) {
       `${counts.assumption} assumption`,
     ];
     if (counts.custom > 0) parts.push(`${counts.custom} custom`);
+    const provSummary = parts.join(" / ");
+    const { simHash, label } = readLiveFeedbackContext(lastOpts);
+    const issueUrl = buildFeedbackIssueUrl({
+      simHash,
+      modelVersion: MODEL_VERSION,
+      provenanceSummary: provSummary,
+    });
+    const xUrl = buildXReplyUrl({ simHash, label });
+    const linkStyle = "color:var(--gold-bright,#ecd08e);text-decoration:underline;text-underline-offset:2px";
     return `<div class="es-rob-provenance" data-rob-provenance>` +
       `<span class="es-rob-prov-label">${esc(MODEL_VERSION)} provenance:</span> ` +
       `<span class="es-rob-prov-counts">${esc(parts.join(" \u00b7 "))}</span> ` +
       `<span class="muted">(${counts.total} scalars)</span>` +
+      ` <span class="es-rob-feedback" data-book-feedback>` +
+        `\u00b7 <a href="${esc(issueUrl)}" target="_blank" rel="noopener noreferrer" style="${linkStyle}" data-feedback-github data-econsim-feedback="github">Critique / Report Issue</a> ` +
+        `\u00b7 <a href="${esc(xUrl)}" target="_blank" rel="noopener noreferrer" style="${linkStyle}" data-feedback-x data-econsim-feedback="x">Mention @${esc(CREATOR_X_HANDLE)}</a>` +
+      `</span>` +
     `</div>`;
   }
 

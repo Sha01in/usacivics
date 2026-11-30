@@ -229,7 +229,11 @@ test("B4: share.js and web/index.html contain zero karpathy.ai/usaciv branding o
   const indexHtml = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
   assert.equal(indexHtml.includes("karpathy.ai/usaciv"), false, "web/index.html must not contain karpathy.ai/usaciv");
   assert.equal(indexHtml.toLowerCase().includes("atlas of the real economy"), false, "web/index.html must not contain upstream tagline");
-  assert.ok(indexHtml.includes("TODO: set canonical/og:url/og:image"), "web/index.html must document host configuration TODO");
+  assert.ok(
+    indexHtml.includes('<link rel="canonical" href="https://civics.playxtechnologies.com/">'),
+    "web/index.html must carry canonical production origin",
+  );
+  assert.equal(indexHtml.includes("TODO: set canonical/og:url/og:image"), false, "web/index.html must not leave pre-launch TODO once SITE_ORIGIN is set");
 });
 
 function makeMockCtx(width = 800, height = 600, onFill = null) {

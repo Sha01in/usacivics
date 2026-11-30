@@ -217,6 +217,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   let rulesCount = 0;
   let isV1Legacy = false;
   let isV2Legacy = false;
+  let legacySimHash = null;
 
   // v0.5 External Macro Shock, State-by-State Federalism, & Threshold Crisis Events
   let shock = normalizeShock(null);
@@ -383,9 +384,10 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   }
 
   function clearLegacyReplay() {
-    if (!isV1Legacy && !isV2Legacy) return;
+    if (!isV1Legacy && !isV2Legacy && legacySimHash == null) return;
     isV1Legacy = false;
     isV2Legacy = false;
+    legacySimHash = null;
     presetId = detectPresetId(schedule);
   }
 
@@ -712,7 +714,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     }
     if (isOpen && baseline) {
       stopPlay();
-      hydrateDecoded(decoded);
+      hydrateDecoded(decoded, String(rawHash));
       publish({ skipHashSync: true });
       syncHash({ immediate: true });
       return true;
@@ -1125,6 +1127,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     const scenarioMatch = currentHash ? findScenarioByHash(currentHash) : null;
     if (app?.state) {
       app.state.simHash = currentHash;
+      app.state.legacySimHash = (isV1Legacy || isV2Legacy) ? legacySimHash : null;
       app.state.simScenario = scenarioMatch;
     }
 
@@ -1491,9 +1494,12 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     return applyFederalismScenario("none", null, opts);
   }
 
-  function hydrateDecoded(decoded) {
+  function hydrateDecoded(decoded, rawHash = null) {
     isV1Legacy = Boolean(decoded.isV1Legacy);
     isV2Legacy = Boolean(decoded.isV2Legacy);
+    legacySimHash = (isV1Legacy || isV2Legacy) && typeof rawHash === "string" && rawHash.trim()
+      ? rawHash.trim()
+      : null;
     setRulesState(decoded.rules || {});
     setShockState(decoded.shock || null);
     setStateOverridesState(decoded.stateOverrides || {});
@@ -1559,7 +1565,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       const decoded = decodeSimHash(String(rawHash));
       if (decoded) {
         stopPlay();
-        hydrateDecoded(decoded);
+        hydrateDecoded(decoded, String(rawHash));
         skipHashSync = true;
       } else {
         app?.ui?.toast?.(
@@ -1570,6 +1576,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         if (!trajectory) {
           isV1Legacy = false;
           isV2Legacy = false;
+          legacySimHash = null;
           setRulesState({});
           setShockState(null);
           setStateOverridesState({});
@@ -1586,6 +1593,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       stopPlay();
       isV1Legacy = false;
       isV2Legacy = false;
+      legacySimHash = null;
       schedule = makeSchedule(initialPreset);
       presetId = initialPreset;
       turn = 0;
@@ -1595,6 +1603,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     } else if (!trajectory) {
       isV1Legacy = false;
       isV2Legacy = false;
+      legacySimHash = null;
       setRulesState({});
       setShockState(null);
       setStateOverridesState({});
@@ -1901,7 +1910,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     gallery?.close?.({ silent: true });
     civics?.close?.();
     await ensureBaseline();
-    hydrateDecoded(decoded);
+    hydrateDecoded(decoded, String(raw));
     publish({ skipHashSync: true });
     return true;
   }
@@ -1961,6 +1970,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     if (app?.state) {
       app.state.simView = null;
       app.state.simHash = null;
+      app.state.legacySimHash = null;
       app.state.simScenario = null;
       app.state.compare = null;
       app.state.simPlaying = false;

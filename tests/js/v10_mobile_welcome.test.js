@@ -485,7 +485,7 @@ test("index.js mounts static #econsim-welcome on empty hash with zero fetch, inj
     assert.match(welcome.textContent, /Policy simulator on this map\. Stylized, not a forecast\./);
     const galleryBtn = welcome.querySelector('[data-act="welcome-gallery"]');
     assert.ok(galleryBtn && galleryBtn.textContent.trim() === "Browse scenarios");
-    const aboutLink = welcome.querySelector('a[href="about.html"]');
+    const aboutLink = welcome.querySelector('a[href="/about"]');
     assert.ok(aboutLink && aboutLink.textContent.trim() === "About");
     const dismissBtn = welcome.querySelector('[data-act="welcome-dismiss"]');
     assert.ok(dismissBtn && dismissBtn.textContent.includes("\u2715"));

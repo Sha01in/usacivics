@@ -3,21 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>About | USACiv Economic Simulator</title>
-  <meta name="description" content="Methodology, parameter provenance, curated scenarios, and open-source credits for the USACiv Economic Simulator. Stylized simulation, not a forecast.">
+  <title>About | USACivics</title>
+  <meta name="description" content="Methodology, parameter provenance, curated scenarios, and open-source credits for USACivics. Stylized simulation, not a forecast.">
   <meta name="theme-color" content="#131e2a">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='31' fill='%23120d06'/%3E%3Ccircle cx='32' cy='32' r='29' fill='%23c9a45c'/%3E%3Ccircle cx='32' cy='32' r='24' fill='%232a4d8f'/%3E%3Cpath fill='%23f8f0d8' d='M32 14l4.9 11.3 12.2 1.1-9.3 8.1 2.8 12-10.6-6.4-10.6 6.4 2.8-12-9.3-8.1 12.2-1.1z'/%3E%3C/svg%3E">
+  <link rel="canonical" href="https://civics.playxtechnologies.com/about">
+  <meta property="og:url" content="https://civics.playxtechnologies.com/about">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="USACiv Economic Simulator">
-  <meta property="og:title" content="About USACiv Economic Simulator">
-  <meta property="og:description" content="Methodology, parameter provenance, curated scenarios, and open-source credits for the USACiv Economic Simulator. Stylized simulation, not a forecast.">
-  <meta property="og:image" content="/og/default.png?v=e7482b2e66">
+  <meta property="og:site_name" content="USACivics">
+  <meta property="og:title" content="About USACivics">
+  <meta property="og:description" content="Methodology, parameter provenance, curated scenarios, and open-source credits for USACivics. Stylized simulation, not a forecast.">
+  <meta property="og:image" content="https://civics.playxtechnologies.com/og/default.png?v=b64907eac2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="About USACiv Economic Simulator">
-  <meta name="twitter:description" content="Methodology, parameter provenance, curated scenarios, and open-source credits for the USACiv Economic Simulator. Stylized simulation, not a forecast.">
-  <meta name="twitter:image" content="/og/default.png?v=e7482b2e66">
+  <meta name="twitter:creator" content="@Sha01in">
+  <meta name="twitter:title" content="About USACivics">
+  <meta name="twitter:description" content="Methodology, parameter provenance, curated scenarios, and open-source credits for USACivics. Stylized simulation, not a forecast.">
+  <meta name="twitter:image" content="https://civics.playxtechnologies.com/og/default.png?v=b64907eac2">
   <style>
     :root {
       --bg: #0d1620; --panel: #131e2a; --panel-2: #1c2c3d; --ink: #efe4c6; --ink-dim: #b9ab88;
@@ -80,6 +83,9 @@
     .pill-fed { border-color: rgba(196,167,251,.5); color: var(--fed); }
     .sc-card p { margin: 0; font-size: 13.5px; color: var(--ink-dim); flex: 1; }
     .sc-foot { padding-top: 4px; font-size: 13px; }
+    .action-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    .action-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 4px; border: 1px solid var(--line); background: rgba(10,17,25,.65); color: var(--gold-bright); font-size: 13px; font-weight: 600; }
+    .action-btn:hover { text-decoration: none; border-color: var(--gold-bright); background: rgba(201,164,92,.14); }
     code { font-family: Consolas, ui-monospace, monospace; font-size: 12px; color: var(--gold-bright); }
     footer { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--ink-dim); font-size: 13px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
     @media (max-width: 720px) {
@@ -93,13 +99,13 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="./"><span class="emblem" aria-hidden="true">&#9733;</span><span>USACiv Economic Simulator</span></a>
+    <a class="brand" href="./"><span class="emblem" aria-hidden="true">&#9733;</span><span>USACivics</span></a>
     <a class="nav-cta" href="./">Interactive Map &#8594;</a>
   </header>
   <main>
     <section class="hero">
       <div class="hero-kicker">Model Overview &amp; Provenance &middot; PARAMS_V3</div>
-      <h1>USACiv Economic Simulator</h1>
+      <h1>USACivics</h1>
       <p>An interactive 4X-style U.S. strategy map paired with a deterministic, transparent macroeconomic policy simulator. Explore 2025 public baseline datasets in Explore mode, or open Simulate to test national civics, external macro shocks, state-by-state federalism packages, and split-view counterfactual comparisons across 524 U.S. metros and 48 contiguous states + DC mapped, plus off-map AK &amp; HI (50 states + DC total).</p>
       <div class="badge-row">
         <span class="disclaimer-pill">SIMULATION — not a forecast</span>
@@ -110,7 +116,7 @@
     <div class="grid-2">
       <section class="card">
         <h2>What It Is</h2>
-        <p>A zero-backend, client-side macroeconomic sandbox built to make institutional trade-offs legible on real U.S. economic geography:</p>
+        <p>Interactive exploration and simulation run locally in your browser; optional <code>/c/</code> custom social-card links evaluate the shared policy code statelessly on Cloudflare Workers to render a 1200&times;630 preview card (placing policy parameters in the URL path):</p>
         <ul>
           <li><strong>Interactive 2025 Baseline Atlas:</strong> Explore terrain, industry mix, income, demographics, infrastructure, and trade across 524 CBSAs and 48 contiguous states + DC mapped, plus off-map AK &amp; HI.</li>
           <li><strong>Five Policy Civics:</strong> Ownership, Prices, Money, Labour, and Housing institutional regimes.</li>
@@ -249,10 +255,30 @@
         </div>
     </section>
 
+    <div class="grid-2">
+      <section class="card">
+        <h2>Creator &amp; Open Critique</h2>
+        <p>Built by a former Firaxis Civ IV &amp; Civ V and Tesla Autopilot engineer.</p>
+        <p>Follow <a href="https://x.com/Sha01in" target="_blank" rel="noopener noreferrer">@Sha01in</a> on X or inspect the full open-source code and equations on <a href="https://github.com/Sha01in/usacivics" target="_blank" rel="noopener noreferrer">GitHub (<code>Sha01in/usacivics</code>)</a>. Every elasticity, shock profile, and threshold rule is public so economists and strategy-game players can challenge assumptions directly.</p>
+        <div class="action-links">
+          <a class="action-btn" href="https://github.com/Sha01in/usacivics/issues/new?title=Model+critique+%2F+issue&amp;body=Scenario%3A+https%3A%2F%2Fcivics.playxtechnologies.com%2F%0AModel%3A+PARAMS_V3%0AProvenance%3A+3+cited+%2F+139+calibrated+%2F+55+assumption%0A%0A%23%23%23+Critique+%2F+What+looks+off%0A" target="_blank" rel="noopener noreferrer">Critique Model / Report Issue (GitHub) &#8594;</a>
+          <a class="action-btn" href="https://github.com/Sha01in/usacivics/discussions" target="_blank" rel="noopener noreferrer">GitHub Discussions &#8594;</a>
+          <a class="action-btn" href="https://x.com/intent/tweet?text=%40Sha01in+Exploring+USACivics%3A+https%3A%2F%2Fcivics.playxtechnologies.com%2F" target="_blank" rel="noopener noreferrer">Mention @Sha01in on X &#8594;</a>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Privacy &amp; Telemetry</h2>
+        <p>Hosted on <strong>Cloudflare Workers</strong> with <strong>no cookies, no accounts, and no client-side analytics SDK</strong>. In Simulate mode on the production origin, the app sends at most four once-per-page-load coarse events (<code>sim_opened</code>, <code>policy_edited</code>, <code>share_copied</code>, <code>feedback_opened</code>) carrying only <code>scenario</code> (curated slug or <code>&quot;custom&quot;</code>), <code>lens</code>, <code>turn</code>, and 4-bit feature flags (never raw custom hashes).</p>
+        <p>An ephemeral in-memory per-page-load UUID (<code>page_id</code>) is never stored in cookies or browser storage and is dropped before writes to <strong>Cloudflare Workers Analytics Engine</strong>. When optional server-side <strong>PostHog</strong> forwarding is enabled, those same four coarse events are forwarded, keyed by that per-page-load UUID, with <code>$process_person_profile: false</code>, <code>$geoip_disable: true</code>, and zero IP, User-Agent, or browser header forwarding. Global Privacy Control (<code>navigator.globalPrivacyControl</code> / <code>Sec-GPC: 1</code>) suppresses all telemetry on both client and server.</p>
+        <p>Interactive exploration and simulation run locally in your browser; optional <code>/c/</code> custom social-card links evaluate the shared policy code statelessly on Cloudflare Workers to render a 1200&times;630 preview card (placing policy parameters in the URL path).</p>
+      </section>
+    </div>
+
     <section class="card section">
       <h2>Credits &amp; Open-Source Attribution</h2>
       <p><strong>Base Map &amp; Engine Fork:</strong> Independent fork of Andrej Karpathy&#39;s MIT-licensed <code>usaciv</code> base map and visualization shell; not affiliated with or endorsed by him. License terms are preserved in the repository <code>LICENSE</code> file.</p>
-      <p><strong>2025 Public Baseline Datasets:</strong> Built from public U.S. government and open geographic sources including the U.S. Census Bureau (ACS), Bureau of Economic Analysis (BEA), Congressional Budget Office (CBO), FHWA/BTS Freight Analysis Framework (FAF5), NOAA, USGS/MRLC, U.S. Energy Information Administration (EIA), and Natural Earth. All post-2025 simulated outputs are generated by the client-side model and do not represent official agency projections.</p>
+      <p><strong>2025 Public Baseline Datasets:</strong> Built from public U.S. government and open geographic sources including the U.S. Census Bureau (ACS), Bureau of Economic Analysis (BEA), Congressional Budget Office (CBO), FHWA/BTS Freight Analysis Framework (FAF5), NOAA, USGS/MRLC, U.S. Energy Information Administration (EIA), and Natural Earth. All post-2025 simulated outputs are generated by the deterministic simulation model and do not represent official agency projections.</p>
     </section>
 
     <footer>

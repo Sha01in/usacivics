@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-11-30T03:20:10.748Z",
-  "captureId": "e7482b2e66",
+  "generatedAt": "2026-11-30T04:42:11.511Z",
+  "captureId": "b64907eac2",
   "modelVersion": "PARAMS_V3",
   "dimensions": {
     "width": 1200,
@@ -15,10 +15,10 @@
       "lensMetric": null,
       "width": 1200,
       "height": 630,
-      "bytes": 1009899,
-      "sha256": "aeca60a1bd21c93d3e10b192de0f6e79abaeebb9ca9cc06dccb9ab536b7068ec",
+      "bytes": 1014578,
+      "sha256": "c8e13584cdaab6d78a91514bdf1c663fdb7fdfcfeaff631f14f5ee18506c802d",
       "headline": {
-        "title": "USACiv Economic Simulator",
+        "title": "USACivics",
         "kicker": "INTERACTIVE U.S. STRATEGY MAP",
         "deltas": [
           {
@@ -42,8 +42,8 @@
       "lensMetric": "prosperity",
       "width": 1200,
       "height": 630,
-      "bytes": 967528,
-      "sha256": "11c88d1ac19a7e6625fc4866153a7910a8cfb99656d6dfc93d9ce6b75df9d71e",
+      "bytes": 969509,
+      "sha256": "927e3add86388c777412e839b402d7cb59e637cea7a85c616154363e59d8dc75",
       "headline": {
         "title": "Free Market vs. Nordic",
         "kicker": "CORE REGIMES · YEAR 10 (2035) · SPLIT",
@@ -75,8 +75,8 @@
       "lensMetric": "prosperity",
       "width": 1200,
       "height": 630,
-      "bytes": 973434,
-      "sha256": "b0eb3391b9cb1adb6d2a954568f8650723d04544145fc13580092f4a2a8ce7c2",
+      "bytes": 975312,
+      "sha256": "7bf39305c0ec35e93d2636189f3b045dad927742118ad746c38ce47ea0c81890",
       "headline": {
         "title": "Nordic Bargain",
         "kicker": "CORE REGIMES · YEAR 10 (2035)",
@@ -108,8 +108,8 @@
       "lensMetric": "shortage",
       "width": 1200,
       "height": 630,
-      "bytes": 985012,
-      "sha256": "6ec2c57a1e8a4a64b3930bc271516f087d8ca3bc19d968de0ed724623240bc84",
+      "bytes": 987040,
+      "sha256": "499b7e09e1536329b6728c00ff0df7d09175a6a95ee0e76da3dd4826ca3712df",
       "headline": {
         "title": "State Socialism",
         "kicker": "CORE REGIMES · YEAR 10 (2035)",
@@ -141,8 +141,8 @@
       "lensMetric": "shortage",
       "width": 1200,
       "height": 630,
-      "bytes": 964913,
-      "sha256": "60c76b72db991aad004fb59b08365c29c8c21c5eff895badde207fd6cf38d20d",
+      "bytes": 966911,
+      "sha256": "b22d52acc60bd2339563988ac668a263a22d085c92b1bb461bcd391ecd8bb86f",
       "headline": {
         "title": "Command Economy",
         "kicker": "CORE REGIMES · YEAR 10 (2035) · SPLIT",
@@ -174,8 +174,8 @@
       "lensMetric": "prosperity",
       "width": 1200,
       "height": 630,
-      "bytes": 976493,
-      "sha256": "defc3f162a0782899b40fb70e3bcbad4c2b9dc5fd0fb4ffcf8e3a3add9f7a1fe",
+      "bytes": 978346,
+      "sha256": "2d563b3e975329e50979dd0f16399a16cdab01b642de38d625e926c025a0785e",
       "headline": {
         "title": "Tariff Wall",
         "kicker": "TRADE & MONEY · YEAR 10 (2035)",
@@ -207,8 +207,8 @@
       "lensMetric": "prosperity",
       "width": 1200,
       "height": 630,
-      "bytes": 985109,
-      "sha256": "20e16e2ca8024c15d2716fca0bc7cc44dd5086a7bfbfe70333225b47593f5eb1",
+      "bytes": 987277,
+      "sha256": "e5ff805129ee62568c5c82ac253958964136f0bdbb52fb878478c1c558f2a8ca",
       "headline": {
         "title": "Monetized Stimulus",
         "kicker": "TRADE & MONEY · YEAR 10 (2035)",
@@ -242,8 +242,8 @@
       "lensMetric": "shortage",
       "width": 1200,
       "height": 630,
-      "bytes": 972930,
-      "sha256": "a84ba1066a597a4b2cf09ef63ac0d9b3e892291c844bd525656e9bb1cf145e2f",
+      "bytes": 974761,
+      "sha256": "a5c2d3b824c91e540beb68a68a49577598d3b1dddcefcfce65ad42d415cd5630",
       "headline": {
         "title": "Energy Shock & Caps",
         "kicker": "EXTERNAL SHOCKS · YEAR 4 (2029) · SPLIT",
@@ -275,8 +275,8 @@
       "lensMetric": "growth",
       "width": 1200,
       "height": 630,
-      "bytes": 972120,
-      "sha256": "9ff6987c85cca4a34803ffaaf1c05d540f98bc274ac94f0004af8e2657ac73dc",
+      "bytes": 973812,
+      "sha256": "05dc7b191f01246a8fef15c17c9e23dc8b0386cb1519da615acde16207eda2b1",
       "headline": {
         "title": "AI Boom & Institutions",
         "kicker": "EXTERNAL SHOCKS · YEAR 10 (2035) · SPLIT",
@@ -308,8 +308,8 @@
       "lensMetric": "migration",
       "width": 1200,
       "height": 630,
-      "bytes": 975513,
-      "sha256": "141c4c9bad1aeadc2a6d742e3e80f99e67471292bf83eae1fc6d70a24f8f3077",
+      "bytes": 977308,
+      "sha256": "6d7c8432b1455bccad4858ee329a9ea36409888c064d103fb141e84a6f4ff0db",
       "headline": {
         "title": "Three-State Contrast",
         "kicker": "STATE FEDERALISM · YEAR 10 (2035) · SPLIT · PAIRED WITH MIRROR",
@@ -343,8 +343,8 @@
       "lensMetric": "migration",
       "width": 1200,
       "height": 630,
-      "bytes": 974493,
-      "sha256": "60d587ac996c09a4eb4416c00870c99934fd3d99568a76702e4ab473005c816b",
+      "bytes": 976355,
+      "sha256": "c64c76baf158473285012c85d23d292217cc4900ae84c2cdf4c90aa0dc1e1937",
       "headline": {
         "title": "Three-State Mirror",
         "kicker": "STATE FEDERALISM · YEAR 10 (2035) · SPLIT · PAIRED WITH MIRROR",

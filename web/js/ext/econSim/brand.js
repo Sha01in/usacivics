@@ -74,8 +74,8 @@ function buildShareBadge(rulesCount, { isScenarioLab = false, isV1Legacy = false
 }
 
 export const SIM_BRAND = deepFreeze({
-  name: "USACiv Economic Simulator",
-  productName: "USACiv Economic Simulator",
+  name: "USACivics",
+  productName: "USACivics",
   shortName: "EconSim",
   tagline: OG_TAGLINE,
   disclaimer: "SIMULATION \u2014 not a forecast",

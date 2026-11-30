@@ -26,7 +26,9 @@ import {
 import {
   mountShareLinks,
   buildScenarioCardUrl,
+  buildCustomCardUrl,
 } from "../../web/js/ext/econSim/shareLinks.js";
+import { encodeSimTransportToken } from "../../web/js/ext/econSim/cardToken.js";
 import {
   OG_GEOM,
   composeOgCard,
@@ -124,6 +126,13 @@ function makeMockElement(tag, attrs = {}) {
       }
     },
     getAttribute(k) { return attrMap.has(k) ? attrMap.get(k) : null; },
+    removeAttribute(k) {
+      attrMap.delete(k);
+      if (k.startsWith("data-")) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        delete this.dataset[camel];
+      }
+    },
     appendChild(child) {
       if (child.parentNode) child.remove();
       child.parentNode = el;
@@ -211,14 +220,25 @@ test("v1.0 Launch: tools/build_share_pages.js --check exits 0 and enforces --req
     `build_share_pages.js --check failed:\n${checkRes.stdout}\n${checkRes.stderr}`,
   );
 
-  // With SITE_ORIGIN === "", --require-origin must fail closed (exit 1)
+  // With canonical HTTPS SITE_ORIGIN configured, --check --require-origin must exit 0,
+  // while overriding --origin "" must still fail closed (exit non-zero).
   const reqRes = spawnSync(process.execPath, [scriptPath, "--check", "--require-origin"], {
     cwd: ROOT,
     encoding: "utf8",
   });
-  assert.notEqual(reqRes.status, 0, "--require-origin must exit non-zero while SITE_ORIGIN is empty");
+  assert.equal(
+    reqRes.status,
+    0,
+    `--check --require-origin failed:\n${reqRes.stdout}\n${reqRes.stderr}`,
+  );
+  const emptyReqRes = spawnSync(process.execPath, [scriptPath, "--check", "--require-origin", "--origin", ""], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  assert.notEqual(emptyReqRes.status, 0, "--require-origin must exit non-zero when --origin is empty");
   assert.throws(() => validateRequiredOrigin(""), /https:\/\//);
   assert.throws(() => validateRequiredOrigin("http://example.com"), /https:\/\//);
+  assert.throws(() => validateRequiredOrigin("https://example.com/subpath"), /https:\/\//);
   assert.equal(validateRequiredOrigin("https://usaciv.example.com/"), "https://usaciv.example.com");
 
   // Verify production HTTPS origin rendering vs empty origin rendering
@@ -378,7 +398,7 @@ test("v1.0 Launch: widened brand-bleed guard — zero karpathy.ai in any served 
   assert.equal(deriveSiteUrl(""), "usaciv-sim");
   assert.equal(deriveSiteUrl("https://usaciv.example.com/"), "usaciv.example.com");
   assert.equal(deriveSiteUrl("http://sim.example.org///"), "sim.example.org");
-  assert.equal(SIM_BRAND.siteUrl, "usaciv-sim");
+  assert.equal(SIM_BRAND.siteUrl, "civics.playxtechnologies.com");
 
   const tagline = getOgTagline();
   assert.equal(/\bcalibrated\b/i.test(tagline), false, "OG tagline must never use Calibrated");
@@ -401,9 +421,9 @@ test("v1.0 Launch: widened brand-bleed guard — zero karpathy.ai in any served 
 });
 
 // ---------------------------------------------------------------------------
-// 5. shareLinks.js curated button vs custom muted note vs Explore teardown
+// 5. shareLinks.js curated /s/<slug>/ & custom /c/<token> X-card button vs Explore teardown
 // ---------------------------------------------------------------------------
-test("v1.0 Launch: shareLinks.js injects curated /s/<slug>/ X-card link, swaps to muted note on custom hash, and tears down cleanly", async () => {
+test("v1.0 Launch: shareLinks.js injects curated /s/<slug>/ and custom /c/<token> X-card links, emits share-copied, and tears down cleanly", async () => {
   const prevDoc = globalThis.document;
   const prevLoc = globalThis.location;
 
@@ -478,20 +498,25 @@ test("v1.0 Launch: shareLinks.js injects curated /s/<slug>/ X-card link, swaps t
     assert.ok(xBtn.innerHTML.includes(`/s/${curatedScenario.slug}/`));
     assert.equal(childrenCurated[3], imgBtn, "Download image must follow immediately after injected X-card link");
 
-    // Clicking Copy X card link copies full /s/<slug>/ URL and sets exact status text
+    // Clicking Copy X card link copies full canonical /s/<slug>/ URL and sets exact status text
     await xBtn.dispatchClick();
-    assert.deepEqual(copied, [`http://127.0.0.1:8770/s/${curatedScenario.slug}/`]);
+    assert.deepEqual(copied, [`https://civics.playxtechnologies.com/s/${curatedScenario.slug}/`]);
     assert.equal(statusEl.textContent, "Opens national view with X preview card");
     assert.ok(toasts.includes("X card link copied"));
 
-    // Custom non-curated sim hash -> removes X-card button, shows single muted note
+    // Custom non-curated sim hash -> upgrades to active /c/<token> X-card link button
     app.state.simHash = "3.fm.7";
     app.state.simScenario = null;
     app.emit("sim:update", { simView: app.state.simView, simHash: "3.fm.7", scenario: null });
-    assert.equal(pop.querySelector('[data-econsim-share="x-card"]'), null);
-    const note = pop.querySelector('[data-econsim-share="custom-note"]');
-    assert.ok(note, "custom sim state must render muted note");
-    assert.equal(note.textContent, "Copy link replays this exact run; X previews show the generic card.");
+    const customBtn = pop.querySelector('[data-econsim-share="x-card"]');
+    assert.ok(customBtn, "custom sim state must render active /c/<token> X-card button");
+    assert.equal(customBtn.getAttribute("data-card-kind"), "custom");
+    assert.equal(customBtn.getAttribute("data-token"), encodeSimTransportToken("3.fm.7"));
+    assert.ok(customBtn.innerHTML.includes("Copy X card link"));
+    assert.ok(customBtn.innerHTML.includes("/c/\u2026"));
+    assert.equal(pop.querySelector('[data-econsim-share="custom-note"]'), null);
+    await customBtn.dispatchClick();
+    assert.equal(copied[copied.length - 1], `https://civics.playxtechnologies.com/c/${encodeSimTransportToken("3.fm.7")}`);
 
     // Explore mode (!simView) -> cleans all injected nodes
     app.state.simView = null;
@@ -511,9 +536,11 @@ test("v1.0 Launch: shareLinks.js injects curated /s/<slug>/ X-card link, swaps t
     assert.equal(pop.querySelector('[data-econsim-share="custom-note"]'), null);
     assert.equal(Array.from(pop.children).length, 5);
 
-    // Pure URL builder check
+    // Pure URL builder checks
     assert.equal(buildScenarioCardUrl("tariff-wall", "https://usaciv.example.com/"), "https://usaciv.example.com/s/tariff-wall/");
     assert.equal(buildScenarioCardUrl("tariff-wall", ""), "/s/tariff-wall/");
+    assert.equal(buildCustomCardUrl("3.fm.7", "https://usaciv.example.com/"), "https://usaciv.example.com/c/h3-dfm-d7");
+    assert.equal(buildCustomCardUrl("3.fm.7", ""), "/c/h3-dfm-d7");
   } finally {
     globalThis.document = prevDoc;
     globalThis.location = prevLoc;
@@ -669,10 +696,14 @@ test("v1.0 Launch: ogCard.js geometry (1600x840 -> 1680x882 matte -> 1200x630) a
 // ---------------------------------------------------------------------------
 // 7. docker/nginx.conf & Pure-LF hygiene across all Wave 2 files
 // ---------------------------------------------------------------------------
-test("v1.0 Launch: docker/nginx.conf blocks /dev/, sets absolute_redirect off, caches /og/, and all Wave 2 text files are pure LF", () => {
+test("v1.0 Launch: docker/nginx.conf blocks /dev/ case-insensitively, sets absolute_redirect off, caches /og/, and all Wave 2 text files are pure LF", () => {
   const nginxConf = fs.readFileSync(path.join(ROOT, "docker", "nginx.conf"), "utf8");
   assert.match(nginxConf, /\babsolute_redirect\s+off;/);
-  assert.match(nginxConf, /location\s+\^~\s+\/dev\/\s*\{[^}]*return\s+404;/s);
+  assert.match(
+    nginxConf,
+    /location\s+~\*\s+\^\/dev\(\?:\/\|\$\)\s*\{[^}]*X-Content-Type-Options\s+"nosniff"\s+always;[^}]*Cache-Control\s+"no-store"\s+always;[^}]*return\s+404;/s,
+  );
+  assert.match(nginxConf, /location\s+=\s+\/about\s*\{[^}]*try_files\s+\/about\.html\s+=404;/s);
   assert.match(nginxConf, /location\s+\^~\s+\/og\/\s*\{[^}]*Cache-Control\s+"public,\s*max-age=604800"\s+always;/s);
   assert.match(nginxConf, /location\s+\^~\s+\/og\/\s*\{[^}]*X-Content-Type-Options\s+"nosniff"\s+always;/s);
 

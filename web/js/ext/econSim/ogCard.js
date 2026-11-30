@@ -5,6 +5,7 @@
 //   3. Downsamples smoothly to exact 1200x630 PNG dimensions.
 
 import { BASELINE_YEAR } from "../../sim/types.js";
+import { SIM_BRAND } from "./brand.js";
 import { paintOgHeadlinePlaque } from "./shareCard.js";
 import { formatScenarioMetricValue } from "./scenarioGallery.js";
 
@@ -61,7 +62,7 @@ export function buildScenarioOgPlaque(scenario, summary) {
 export function buildDefaultOgPlaque() {
   return {
     kicker: "INTERACTIVE U.S. STRATEGY MAP",
-    title: "USACiv Economic Simulator",
+    title: SIM_BRAND.name,
     deltas: [
       { label: "STATES & METROS", value: "50+DC \u00b7 524", tone: "default" },
       { label: "CURATED SCENARIOS", value: "10", tone: "pos" },

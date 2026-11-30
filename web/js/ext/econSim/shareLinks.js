@@ -2,21 +2,17 @@
 // Zero edits to web/js/app/share.js: inserts after `[data-act="copy"]` so core's
 // `.sp-item` focus target (`share.js:270`) and click switch (`share.js:284-300`) stay untouched.
 
+import { decodeSimHash } from "../../sim/codec.js";
 import { findScenarioByHash } from "../../sim/scenarios.js";
 import { SITE_ORIGIN } from "./site.js";
+import { encodeSimTransportToken } from "./cardToken.js";
 
 const X_CARD_ATTR = "x-card";
 const CUSTOM_NOTE_ATTR = "custom-note";
-const X_CARD_STATUS = "Opens national view with X preview card";
-const CUSTOM_NOTE_TEXT = "Copy link replays this exact run; X previews show the generic card.";
+const CURATED_CARD_STATUS = "Opens national view with X preview card";
+const CUSTOM_CARD_STATUS = "Opens custom scenario with X preview card";
 
-/**
- * Build the canonical `/s/<slug>/` permalink URL using SITE_ORIGIN when set,
- * falling back to `location.origin` (or relative `/s/<slug>/` if unavailable).
- */
-export function buildScenarioCardUrl(slug, originOverride) {
-  const cleanSlug = String(slug || "").trim().replace(/^\/+|\/+$/g, "");
-  if (!cleanSlug) return "";
+function resolveOriginBase(originOverride) {
   let base = "";
   if (originOverride !== undefined) {
     base = typeof originOverride === "string" ? originOverride.trim() : "";
@@ -25,8 +21,82 @@ export function buildScenarioCardUrl(slug, originOverride) {
   } else if (typeof location !== "undefined" && typeof location?.origin === "string" && location.origin !== "null") {
     base = location.origin.trim();
   }
-  base = base.replace(/\/+$/, "");
+  return base.replace(/\/+$/, "");
+}
+
+function readLocationSimParam() {
+  try {
+    if (typeof location === "undefined" || typeof location.hash !== "string" || !location.hash) {
+      return "";
+    }
+    const raw = location.hash.replace(/^#/, "");
+    return new URLSearchParams(raw).get("sim")?.trim() || "";
+  } catch {
+    return "";
+  }
+}
+
+function normalizeActiveLensMetric(lens) {
+  if (!lens || lens.isSim !== true) return null;
+  const raw = typeof lens.metric === "string" && lens.metric
+    ? lens.metric
+    : (typeof lens.id === "string" ? lens.id.replace(/^sim-/, "").replace(/-/g, "_") : "");
+  return raw || null;
+}
+
+/**
+ * Resolve the original validated v1/v2 legacy hash when the active session is replaying
+ * an unedited legacy link (e.g. `#sim=2.sq.8*fm`), so `/c/<token>` preserves frozen legacy
+ * comparison policies rather than dropping them during v3 re-encoding (Astra #4).
+ */
+function resolveLegacyReplayHash(app, rememberedLegacyHash) {
+  const simView = app?.state?.simView;
+  if (!simView || !(simView.isV1Legacy === true || simView.isV2Legacy === true)) {
+    return null;
+  }
+
+  const candidates = [
+    app?.state?.legacySimHash,
+    app?.hash?.value?.("sim"),
+    readLocationSimParam(),
+    rememberedLegacyHash,
+  ];
+  const activeLens = normalizeActiveLensMetric(app?.state?.lens);
+
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const cand = raw.trim();
+    if (!cand) continue;
+    const decoded = decodeSimHash(cand);
+    if (!decoded || !(decoded.isV1Legacy || decoded.isV2Legacy)) continue;
+    if (Number.isFinite(simView.turn) && decoded.turn !== simView.turn) continue;
+    if (activeLens && decoded.lens && decoded.lens !== activeLens) continue;
+    if (encodeSimTransportToken(cand)) return cand;
+  }
+  return null;
+}
+
+/**
+ * Build the canonical `/s/<slug>/` permalink URL using SITE_ORIGIN when set,
+ * falling back to `location.origin` (or relative `/s/<slug>/` if unavailable).
+ */
+export function buildScenarioCardUrl(slug, originOverride) {
+  const cleanSlug = String(slug || "").trim().replace(/^\/+|\/+$/g, "");
+  if (!cleanSlug) return "";
+  const base = resolveOriginBase(originOverride);
   return base ? `${base}/s/${cleanSlug}/` : `/s/${cleanSlug}/`;
+}
+
+/**
+ * Build the linkifier-safe `/c/<token>` permalink URL for any valid non-curated
+ * simulation hash using `encodeSimTransportToken`.
+ */
+export function buildCustomCardUrl(simHash, originOverride) {
+  const cleanHash = typeof simHash === "string" ? simHash.trim() : "";
+  const token = encodeSimTransportToken(cleanHash);
+  if (!token) return "";
+  const base = resolveOriginBase(originOverride);
+  return base ? `${base}/c/${token}` : `/c/${token}`;
 }
 
 async function copyText(text) {
@@ -54,15 +124,38 @@ async function copyText(text) {
   }
 }
 
-function resolveCuratedScenario(app) {
+function resolveShareTarget(app, originOverride, rememberedLegacyHash = null) {
   if (!app?.state?.simView) return null;
+
+  const legacyHash = resolveLegacyReplayHash(app, rememberedLegacyHash);
+  if (legacyHash) {
+    const token = encodeSimTransportToken(legacyHash);
+    const url = buildCustomCardUrl(legacyHash, originOverride);
+    if (token && url) {
+      return { kind: "custom", hash: legacyHash, token, url, isLegacy: true };
+    }
+  }
+
   const rawHash = typeof app.state.simHash === "string" ? app.state.simHash.trim() : "";
   if (rawHash) {
-    return findScenarioByHash(rawHash);
+    const curated = findScenarioByHash(rawHash);
+    if (curated) {
+      const url = buildScenarioCardUrl(curated.slug, originOverride);
+      if (url) return { kind: "curated", slug: curated.slug, hash: rawHash, url };
+    }
+    const token = encodeSimTransportToken(rawHash);
+    if (token) {
+      const url = buildCustomCardUrl(rawHash, originOverride);
+      if (url) return { kind: "custom", hash: rawHash, token, url };
+    }
   }
   const fallback = app.state.simScenario;
   if (fallback && typeof fallback.hash === "string") {
-    return findScenarioByHash(fallback.hash);
+    const curated = findScenarioByHash(fallback.hash);
+    if (curated) {
+      const url = buildScenarioCardUrl(curated.slug, originOverride);
+      if (url) return { kind: "curated", slug: curated.slug, hash: curated.hash, url };
+    }
   }
   return null;
 }
@@ -90,7 +183,7 @@ function insertAfterCopy(pop, node) {
 }
 
 /**
- * Mount the `#share-pop` curated X-card link / custom-run disclosure controller.
+ * Mount the `#share-pop` curated `/s/<slug>/` & custom `/c/<token>` X-card link controller.
  * Cleans up all injected nodes in Explore mode (`!app.state.simView`) and on `destroy()`.
  *
  * @param {object} app
@@ -99,21 +192,30 @@ function insertAfterCopy(pop, node) {
 export function mountShareLinks(app, opts = {}) {
   let destroyed = false;
   let btnEl = null;
-  let noteEl = null;
-  let currentSlug = null;
+  let currentTarget = null;
   let currentMode = "explore";
+  let rememberedLegacyHash = null;
 
   const getPop = () => (typeof document !== "undefined" ? document.getElementById?.("share-pop") ?? null : null);
   const getShareBtn = () => (typeof document !== "undefined" ? document.getElementById?.("btn-share") ?? null : null);
+
+  function captureLegacyHashFromEnvironment() {
+    const raw = (typeof app?.state?.legacySimHash === "string" && app.state.legacySimHash.trim())
+      || (typeof app?.hash?.value === "function" && app.hash.value("sim")?.trim())
+      || readLocationSimParam();
+    if (!raw) return;
+    const dec = decodeSimHash(raw);
+    if (dec && (dec.isV1Legacy || dec.isV2Legacy)) {
+      rememberedLegacyHash = raw;
+    }
+  }
+
+  captureLegacyHashFromEnvironment();
 
   function removeInjectedFromPop(pop) {
     if (btnEl) {
       btnEl.remove?.();
       btnEl = null;
-    }
-    if (noteEl) {
-      noteEl.remove?.();
-      noteEl = null;
     }
     if (pop) {
       for (const child of Array.from(pop.children || [])) {
@@ -128,94 +230,87 @@ export function mountShareLinks(app, opts = {}) {
   async function onCopyCardClick(e) {
     e?.preventDefault?.();
     e?.stopPropagation?.();
-    if (destroyed || !currentSlug) return;
+    if (destroyed || !currentTarget) return;
+    const target = currentTarget;
     const pop = getPop();
     const status = pop?.querySelector?.(".sp-status") ?? null;
     const urlBox = pop?.querySelector?.(".sp-url") ?? null;
-    const url = buildScenarioCardUrl(currentSlug, opts.origin);
+    const statusText = target.kind === "curated" ? CURATED_CARD_STATUS : CUSTOM_CARD_STATUS;
     const copier = typeof opts.copy === "function" ? opts.copy : copyText;
-    const ok = await copier(url);
+    const ok = await copier(target.url);
     if (destroyed) return;
     if (ok) {
-      if (status) status.textContent = X_CARD_STATUS;
+      if (status) status.textContent = statusText;
       if (urlBox) urlBox.hidden = true;
       app?.ui?.toast?.("X card link copied");
+      app?.emit?.("econsim:share-copied", {
+        kind: target.kind,
+        slug: target.kind === "curated" ? target.slug : "custom",
+      });
     } else {
-      if (status) status.textContent = X_CARD_STATUS;
+      if (status) status.textContent = statusText;
       if (urlBox) {
         urlBox.hidden = false;
-        urlBox.value = url;
+        urlBox.value = target.url;
         urlBox.focus?.();
         urlBox.select?.();
       }
     }
   }
 
-  function ensureCardButton(pop, sc) {
-    if (noteEl) {
-      noteEl.remove?.();
-      noteEl = null;
-    }
+  function ensureCardButton(pop, target) {
     if (!btnEl) {
       btnEl = document.createElement("button");
       btnEl.type = "button";
       btnEl.className = "sp-item es-sp-xcard";
       btnEl.setAttribute?.("data-econsim-share", X_CARD_ATTR);
-      btnEl.setAttribute?.("title", X_CARD_STATUS);
       btnEl.addEventListener?.("click", onCopyCardClick);
       insertAfterCopy(pop, btnEl);
     } else if (btnEl.parentNode !== pop) {
       insertAfterCopy(pop, btnEl);
     }
-    currentSlug = sc.slug;
-    btnEl.setAttribute?.("data-slug", sc.slug);
+
+    currentTarget = target;
+    const isCurated = target.kind === "curated";
+    const statusText = isCurated ? CURATED_CARD_STATUS : CUSTOM_CARD_STATUS;
+    btnEl.setAttribute?.("title", statusText);
+    btnEl.setAttribute?.("data-card-kind", target.kind);
+
+    if (isCurated) {
+      btnEl.setAttribute?.("data-slug", target.slug);
+      btnEl.removeAttribute?.("data-token");
+      if (btnEl.dataset) delete btnEl.dataset.token;
+    } else {
+      btnEl.removeAttribute?.("data-slug");
+      if (btnEl.dataset) delete btnEl.dataset.slug;
+      btnEl.setAttribute?.("data-token", target.token);
+    }
+
+    const pathLabel = isCurated ? `/s/${target.slug}/` : "/c/\u2026";
     btnEl.innerHTML =
       `<span aria-hidden="true" style="display:inline-grid;place-items:center;width:16px;font-weight:700;color:var(--gold-bright,#ecd08e)">&#120143;</span>` +
-      `<span>Copy X card link <span class="muted">/s/${sc.slug}/</span></span>`;
-  }
-
-  function ensureCustomNote(pop) {
-    if (btnEl) {
-      btnEl.remove?.();
-      btnEl = null;
-    }
-    currentSlug = null;
-    if (!noteEl) {
-      noteEl = document.createElement("div");
-      noteEl.className = "es-sp-note muted";
-      noteEl.setAttribute?.("data-econsim-share", CUSTOM_NOTE_ATTR);
-      if (noteEl.style) {
-        noteEl.style.cssText = "font-size:11.5px;line-height:1.35;padding:4px 8px 6px;";
-      }
-      noteEl.textContent = CUSTOM_NOTE_TEXT;
-      insertAfterCopy(pop, noteEl);
-    } else {
-      noteEl.textContent = CUSTOM_NOTE_TEXT;
-      if (noteEl.parentNode !== pop) {
-        insertAfterCopy(pop, noteEl);
-      }
-    }
+      `<span>Copy X card link <span class="muted">${pathLabel}</span></span>`;
   }
 
   function sync() {
     if (destroyed) return;
+    const sv = app?.state?.simView;
+    if (!sv || !(sv.isV1Legacy === true || sv.isV2Legacy === true)) {
+      rememberedLegacyHash = null;
+    } else {
+      captureLegacyHashFromEnvironment();
+    }
     const pop = getPop();
     if (!pop) return;
-    const inSim = Boolean(app?.state?.simView);
-    if (!inSim) {
-      currentMode = "explore";
-      currentSlug = null;
+    const target = resolveShareTarget(app, opts.origin, rememberedLegacyHash);
+    if (!target) {
+      currentMode = sv ? "custom" : "explore";
+      currentTarget = null;
       removeInjectedFromPop(pop);
       return;
     }
-    const curated = resolveCuratedScenario(app);
-    if (curated) {
-      currentMode = "curated";
-      ensureCardButton(pop, curated);
-    } else {
-      currentMode = "custom";
-      ensureCustomNote(pop);
-    }
+    currentMode = target.kind;
+    ensureCardButton(pop, target);
   }
 
   const offSimUpdate = typeof app?.on === "function" ? app.on("sim:update", () => sync()) : null;
@@ -253,12 +348,20 @@ export function mountShareLinks(app, opts = {}) {
     }
     removeInjectedFromPop(getPop());
     currentMode = "explore";
-    currentSlug = null;
+    currentTarget = null;
+    rememberedLegacyHash = null;
   }
 
   return {
     sync,
     destroy,
-    getState: () => ({ mode: currentMode, slug: currentSlug, destroyed }),
+    getState: () => ({
+      mode: currentMode,
+      kind: currentTarget?.kind ?? null,
+      slug: currentTarget?.kind === "curated" ? currentTarget.slug : null,
+      token: currentTarget?.kind === "custom" ? currentTarget.token : null,
+      url: currentTarget?.url ?? null,
+      destroyed,
+    }),
   };
 }

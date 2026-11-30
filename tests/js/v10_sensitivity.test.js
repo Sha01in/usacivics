@@ -511,8 +511,8 @@ test("akhiGeo.js masks & upgraded nested AK/HI sub-ledger: distinct incidence an
 // ---------------------------------------------------------------------------
 // 6. Wave 0 Hygiene: DOM-free sim modules, pure LF, zero magic literals in akhiGeo, site.js
 // ---------------------------------------------------------------------------
-test("Wave 0 modules are DOM-free, sim-only imports, pure LF (0 CRLF), and SITE_ORIGIN defaults to empty string", () => {
-  assert.equal(SITE_ORIGIN, "");
+test("Wave 0 modules are DOM-free, sim-only imports, pure LF (0 CRLF), and SITE_ORIGIN matches canonical production origin", () => {
+  assert.equal(SITE_ORIGIN, "https://civics.playxtechnologies.com");
 
   for (const rel of [
     "web/js/sim/akhiGeo.js",

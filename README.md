@@ -1,18 +1,14 @@
-# usaciv: the United States as a strategy game, built from real data
+# USACivics — Interactive U.S. Economic Strategy Map
 
-**Live: [karpathy.ai/usaciv](https://karpathy.ai/usaciv)** · Source code:
-[usaciv-source.zip](https://karpathy.ai/usaciv/usaciv-source.zip) (also linked from the in-app help, `?`)
+**Live: [civics.playxtechnologies.com](https://civics.playxtechnologies.com)** · [About &amp; Provenance](https://civics.playxtechnologies.com/about) · [Issues](https://github.com/Sha01in/usacivics/issues) · [Discussions](https://github.com/Sha01in/usacivics/discussions)
+
+> Independent fork of Andrej Karpathy's MIT-licensed `usaciv` base map and visualization shell; not affiliated with or endorsed by him. Built by a former Firaxis Civ IV &amp; Civ V and Tesla Autopilot engineer ([@Sha01in](https://x.com/Sha01in)). Every post-2025 simulated output is a stylized deterministic model simulation, not a forecast.
 
 ![The lower 48 drawn as a 4X strategy map: painted hex terrain, rivers, state names and bronze city banners](docs/images/hero.jpg)
 
-A visualizer (not a game) that draws the **real** United States like a turn-based strategy map. Hex terrain comes
-from elevation and land-cover data. Cities have yield banners built from GDP and job counts. Resources are real
-power plants, mines and shale plays. Roads, railroads, ports, forts and wonders sit on the tiles. There are lenses,
-a City View with citizens and districts, and a council of Advisors for slicing the data. Every number traces back
-to a public source in the in-app **Almanac**.
+An interactive 4X-style U.S. strategy map pairing **2025 public baseline datasets** with a transparent, deterministic **macroeconomic policy simulator** (`PARAMS_V3`, 197 inspectable scalars, 14 tweakable Model Book elasticity dials, 5 policy civics, 6 fiscal/trade levers, external macro shocks, state-by-state federalism, and split-view counterfactual comparisons). Hex terrain comes from elevation and land-cover data. Cities have yield banners built from GDP and job counts. Resources are real power plants, mines and shale plays. Roads, railroads, ports, forts and wonders sit on the tiles. There are lenses, a City View with citizens and districts, and a council of Advisors for slicing the data. Every baseline number traces back to a public source in the in-app **Almanac**.
 
-It is a static site: plain ES modules and Canvas 2D, with no framework, no npm and no build step. The data is built
-by a small Python pipeline that uses only the standard library, from public downloads that need no API keys.
+The map and simulator are a zero-build static web app (`web/`: plain ES modules and Canvas 2D, with no npm and no build step in the repo root or `web/`), paired with an isolated Cloudflare Worker (`worker/`) for stateless `/c/` custom social preview cards and privacy-safe aggregate telemetry. The baseline data is built by a small Python pipeline that uses only the standard library, from public downloads that need no API keys.
 
 <table>
   <tr>
@@ -81,9 +77,8 @@ uv run python -m pipeline package      # → usaciv.zip: one file to upload
 ```
 
 `usaciv.zip` unzips to a `usaciv/` folder: `web/` without the dev pages, plus `usaciv-source.zip`: this whole project, minus downloads and
-caches, which the in-app help links to. If you publish your own copy, change the address `karpathy.ai/usaciv` in
-`web/index.html` (the social-card tags), in `SITE_URL` in `web/js/app/share.js` (printed on share images) and in
-`web/dev/trailer/storyboard.js`.
+caches. If you publish your own copy, set `SITE_ORIGIN` in `web/js/ext/econSim/site.js`, then run
+`node tools/capture_og_cards.js` and `node tools/build_share_pages.js --check --require-origin`.
 
 To rebuild the data from the original publishers:
 

@@ -9,3 +9,12 @@ __pycache__/
 out/
 dist/
 usaciv.zip
+worker/node_modules/
+worker/dist/
+worker/.cloudflare/
+.cloudflare/
+worker/.vite/
+worker/.dev.vars
+.dev.vars
+.env
+.env.*

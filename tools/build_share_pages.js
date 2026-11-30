@@ -19,14 +19,23 @@ import {
 import { PARAMS_V3, MODEL_BOOK_DIALS } from "../web/js/sim/params.js";
 import { summarizeProvenance } from "../web/js/sim/book.js";
 import { MODEL_VERSION } from "../web/js/sim/types.js";
-import { SITE_ORIGIN } from "../web/js/ext/econSim/site.js";
+import {
+  SITE_ORIGIN,
+  CREATOR_X_HANDLE,
+  CREATOR_X_URL,
+  GITHUB_REPO_URL,
+  GITHUB_DISCUSSIONS_URL,
+  CREATOR_BIO_LINE,
+  buildFeedbackIssueUrl,
+  buildXReplyUrl,
+} from "../web/js/ext/econSim/site.js";
 import { SIM_BRAND, formatOgDescription } from "../web/js/ext/econSim/brand.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..");
 
 export const SIM_HASH_RE = /^[0-9a-zA-Z.~!*_-]+$/;
-const HTTPS_ORIGIN_RE = /^https:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[^\s#?]*)?$/i;
+const HTTPS_ORIGIN_RE = /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i;
 
 const OG_META_BEGIN = "  <!-- BEGIN:OG_META -->";
 const OG_META_END = "  <!-- END:OG_META -->";
@@ -150,6 +159,7 @@ export function renderScenarioPage(scenario, { origin = SITE_ORIGIN, captureId }
     '<meta property="og:image:height" content="630">',
     `<meta property="og:image:alt" content="${escHtml(alt)}">`,
     '<meta name="twitter:card" content="summary_large_image">',
+    `<meta name="twitter:creator" content="@${escHtml(CREATOR_X_HANDLE)}">`,
     `<meta name="twitter:title" content="${escHtml(title)}">`,
     `<meta name="twitter:description" content="${escHtml(desc)}">`,
     `<meta name="twitter:image" content="${escHtml(imgUrl)}">`,
@@ -230,6 +240,7 @@ export function renderIndexOgBlock({ origin = SITE_ORIGIN, captureId }) {
     '  <meta property="og:image:height" content="630">',
     `  <meta property="og:image:alt" content="${escHtml(imgAlt)}">`,
     '  <meta name="twitter:card" content="summary_large_image">',
+    `  <meta name="twitter:creator" content="@${escHtml(CREATOR_X_HANDLE)}">`,
     `  <meta name="twitter:title" content="${escHtml(ogTitle)}">`,
     `  <meta name="twitter:description" content="${escHtml(twDesc)}">`,
     `  <meta name="twitter:image" content="${escHtml(imgUrl)}">`,
@@ -269,18 +280,24 @@ export function patchIndexHtml(existingHtml, opts) {
 export function renderAboutPage({ origin = SITE_ORIGIN, captureId } = {}) {
   const prov = summarizeProvenance(PARAMS_V3);
   const dialCount = MODEL_BOOK_DIALS.length;
+  const provSummary = `${prov.cited} cited / ${prov.calibrated} calibrated / ${prov.assumption} assumption`;
+  const feedbackIssueUrl = buildFeedbackIssueUrl({
+    modelVersion: MODEL_VERSION,
+    provenanceSummary: provSummary,
+  });
+  const xDiscussUrl = buildXReplyUrl();
   const cleanOrigin = normalizeOrigin(origin);
   const canonicalLine = cleanOrigin
-    ? `  <link rel="canonical" href="${escHtml(cleanOrigin)}/about.html">`
+    ? `  <link rel="canonical" href="${escHtml(cleanOrigin)}/about">`
     : "";
   const ogUrlLine = cleanOrigin
-    ? `  <meta property="og:url" content="${escHtml(cleanOrigin)}/about.html">`
+    ? `  <meta property="og:url" content="${escHtml(cleanOrigin)}/about">`
     : "";
   const imgUrl = cleanOrigin
     ? `${cleanOrigin}/og/default.png${captureId ? `?v=${captureId}` : ""}`
     : `/og/default.png${captureId ? `?v=${captureId}` : ""}`;
   const desc = formatOgDescription(
-    "Methodology, parameter provenance, curated scenarios, and open-source credits for the USACiv Economic Simulator.",
+    `Methodology, parameter provenance, curated scenarios, and open-source credits for ${SIM_BRAND.name}.`,
   );
 
   const categorySections = SCENARIO_CATEGORIES.map((cat) => {
@@ -333,6 +350,7 @@ export function renderAboutPage({ origin = SITE_ORIGIN, captureId } = {}) {
     '  <meta property="og:image:width" content="1200">',
     '  <meta property="og:image:height" content="630">',
     '  <meta name="twitter:card" content="summary_large_image">',
+    `  <meta name="twitter:creator" content="@${escHtml(CREATOR_X_HANDLE)}">`,
     `  <meta name="twitter:title" content="About ${escHtml(SIM_BRAND.name)}">`,
     `  <meta name="twitter:description" content="${escHtml(desc)}">`,
     `  <meta name="twitter:image" content="${escHtml(imgUrl)}">`,
@@ -398,6 +416,9 @@ export function renderAboutPage({ origin = SITE_ORIGIN, captureId } = {}) {
     "    .pill-fed { border-color: rgba(196,167,251,.5); color: var(--fed); }",
     "    .sc-card p { margin: 0; font-size: 13.5px; color: var(--ink-dim); flex: 1; }",
     "    .sc-foot { padding-top: 4px; font-size: 13px; }",
+    "    .action-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }",
+    "    .action-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 4px; border: 1px solid var(--line); background: rgba(10,17,25,.65); color: var(--gold-bright); font-size: 13px; font-weight: 600; }",
+    "    .action-btn:hover { text-decoration: none; border-color: var(--gold-bright); background: rgba(201,164,92,.14); }",
     "    code { font-family: Consolas, ui-monospace, monospace; font-size: 12px; color: var(--gold-bright); }",
     "    footer { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--ink-dim); font-size: 13px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }",
     "    @media (max-width: 720px) {",
@@ -411,7 +432,7 @@ export function renderAboutPage({ origin = SITE_ORIGIN, captureId } = {}) {
     "</head>",
     "<body>",
     '  <header class="topbar">',
-    '    <a class="brand" href="./"><span class="emblem" aria-hidden="true">&#9733;</span><span>USACiv Economic Simulator</span></a>',
+    `    <a class="brand" href="./"><span class="emblem" aria-hidden="true">&#9733;</span><span>${escHtml(SIM_BRAND.name)}</span></a>`,
     '    <a class="nav-cta" href="./">Interactive Map &#8594;</a>',
     "  </header>",
     "  <main>",
@@ -428,7 +449,7 @@ export function renderAboutPage({ origin = SITE_ORIGIN, captureId } = {}) {
     '    <div class="grid-2">',
     '      <section class="card">',
     "        <h2>What It Is</h2>",
-    "        <p>A zero-backend, client-side macroeconomic sandbox built to make institutional trade-offs legible on real U.S. economic geography:</p>",
+    "        <p>Interactive exploration and simulation run locally in your browser; optional <code>/c/</code> custom social-card links evaluate the shared policy code statelessly on Cloudflare Workers to render a 1200&times;630 preview card (placing policy parameters in the URL path):</p>",
     "        <ul>",
     "          <li><strong>Interactive 2025 Baseline Atlas:</strong> Explore terrain, industry mix, income, demographics, infrastructure, and trade across 524 CBSAs and 48 contiguous states + DC mapped, plus off-map AK &amp; HI.</li>",
     "          <li><strong>Five Policy Civics:</strong> Ownership, Prices, Money, Labour, and Housing institutional regimes.</li>",
@@ -468,10 +489,30 @@ export function renderAboutPage({ origin = SITE_ORIGIN, captureId } = {}) {
     categorySections,
     "    </section>",
     "",
+    '    <div class="grid-2">',
+    '      <section class="card">',
+    "        <h2>Creator &amp; Open Critique</h2>",
+    `        <p>${escHtml(CREATOR_BIO_LINE)}</p>`,
+    `        <p>Follow <a href="${escHtml(CREATOR_X_URL)}" target="_blank" rel="noopener noreferrer">@${escHtml(CREATOR_X_HANDLE)}</a> on X or inspect the full open-source code and equations on <a href="${escHtml(GITHUB_REPO_URL)}" target="_blank" rel="noopener noreferrer">GitHub (<code>Sha01in/usacivics</code>)</a>. Every elasticity, shock profile, and threshold rule is public so economists and strategy-game players can challenge assumptions directly.</p>`,
+    '        <div class="action-links">',
+    `          <a class="action-btn" href="${escHtml(feedbackIssueUrl)}" target="_blank" rel="noopener noreferrer">Critique Model / Report Issue (GitHub) &#8594;</a>`,
+    `          <a class="action-btn" href="${escHtml(GITHUB_DISCUSSIONS_URL)}" target="_blank" rel="noopener noreferrer">GitHub Discussions &#8594;</a>`,
+    `          <a class="action-btn" href="${escHtml(xDiscussUrl)}" target="_blank" rel="noopener noreferrer">Mention @${escHtml(CREATOR_X_HANDLE)} on X &#8594;</a>`,
+    "        </div>",
+    "      </section>",
+    "",
+    '      <section class="card">',
+    "        <h2>Privacy &amp; Telemetry</h2>",
+    "        <p>Hosted on <strong>Cloudflare Workers</strong> with <strong>no cookies, no accounts, and no client-side analytics SDK</strong>. In Simulate mode on the production origin, the app sends at most four once-per-page-load coarse events (<code>sim_opened</code>, <code>policy_edited</code>, <code>share_copied</code>, <code>feedback_opened</code>) carrying only <code>scenario</code> (curated slug or <code>&quot;custom&quot;</code>), <code>lens</code>, <code>turn</code>, and 4-bit feature flags (never raw custom hashes).</p>",
+    "        <p>An ephemeral in-memory per-page-load UUID (<code>page_id</code>) is never stored in cookies or browser storage and is dropped before writes to <strong>Cloudflare Workers Analytics Engine</strong>. When optional server-side <strong>PostHog</strong> forwarding is enabled, those same four coarse events are forwarded, keyed by that per-page-load UUID, with <code>$process_person_profile: false</code>, <code>$geoip_disable: true</code>, and zero IP, User-Agent, or browser header forwarding. Global Privacy Control (<code>navigator.globalPrivacyControl</code> / <code>Sec-GPC: 1</code>) suppresses all telemetry on both client and server.</p>",
+    "        <p>Interactive exploration and simulation run locally in your browser; optional <code>/c/</code> custom social-card links evaluate the shared policy code statelessly on Cloudflare Workers to render a 1200&times;630 preview card (placing policy parameters in the URL path).</p>",
+    "      </section>",
+    "    </div>",
+    "",
     '    <section class="card section">',
     "      <h2>Credits &amp; Open-Source Attribution</h2>",
     "      <p><strong>Base Map &amp; Engine Fork:</strong> Independent fork of Andrej Karpathy&#39;s MIT-licensed <code>usaciv</code> base map and visualization shell; not affiliated with or endorsed by him. License terms are preserved in the repository <code>LICENSE</code> file.</p>",
-    "      <p><strong>2025 Public Baseline Datasets:</strong> Built from public U.S. government and open geographic sources including the U.S. Census Bureau (ACS), Bureau of Economic Analysis (BEA), Congressional Budget Office (CBO), FHWA/BTS Freight Analysis Framework (FAF5), NOAA, USGS/MRLC, U.S. Energy Information Administration (EIA), and Natural Earth. All post-2025 simulated outputs are generated by the client-side model and do not represent official agency projections.</p>",
+    "      <p><strong>2025 Public Baseline Datasets:</strong> Built from public U.S. government and open geographic sources including the U.S. Census Bureau (ACS), Bureau of Economic Analysis (BEA), Congressional Budget Office (CBO), FHWA/BTS Freight Analysis Framework (FAF5), NOAA, USGS/MRLC, U.S. Energy Information Administration (EIA), and Natural Earth. All post-2025 simulated outputs are generated by the deterministic simulation model and do not represent official agency projections.</p>",
     "    </section>",
     "",
     "    <footer>",

@@ -1,0 +1,13 @@
+Bundled subsetted Open Font License (SIL OFL 1.1) TrueType fonts for server-side
+Cloudflare Workers OG card rasterization (`@resvg/resvg-wasm` Data modules via `.bin`):
+
+- `Inter-Regular.ttf.bin` & `Inter-Bold.ttf.bin`:
+  Inter (v4 / Google Fonts v20), Copyright 2020 The Inter Project Authors
+  (https://github.com/rsms/inter), licensed under the SIL Open Font License, Version 1.1.
+- `EBGaramond-Bold.ttf.bin`:
+  EB Garamond (Google Fonts v33), Copyright 2011 The EB Garamond Project Authors
+  (https://github.com/octaviopardo/EBGaramond12), licensed under the SIL Open Font License, Version 1.1.
+
+Each binary is subsetted to printable ASCII + U.S. typography/card glyphs
+(`–`, `—`, `‘`, `’`, `“`, `”`, `·`, `−`, `▲`, `▼`, `◆`, `⇄`, `→`, `×`, `±`) for compact bundle size
+and fast `fontdb` parsing inside `resvg-wasm`.

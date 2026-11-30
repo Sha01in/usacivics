@@ -1,0 +1,29 @@
+{
+  "name": "usacivics-worker",
+  "private": true,
+  "type": "module",
+  "allowScripts": {
+    "workerd@1.20261123.1": true,
+    "workerd@1.20261127.1": true
+  },
+  "scripts": {
+    "baseline": "node ../tools/build_worker_baseline.js",
+    "baseline:check": "node ../tools/build_worker_baseline.js --check",
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "types": "cf workers types",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@resvg/resvg-wasm": "^2.6.2"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0-rc.0",
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "cf": "1.0.0-rc.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}

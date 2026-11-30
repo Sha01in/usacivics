@@ -5,6 +5,8 @@ data
 tests
 pipeline
 docs
+worker
+web/dev
 __pycache__
 **/__pycache__
 *.zip

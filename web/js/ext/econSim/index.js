@@ -1,6 +1,8 @@
-// Thin zero-cost extension entrypoint for the USACiv Economic Simulator.
+// Thin zero-cost extension entrypoint for USACivics.
 // Installs the top-bar "Simulate" button, optional static welcome strip, and `#sim=` hash key,
 // while deferring session.js, engine/regional modules, and macro_baseline.json until first use.
+
+import { SIM_BRAND } from "./brand.js";
 
 export const WELCOME_STORAGE_KEY = "usaciv.welcomeDismissed";
 
@@ -71,11 +73,14 @@ function hasLocationHash() {
  * Never imports session.js or fetches macro_baseline.json unless `#sim=` is present
  * in the URL hash or the user activates the Simulate button / Browse scenarios.
  */
-export function install(app, { loadSession } = {}) {
+export function install(app, { loadSession, loadTelemetry } = {}) {
   injectCss();
 
   let session = null;
   let sessionPromise = null;
+  let telemetry = null;
+  let telemetryPromise = null;
+  let destroyed = false;
   let loading = false;
   let pendingRaw = app?.hash?.value?.("sim") ?? null;
   let loadSeq = 0;
@@ -125,7 +130,7 @@ export function install(app, { loadSession } = {}) {
     el.id = "econsim-welcome";
     el.className = "es-welcome";
     el.setAttribute?.("role", "region");
-    el.setAttribute?.("aria-label", "USACiv Economic Simulator overview");
+    el.setAttribute?.("aria-label", `${SIM_BRAND.name} overview`);
 
     const text = document.createElement("span");
     text.className = "es-welcome-text";
@@ -142,8 +147,8 @@ export function install(app, { loadSession } = {}) {
 
     const aboutLink = document.createElement("a");
     aboutLink.className = "es-welcome-link";
-    aboutLink.href = "about.html";
-    aboutLink.setAttribute?.("href", "about.html");
+    aboutLink.href = "/about";
+    aboutLink.setAttribute?.("href", "/about");
     aboutLink.textContent = "About";
 
     const dismissBtn = document.createElement("button");
@@ -177,6 +182,24 @@ export function install(app, { loadSession } = {}) {
     return el;
   }
 
+  function ensureTelemetry() {
+    if (destroyed) return Promise.resolve(null);
+    if (telemetry) return Promise.resolve(telemetry);
+    if (!telemetryPromise) {
+      const loader = typeof loadTelemetry === "function" ? loadTelemetry : () => import("./telemetry.js");
+      telemetryPromise = Promise.resolve()
+        .then(() => loader())
+        .then((mod) => {
+          if (!destroyed && typeof mod?.mountTelemetry === "function") {
+            telemetry = mod.mountTelemetry(app);
+          }
+          return telemetry;
+        })
+        .catch(() => null);
+    }
+    return telemetryPromise;
+  }
+
   async function ensureSession() {
     hideWelcome();
     injectSessionCss();
@@ -184,9 +207,11 @@ export function install(app, { loadSession } = {}) {
     if (!sessionPromise) {
       loading = true;
       const loader = typeof loadSession === "function" ? loadSession : () => import("./session.js");
-      sessionPromise = Promise.resolve()
-        .then(() => loader())
-        .then(({ createSimSession }) => {
+      sessionPromise = Promise.all([
+        Promise.resolve().then(() => loader()),
+        ensureTelemetry(),
+      ])
+        .then(([{ createSimSession }]) => {
           session = createSimSession(app, {
             getInitialHash: () => pendingRaw,
             onExit: () => {
@@ -297,15 +322,31 @@ export function install(app, { loadSession } = {}) {
     });
   }
 
+  function destroy() {
+    destroyed = true;
+    close({ skipHashSync: true });
+    hideWelcome();
+    try {
+      telemetry?.destroy?.();
+    } catch {
+      // Ignore teardown errors.
+    }
+    telemetry = null;
+    telemetryPromise = null;
+    if (typeof unregisterHash === "function") unregisterHash();
+  }
+
   const api = {
     open,
     close,
     toggle,
+    destroy,
     dismissWelcome,
     get isOpen() { return Boolean(session?.isOpen); },
     get isLoading() { return loading; },
     get pendingHash() { return pendingRaw; },
     get session() { return session; },
+    get telemetry() { return telemetry; },
     get welcomeEl() { return welcomeEl; },
     unregisterHash,
   };
