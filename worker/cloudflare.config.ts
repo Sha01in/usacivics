@@ -10,8 +10,7 @@ export default defineConfig({
     domains: ["civics.playxtechnologies.com"],
     workersDev: false,
     previewUrls: false,
-    // Note: Workers Free rejects limits.cpuMs > 10 at deploy time; enable
-    // `limits: { cpuMs: 5000 }` once Workers Paid ($5/mo) is activated.
+    limits: { cpuMs: 5000 },
     observability: {
       enabled: true,
       logs: {
@@ -21,9 +20,7 @@ export default defineConfig({
         persist: true,
       },
       traces: {
-        enabled: true,
-        headSamplingRate: 0.05,
-        persist: true,
+        enabled: false,
       },
     },
     assets: {
