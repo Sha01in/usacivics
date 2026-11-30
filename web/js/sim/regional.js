@@ -1130,61 +1130,315 @@ function splitAkHiSectors(secArr, akOff, akSectorShares, ovShare) {
   return { akSec, hiSec, akGdp, hiGdp, overseasGov };
 }
 
-function buildAkHiDisplaySplit(baseline, reg, activePath, sqPath, hasSeparateSq, p) {
-  const sp = baseline.akHiSplit || reg.akHiSplit;
-  if (!sp) return null;
-
+/**
+ * Step nested conserved `{ AK, HI }` pair state for one path (active or SQ) from the
+ * unchanged outer 50-unit `akHi` ledger, computing distinct 20-sector output, civilian
+ * price-cap shortage (excluding $159.3B overseas military/diplomatic gov GDP), schematic
+ * terrain/archipelago housing supply response, and conserved within-pair migration:
+ *   AK.population + HI.population === akHi.population (< 1e-12)
+ *   AK.net_migration + HI.net_migration === akHi.net_migration (< 1e-12)
+ *   AK.employed + HI.employed === akHi.employed (< 1e-12)
+ *   AK.gdp + HI.gdp + overseasGovGdp === akHi.gdp (< 1e-12)
+ */
+function stepAkHiPair(baseline, reg, sp, path, turnState, prevPair, p) {
   const akHiIdx = reg.akHiIdx;
   const akOff = akHiIdx * N_SECTORS;
   const akHiGov0 = reg.stateSectorGdp0[akOff + GOVERNMENT_IDX];
   const ovShare = akHiGov0 > EPS ? clamp(sp.overseas_gov_gdp_usd / akHiGov0, 0, 1) : 0;
 
   const baseSplit = splitAkHiSectors(reg.stateSectorGdp0, akOff, sp.akSectorShares, ovShare);
-  const actSplit = splitAkHiSectors(activePath.stateSectorGdp, akOff, sp.akSectorShares, ovShare);
-  const sqSplit = hasSeparateSq
-    ? splitAkHiSectors(sqPath.stateSectorGdp, akOff, sp.akSectorShares, ovShare)
-    : actSplit;
+  const akPop0 = reg.statePop0[akHiIdx] * sp.pop_share.AK;
+  const hiPop0 = reg.statePop0[akHiIdx] - akPop0;
+  const akEmp0 = reg.stateEmp0[akHiIdx] * sp.emp_share.AK;
+  const hiEmp0 = reg.stateEmp0[akHiIdx] - akEmp0;
 
-  const akPopShare = sp.pop_share.AK;
-  const akEmpShare = sp.emp_share.AK;
+  const wPcAk = sp.priceCapWeight?.AK ?? 1;
+  const wPcHi = sp.priceCapWeight?.HI ?? 1;
+  const phiAk = sp.phiGeo?.AK ?? reg.stateGeoConstraint[akHiIdx];
+  const phiHi = sp.phiGeo?.HI ?? reg.stateGeoConstraint[akHiIdx];
+  const geoElasAk = p.housing_geo_base + phiAk;
+  const geoElasHi = p.housing_geo_base + phiHi;
 
-  const akPop = activePath.statePop[akHiIdx] * akPopShare;
-  const hiPop = activePath.statePop[akHiIdx] - akPop;
-  const sqAkPop = sqPath.statePop[akHiIdx] * akPopShare;
-  const sqHiPop = sqPath.statePop[akHiIdx] - sqAkPop;
+  if (path.turn === 0) {
+    return {
+      turn: 0,
+      overseasGov: baseSplit.overseasGov,
+      akSec: baseSplit.akSec,
+      hiSec: baseSplit.hiSec,
+      akGdp0: baseSplit.akGdp,
+      hiGdp0: baseSplit.hiGdp,
+      akGdp: baseSplit.akGdp,
+      hiGdp: baseSplit.hiGdp,
+      akPop: akPop0,
+      hiPop: hiPop0,
+      akNetMig: 0,
+      hiNetMig: 0,
+      akNetMigRate: 0,
+      hiNetMigRate: 0,
+      akCumMigRate: 0,
+      hiCumMigRate: 0,
+      akEmp: akEmp0,
+      hiEmp: hiEmp0,
+      akUnemp: sp.AK.unemployment,
+      hiUnemp: sp.HI.unemployment,
+      akInc: sp.AK.median_income,
+      hiInc: sp.HI.median_income,
+      akRent: sp.AK.median_rent,
+      hiRent: sp.HI.median_rent,
+      akHome: sp.AK.home_value,
+      hiHome: sp.HI.home_value,
+      akRb: sp.AK.rent_burden,
+      hiRb: sp.HI.rent_burden,
+      akShortage: 0,
+      hiShortage: 0,
+      wPcAk,
+      wPcHi,
+      phiAk,
+      phiHi,
+    };
+  }
 
-  const akEmp = activePath.stateEmp[akHiIdx] * akEmpShare;
-  const hiEmp = activePath.stateEmp[akHiIdx] - akEmp;
+  // 1. Pre-migration civilian sector split (overseas federal military/diplomatic excluded first).
+  const preSplit = splitAkHiSectors(path.stateSectorGdp, akOff, sp.akSectorShares, ovShare);
+  const gTildeAk = baseSplit.akGdp > EPS ? preSplit.akGdp / baseSplit.akGdp : path.gdpHatNat;
+  const gTildeHi = baseSplit.hiGdp > EPS ? preSplit.hiGdp / baseSplit.hiGdp : path.gdpHatNat;
+  const pairGdp0 = baseSplit.akGdp + baseSplit.hiGdp;
+  const gTildePair = pairGdp0 > EPS ? (preSplit.akGdp + preSplit.hiGdp) / pairGdp0 : path.gdpHatNat;
 
-  const akNetMig = activePath.stateNetMig[akHiIdx] * akPopShare;
-  const hiNetMig = activePath.stateNetMig[akHiIdx] - akNetMig;
-  const akHiMigRate = activePath.stateNetMigRate[akHiIdx];
-  const akHiCumMigRate = activePath.stateCumMigRate[akHiIdx];
+  // 2. Differential within-pair Rosen-Roback migration conserving outer akHi pop & net_migration.
+  const pairNetMig = path.stateNetMig[akHiIdx];
+  const pairPopNat = path.statePop[akHiIdx] - pairNetMig;
+  const prevAkPop = prevPair ? prevPair.akPop : akPop0;
+  const prevHiPop = prevPair ? prevPair.hiPop : hiPop0;
+  const prevPairPop = prevAkPop + prevHiPop;
+  const akNatShare = prevPairPop > EPS ? prevAkPop / prevPairPop : sp.pop_share.AK;
+  const akPopNat = pairPopNat * akNatShare;
+  const hiPopNat = pairPopNat - akPopNat;
 
-  const incMult = activePath.stateMedInc[akHiIdx] / Math.max(EPS, reg.stateMedianIncome0[akHiIdx]);
-  const sqIncMult = sqPath.stateMedInc[akHiIdx] / Math.max(EPS, reg.stateMedianIncome0[akHiIdx]);
-  const rentMult = activePath.stateMedRent[akHiIdx] / Math.max(EPS, reg.stateMedianRent0[akHiIdx]);
-  const sqRentMult = sqPath.stateMedRent[akHiIdx] / Math.max(EPS, reg.stateMedianRent0[akHiIdx]);
-  const homeMult = activePath.stateHomeVal[akHiIdx] / Math.max(EPS, reg.stateHomeValue0[akHiIdx]);
-  const sqHomeMult = sqPath.stateHomeVal[akHiIdx] / Math.max(EPS, reg.stateHomeValue0[akHiIdx]);
-  const uDelta = activePath.stateUnemp[akHiIdx] - reg.stateUnemp0[akHiIdx];
-  const sqUDelta = sqPath.stateUnemp[akHiIdx] - reg.stateUnemp0[akHiIdx];
-  const akHiSh = activePath.stateShortage[akHiIdx];
+  const shortageNat = getShortageIndex(turnState);
+  const natHousShortageInTurn = typeof turnState?.housingShortage === "number" && Number.isFinite(turnState.housingShortage)
+    ? Math.max(0, turnState.housingShortage)
+    : 0;
+  const rawPcShortage = shortageNat - natHousShortageInTurn;
+  const pcShortageNat = rawPcShortage > EPS ? rawPcShortage : 0;
+
+  const supU = path.stateHousSup[akHiIdx];
+  const capU = path.stateHousCap[akHiIdx];
+  const shU = path.stateHousShort[akHiIdx];
+  const lkU = path.stateHousLock[akHiIdx];
+  const labDelta = path.stateLabNairuDelta[akHiIdx];
+
+  const housWaitAk = shU > 0 ? shU * geoElasAk : 0;
+  const housWaitHi = shU > 0 ? shU * geoElasHi : 0;
+  const s0Ak = pcShortageNat > 0 || housWaitAk > 0 ? clamp(pcShortageNat * wPcAk + housWaitAk, 0, 1) : 0;
+  const s0Hi = pcShortageNat > 0 || housWaitHi > 0 ? clamp(pcShortageNat * wPcHi + housWaitHi, 0, 1) : 0;
+  const s0Bar = pairPopNat > EPS ? (akPopNat * s0Ak + hiPopNat * s0Hi) / pairPopNat : 0;
+
+  const prevRbAk = prevPair ? prevPair.akRb : sp.AK.rent_burden;
+  const prevRbHi = prevPair ? prevPair.hiRb : sp.HI.rent_burden;
+  const prevRbBar = pairPopNat > EPS ? (akPopNat * prevRbAk + hiPopNat * prevRbHi) / pairPopNat : 0;
+
+  const lockFactor = Math.max(0, 1 - p.mig_controls_lock * path.betaCtrl);
+  const lockT = lkU > 0 ? Math.max(0.25, lockFactor * (1 - lkU)) : lockFactor;
+  const rMax = Math.min(p.mig_rate_cap, 0.45);
+
+  const rawScoreAk = p.mig_income_elas * Math.log(Math.max(1e-6, gTildeAk / Math.max(EPS, gTildePair)))
+    - p.mig_rent_elas * (prevRbAk - prevRbBar)
+    - p.mig_shortage_elas * (s0Ak - s0Bar);
+  const rawScoreHi = p.mig_income_elas * Math.log(Math.max(1e-6, gTildeHi / Math.max(EPS, gTildePair)))
+    - p.mig_rent_elas * (prevRbHi - prevRbBar)
+    - p.mig_shortage_elas * (s0Hi - s0Bar);
+  const mRawAk = lockT * clamp(rawScoreAk, -p.mig_rate_cap, p.mig_rate_cap);
+  const mRawHi = lockT * clamp(rawScoreHi, -p.mig_rate_cap, p.mig_rate_cap);
+  const mBar = pairPopNat > EPS ? (akPopNat * mRawAk + hiPopNat * mRawHi) / pairPopNat : 0;
+
+  const rBar = pairPopNat > EPS ? pairNetMig / pairPopNat : 0;
+  const akMigRaw = akPopNat * (rBar + mRawAk - mBar);
+  const loMig = Math.max(-rMax * akPopNat, pairNetMig - rMax * hiPopNat);
+  const hiMig = Math.min(rMax * akPopNat, pairNetMig + rMax * hiPopNat);
+  const akNetMig = loMig <= hiMig ? clamp(akMigRaw, loMig, hiMig) : akPopNat * rBar;
+  const hiNetMig = pairNetMig - akNetMig;
+
+  const akPop = Math.max(0, akPopNat + akNetMig);
+  const hiPop = Math.max(0, path.statePop[akHiIdx] - akPop);
+  const akNetMigRate = akPopNat > EPS ? akNetMig / akPopNat : 0;
+  const hiNetMigRate = hiPopNat > EPS ? hiNetMig / hiPopNat : 0;
+  const nMigAk = akPop0 > EPS ? Math.max(1e-6, (akPop / akPop0) / Math.max(EPS, path.popHat)) : 1;
+  const nMigHi = hiPop0 > EPS ? Math.max(1e-6, (hiPop / hiPop0) / Math.max(EPS, path.popHat)) : 1;
+  const akCumMigRate = nMigAk - 1;
+  const hiCumMigRate = nMigHi - 1;
+
+  // 3. Sector labor-share feedback conserving every civilian sector pool identically.
+  const akSec = new Float64Array(N_SECTORS);
+  const hiSec = new Float64Array(N_SECTORS);
+  let akGdp = 0;
+  let hiGdp = 0;
+  const lnMigAk = Math.log(nMigAk);
+  const lnMigHi = Math.log(nMigHi);
+  for (let i = 0; i < N_SECTORS; i++) {
+    const pool = preSplit.akSec[i] + preSplit.hiSec[i];
+    if (pool <= 0) continue;
+    const labExp = 1 - baseline.sectorAlphaK[i];
+    const wAk = preSplit.akSec[i] * (lnMigAk !== 0 ? Math.exp(labExp * lnMigAk) : 1);
+    const wHi = preSplit.hiSec[i] * (lnMigHi !== 0 ? Math.exp(labExp * lnMigHi) : 1);
+    const denom = wAk + wHi;
+    const yAk = denom > EPS ? pool * (wAk / denom) : preSplit.akSec[i];
+    const yHi = pool - yAk;
+    akSec[i] = yAk;
+    hiSec[i] = yHi;
+    akGdp += yAk;
+    hiGdp += yHi;
+  }
+
+  // 4. Distinct per-state micro indicators (unemployment, employment, income, rent, home, shortage).
+  const effHats = new Float64Array(N_SECTORS);
+  resolveNormalizedSectorHats(baseline, turnState, effHats);
+  const constRatio = Math.max(1e-6, effHats[CONSTRUCTION_IDX] / Math.max(EPS, path.gdpHatNat));
+  const rentSupplyFactor = Math.pow(constRatio, -p.rent_supply_elas);
+  const rentCapFactor = Math.max(0.1, 1 - p.rent_cap_pass * path.chiPc * path.repressedGap);
+  const mac0 = baseline.macro?.baseline_2025?.macro || {};
+  const realRate0 = typeof mac0.real_neutral_rate === "number" ? mac0.real_neutral_rate : 0.021;
+  const realRate10y = typeof turnState?.realRate10y === "number" && Number.isFinite(turnState.realRate10y)
+    ? turnState.realRate10y
+    : realRate0;
+  const homeRateFactor = Math.exp(-p.home_rate_semi_elas * (realRate10y - realRate0));
+  const theta0 = p.soe_target_private;
+  const thetaSoe = typeof turnState?.thetaSoe === "number" && Number.isFinite(turnState.thetaSoe)
+    ? turnState.thetaSoe
+    : theta0;
+  const homeSoeFactor = Math.max(0.1, 1 - p.home_soe_disc * (thetaSoe - theta0));
+  const uNat = typeof turnState?.unemployment === "number" && Number.isFinite(turnState.unemployment)
+    ? turnState.unemployment
+    : baseline.unemp0;
+  const paperMed = typeof turnState?.paperMed === "number" && Number.isFinite(turnState.paperMed) && turnState.paperMed > 0
+    ? turnState.paperMed
+    : 1;
+  const lPotRaw = resolveLPotRaw(turnState, baseline, path.popHat, uNat);
+  const empScaleBase = lPotRaw / Math.max(EPS, path.popHat);
+  const uDeltaNat = uNat - baseline.unemp0;
+  const natGdpPcHat = path.gdpHatNat / Math.max(EPS, path.popHat);
+
+  const akGHat = baseSplit.akGdp > EPS ? akGdp / baseSplit.akGdp : path.gdpHatNat;
+  const hiGHat = baseSplit.hiGdp > EPS ? hiGdp / baseSplit.hiGdp : path.gdpHatNat;
+  const akPRatio = akPop0 > EPS ? akPop / akPop0 : path.popHat;
+  const hiPRatio = hiPop0 > EPS ? hiPop / hiPop0 : path.popHat;
+  const akYPcRatio = Math.max(1e-6, (akGHat / Math.max(EPS, akPRatio)) / Math.max(EPS, natGdpPcHat));
+  const hiYPcRatio = Math.max(1e-6, (hiGHat / Math.max(EPS, hiPRatio)) / Math.max(EPS, natGdpPcHat));
+
+  const akUnemp = clamp(sp.AK.unemployment + uDeltaNat + labDelta - p.reg_okun_beta * Math.log(akYPcRatio), p.unemp_floor, p.unemp_cap);
+  const hiUnemp = clamp(sp.HI.unemployment + uDeltaNat + labDelta - p.reg_okun_beta * Math.log(hiYPcRatio), p.unemp_floor, p.unemp_cap);
+  const rawAkEmp = akEmp0 * akPRatio * empScaleBase * ((1 - akUnemp) / Math.max(EPS, 1 - sp.AK.unemployment));
+  const rawHiEmp = hiEmp0 * hiPRatio * empScaleBase * ((1 - hiUnemp) / Math.max(EPS, 1 - sp.HI.unemployment));
+  const rawEmpSum = rawAkEmp + rawHiEmp;
+  const akEmp = rawEmpSum > EPS ? path.stateEmp[akHiIdx] * (rawAkEmp / rawEmpSum) : path.stateEmp[akHiIdx] * sp.emp_share.AK;
+  const hiEmp = path.stateEmp[akHiIdx] - akEmp;
+
+  const akInc = Math.max(1, sp.AK.median_income * paperMed * Math.pow(akYPcRatio, p.reg_inc_output_elas));
+  const hiInc = Math.max(1, sp.HI.median_income * paperMed * Math.pow(hiYPcRatio, p.reg_inc_output_elas));
+
+  const housCapFactor = capU > 0 ? Math.max(0.2, 1 - capU) : 1;
+  const homeCapFactor = capU > 0 ? Math.max(0.5, 1 - 0.5 * capU) : 1;
+
+  let akRentMktHat = (akInc / Math.max(EPS, sp.AK.median_income)) * Math.pow(nMigAk, p.rent_mig_elas) * rentSupplyFactor;
+  let hiRentMktHat = (hiInc / Math.max(EPS, sp.HI.median_income)) * Math.pow(nMigHi, p.rent_mig_elas) * rentSupplyFactor;
+  if (supU !== 0) {
+    akRentMktHat *= 1 / Math.max(0.25, 1 + supU * geoElasAk);
+    hiRentMktHat *= 1 / Math.max(0.25, 1 + supU * geoElasHi);
+  }
+
+  const akRent = Math.max(1, sp.AK.median_rent * akRentMktHat * rentCapFactor * housCapFactor);
+  const hiRent = Math.max(1, sp.HI.median_rent * hiRentMktHat * rentCapFactor * housCapFactor);
+  const akHome = Math.max(1, sp.AK.home_value * akRentMktHat * homeRateFactor * homeSoeFactor * homeCapFactor);
+  const hiHome = Math.max(1, sp.HI.home_value * hiRentMktHat * homeRateFactor * homeSoeFactor * homeCapFactor);
+  const akRb = (akRent * 12) / Math.max(EPS, akInc);
+  const hiRb = (hiRent * 12) / Math.max(EPS, hiInc);
+
+  const akWaitlist = MIG_SHORTAGE_WAITLIST_WT * path.chiPc * path.repressedGap * Math.max(0, nMigAk - 1);
+  const hiWaitlist = MIG_SHORTAGE_WAITLIST_WT * path.chiPc * path.repressedGap * Math.max(0, nMigHi - 1);
+  const akShortage = pcShortageNat > 0 || akWaitlist > 0 || housWaitAk > 0
+    ? clamp(pcShortageNat * wPcAk + akWaitlist + housWaitAk, 0, 1)
+    : 0;
+  const hiShortage = pcShortageNat > 0 || hiWaitlist > 0 || housWaitHi > 0
+    ? clamp(pcShortageNat * wPcHi + hiWaitlist + housWaitHi, 0, 1)
+    : 0;
+
+  return {
+    turn: path.turn,
+    overseasGov: preSplit.overseasGov,
+    akSec,
+    hiSec,
+    akGdp0: baseSplit.akGdp,
+    hiGdp0: baseSplit.hiGdp,
+    akGdp,
+    hiGdp,
+    akPop,
+    hiPop,
+    akNetMig,
+    hiNetMig,
+    akNetMigRate,
+    hiNetMigRate,
+    akCumMigRate,
+    hiCumMigRate,
+    akEmp,
+    hiEmp,
+    akUnemp,
+    hiUnemp,
+    akInc,
+    hiInc,
+    akRent,
+    hiRent,
+    akHome,
+    hiHome,
+    akRb,
+    hiRb,
+    akShortage,
+    hiShortage,
+    wPcAk,
+    wPcHi,
+    phiAk,
+    phiHi,
+  };
+}
+
+function buildAkHiDisplaySplit(baseline, reg, activePath, sqPath, turnState, sqTurnState, prevAkHiPair, sqPrevAkHiPair, hasSeparateSq, p) {
+  const sp = baseline.akHiSplit || reg.akHiSplit;
+  if (!sp) return { akHiSplit: null, pairState: null };
+
+  const akHiIdx = reg.akHiIdx;
   const akHiTrade = reg.stateTradeOpen[akHiIdx];
+  const act = stepAkHiPair(baseline, reg, sp, activePath, turnState, prevAkHiPair, p);
+  const sq = hasSeparateSq
+    ? stepAkHiPair(baseline, reg, sp, sqPath, sqTurnState || turnState, sqPrevAkHiPair, p)
+    : act;
 
-  const makeEntry = (code, base0, gdp0, gdp, sqGdp, secArr, sqSecArr, pop, sqPop, emp, netMig) => {
+  const makeEntry = (code, base0, isAk) => {
+    const gdp0 = isAk ? act.akGdp0 : act.hiGdp0;
+    const gdp = isAk ? act.akGdp : act.hiGdp;
+    const sqGdp = isAk ? sq.akGdp : sq.hiGdp;
+    const secArr = isAk ? act.akSec : act.hiSec;
+    const sqSecArr = isAk ? sq.akSec : sq.hiSec;
+    const pop = isAk ? act.akPop : act.hiPop;
+    const sqPop = isAk ? sq.akPop : sq.hiPop;
+    const emp = isAk ? act.akEmp : act.hiEmp;
+    const netMig = isAk ? act.akNetMig : act.hiNetMig;
+    const netMigRate = isAk ? act.akNetMigRate : act.hiNetMigRate;
+    const cumMigRate = isAk ? act.akCumMigRate : act.hiCumMigRate;
+    const unemp = isAk ? act.akUnemp : act.hiUnemp;
+    const sqUnemp = isAk ? sq.akUnemp : sq.hiUnemp;
+    const inc = isAk ? act.akInc : act.hiInc;
+    const sqInc = isAk ? sq.akInc : sq.hiInc;
+    const rent = isAk ? act.akRent : act.hiRent;
+    const sqRent = isAk ? sq.akRent : sq.hiRent;
+    const home = isAk ? act.akHome : act.hiHome;
+    const sqHome = isAk ? sq.akHome : sq.hiHome;
+    const rb = isAk ? act.akRb : act.hiRb;
+    const sqRb = isAk ? sq.akRb : sq.hiRb;
+    const shortage = isAk ? act.akShortage : act.hiShortage;
+    const wPc = isAk ? act.wPcAk : act.wPcHi;
+    const phiGeo = isAk ? act.phiAk : act.phiHi;
+
     const gdpHat = gdp0 > EPS ? gdp / gdp0 : activePath.stateGdpHat[akHiIdx];
     const gdpVsSq = hasSeparateSq && sqGdp > EPS ? (gdp / sqGdp) - 1 : 0;
-    const inc = Math.max(1, base0.median_income * incMult);
-    const sqInc = Math.max(1, base0.median_income * sqIncMult);
-    const rent = Math.max(1, base0.median_rent * rentMult);
-    const sqRent = Math.max(1, base0.median_rent * sqRentMult);
-    const home = Math.max(1, base0.home_value * homeMult);
-    const sqHome = Math.max(1, base0.home_value * sqHomeMult);
-    const unemp = clamp(base0.unemployment + uDelta, p.unemp_floor, p.unemp_cap);
-    const sqUnemp = clamp(base0.unemployment + sqUDelta, p.unemp_floor, p.unemp_cap);
-    const rb = activePath.turn === 0 ? base0.rent_burden : (rent * 12) / Math.max(EPS, inc);
-    const sqRb = sqPath.turn === 0 ? base0.rent_burden : (sqRent * 12) / Math.max(EPS, sqInc);
 
     const gdpByIndustry = {};
     const sectors = new Array(N_SECTORS);
@@ -1216,16 +1470,19 @@ function buildAkHiDisplaySplit(baseline, reg, activePath, sqPath, hasSeparateSq,
       growth: gdpHat - 1,
       population: pop,
       net_migration: netMig,
-      net_migration_rate: akHiMigRate,
-      cum_migration_rate: akHiCumMigRate,
+      net_migration_rate: netMigRate,
+      cum_migration_rate: cumMigRate,
       employed: emp,
       unemployment: unemp,
       median_income: inc,
       median_rent: rent,
       home_value: home,
       rent_burden: rb,
-      shortage: akHiSh,
+      shortage,
       tradeOpen: akHiTrade,
+      tradeExposureAvailable: false,
+      phiGeo,
+      priceCapWeight: wPc,
       gdp_by_industry: gdpByIndustry,
       jobs: null,
       sectors,
@@ -1243,10 +1500,15 @@ function buildAkHiDisplaySplit(baseline, reg, activePath, sqPath, hasSeparateSq,
   };
 
   return {
-    AK: makeEntry("AK", sp.AK, baseSplit.akGdp, actSplit.akGdp, sqSplit.akGdp, actSplit.akSec, sqSplit.akSec, akPop, sqAkPop, akEmp, akNetMig),
-    HI: makeEntry("HI", sp.HI, baseSplit.hiGdp, actSplit.hiGdp, sqSplit.hiGdp, actSplit.hiSec, sqSplit.hiSec, hiPop, sqHiPop, hiEmp, hiNetMig),
-    overseasGovGdp: actSplit.overseasGov,
-    source: sp.source,
+    akHiSplit: {
+      AK: makeEntry("AK", sp.AK, true),
+      HI: makeEntry("HI", sp.HI, false),
+      overseasGovGdp: act.overseasGov,
+      source: sp.source,
+      distinctMetrics: sp.distinctMetrics || Object.freeze(["prosperity", "growth", "shortage", "migration"]),
+      tradeExposureAvailable: false,
+    },
+    pairState: { active: act, sq },
   };
 }
 
@@ -1386,7 +1648,20 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     tradeOpen: reg.stateTradeOpen[akHiIdx],
   };
 
-  const akHiSplit = buildAkHiDisplaySplit(baseline, reg, activePath, sqPath, hasSeparateSq, p);
+  const prevAkHiActive = prevSnap?._akHiPair?.active ?? null;
+  const prevAkHiSq = sqPrevSnap?._akHiPair?.sq ?? sqPrevSnap?._akHiPair?.active ?? prevSnap?._akHiPair?.sq ?? null;
+  const { akHiSplit, pairState: akHiPairState } = buildAkHiDisplaySplit(
+    baseline,
+    reg,
+    activePath,
+    sqPath,
+    turnState,
+    sqTurnState,
+    prevAkHiActive,
+    prevAkHiSq,
+    hasSeparateSq,
+    p,
+  );
 
   // --- Cities (524 CBSAs) ---
   const cities = new Array(nCities);
@@ -1553,6 +1828,7 @@ export function projectTurn(baseline, turnState, sqTurnState = null, optsOrPrev 
     topLosers,
     _activePath: activePath,
     _sqPath: sqPath,
+    _akHiPair: akHiPairState,
   };
 }
 

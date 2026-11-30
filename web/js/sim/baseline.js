@@ -13,8 +13,10 @@ import {
   validateMacroBaseline,
 } from "./types.js";
 import { PARAMS_V3 } from "./params.js";
+import { AK_HEX_GRID, HI_HEX_GRID, computeInsetGeoConstraint } from "./akhiGeo.js";
 
 const N_SECTORS = SECTOR_KEYS.length;
+const GOVERNMENT_IDX = SECTOR_INDEX.government;
 const YIELD_KEYS = Object.freeze(["food", "production", "gold", "science", "culture"]);
 
 // Pointy-top "odd-r" hex neighbour offsets matching web/js/hex.js (kept self-contained so sim/ has zero external imports).
@@ -90,8 +92,8 @@ function computeGeoConstraintForCells(cells, rawWorld, weights) {
   return clamp(raw, 0.05, 0.95);
 }
 
-/** Freeze and normalize macro_baseline.json `ak_hi_split` metadata for display-only AK/HI cards. */
-function buildAkHiSplit(rawSplit) {
+/** Freeze and normalize macro_baseline.json `ak_hi_split` metadata for nested conserved AK/HI sub-ledger. */
+function buildAkHiSplit(rawSplit, ctx = null) {
   if (!rawSplit || typeof rawSplit !== "object") return null;
   const akSectorShares = new Float64Array(N_SECTORS);
   for (let i = 0; i < N_SECTORS; i++) {
@@ -104,6 +106,42 @@ function buildAkHiSplit(rawSplit) {
   const exactPopShareAk = akPop + hiPop > 0
     ? akPop / (akPop + hiPop)
     : finiteOr(rawSplit.pop_share?.AK, 0.341061);
+  const overseasGov = finiteOr(rawSplit.overseas_gov_gdp_usd, 0);
+
+  const geoWeights = ctx?.geoWeights || {
+    water: PARAMS_V3.housing_geo_water_wt.value,
+    steep: PARAMS_V3.housing_geo_steep_wt.value,
+  };
+  const geoBase = typeof ctx?.geoBase === "number" ? ctx.geoBase : PARAMS_V3.housing_geo_base.value;
+  const phiAk = computeInsetGeoConstraint(AK_HEX_GRID, geoWeights);
+  const phiHi = computeInsetGeoConstraint(HI_HEX_GRID, geoWeights);
+
+  // True civilian sector price-cap weights (excluding $159.3B BEA overseas military/diplomatic residual first).
+  let wPcAk = 1;
+  let wPcHi = 1;
+  if (ctx?.akHiSectorGdp0 && ctx?.sectorPriceCapWeight && ctx?.nationalPriceCapWeight > 0) {
+    const akOff = ctx.akOff || 0;
+    const akHiGov0 = ctx.akHiSectorGdp0[akOff + GOVERNMENT_IDX];
+    const ovShare = akHiGov0 > 1e-12 ? clamp(overseasGov / akHiGov0, 0, 1) : 0;
+    let akGdp0 = 0;
+    let hiGdp0 = 0;
+    let akPcNum = 0;
+    let hiPcNum = 0;
+    for (let i = 0; i < N_SECTORS; i++) {
+      const val = ctx.akHiSectorGdp0[akOff + i];
+      const pool = i === GOVERNMENT_IDX ? val * (1 - ovShare) : val;
+      const akV = pool * akSectorShares[i];
+      const hiV = pool - akV;
+      akGdp0 += akV;
+      hiGdp0 += hiV;
+      const wPc = ctx.sectorPriceCapWeight[i];
+      akPcNum += akV * wPc;
+      hiPcNum += hiV * wPc;
+    }
+    if (akGdp0 > 1e-12) wPcAk = akPcNum / (akGdp0 * ctx.nationalPriceCapWeight);
+    if (hiGdp0 > 1e-12) wPcHi = hiPcNum / (hiGdp0 * ctx.nationalPriceCapWeight);
+  }
+
   return Object.freeze({
     source: String(rawSplit.source || ""),
     pop_share: Object.freeze({ AK: exactPopShareAk, HI: 1 - exactPopShareAk }),
@@ -115,9 +153,14 @@ function buildAkHiSplit(rawSplit) {
       AK: finiteOr(rawSplit.emp_share?.AK, 0.348),
       HI: finiteOr(rawSplit.emp_share?.HI, 0.652),
     }),
-    overseas_gov_gdp_usd: finiteOr(rawSplit.overseas_gov_gdp_usd, 0),
+    overseas_gov_gdp_usd: overseasGov,
     ak_sector_shares: Object.freeze({ ...rawSplit.ak_sector_shares }),
     akSectorShares,
+    priceCapWeight: Object.freeze({ AK: wPcAk, HI: wPcHi }),
+    phiGeo: Object.freeze({ AK: phiAk, HI: phiHi }),
+    geoElasticity: Object.freeze({ AK: geoBase + phiAk, HI: geoBase + phiHi }),
+    distinctMetrics: Object.freeze(["prosperity", "growth", "shortage", "migration"]),
+    tradeExposureAvailable: false,
     AK: Object.freeze({ ...rawSplit.AK }),
     HI: Object.freeze({ ...rawSplit.HI }),
   });
@@ -942,7 +985,14 @@ export function buildBaseline({
       culture: Object.freeze(WORKER_YIELD_SECTORS.culture.map((k) => SECTOR_INDEX[k])),
     });
 
-    const akHiSplitReg = buildAkHiSplit(macroCopy.ak_hi_split);
+    const akHiSplitReg = buildAkHiSplit(macroCopy.ak_hi_split, {
+      akHiSectorGdp0: stateSectorGdp0,
+      akOff: akHiIdx * N_SECTORS,
+      sectorPriceCapWeight,
+      nationalPriceCapWeight,
+      geoWeights,
+      geoBase,
+    });
 
     regional = {
       nStates,

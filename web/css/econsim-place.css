@@ -447,7 +447,7 @@ body.econsim-open #city-panel .cp-section:not(.es-place) h3::after {
 .es-cmp-row .neg { color: #f6a48e; font-weight: 600; }
 .es-cmp-row .warn { color: #f8cf7a; font-weight: 600; }
 
-/* ---------- Off-Map AK & HI Inset Row (#econsim-akhi-row inside #minimap-wrap) ---------- */
+/* ---------- Off-Map AK & HI Multi-Hex Inset Row (#econsim-akhi-row inside #minimap-wrap or #econsim-akhi-mobile-slot) ---------- */
 #econsim-akhi-row {
   position: relative;
   display: grid;
@@ -463,11 +463,13 @@ body.econsim-open #city-panel .cp-section:not(.es-place) h3::after {
 
 .es-akhi-tile {
   display: flex;
-  align-items: center;
-  gap: 7px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 3px;
   min-width: 0;
-  min-height: 50px;
-  padding: 6px 7px;
+  min-height: 70px;
+  padding: 5px 6px 4px;
   border-radius: 4px;
   cursor: pointer;
   text-align: left;
@@ -487,47 +489,62 @@ body.econsim-open #city-panel .cp-section:not(.es-place) h3::after {
   box-shadow: 0 0 0 1px rgba(236, 208, 142, .45);
 }
 
-.es-akhi-hex {
-  flex: none;
-  width: 24px;
-  height: 27px;
-  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
-  background: var(--akhi-col, #526273);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .55);
-}
-
-.es-akhi-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 1px;
-}
-
 .es-akhi-top {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 4px;
   min-width: 0;
+  width: 100%;
 }
 
 .es-akhi-abbr {
-  font: 700 12px var(--serif, Georgia, serif);
+  font: 700 11.5px var(--serif, Georgia, serif);
   letter-spacing: .06em;
   color: var(--gold-bright, #ecd08e);
 }
 
 .es-akhi-val {
-  font: 600 11.5px var(--sans, -apple-system, system-ui, sans-serif);
+  font: 600 11px var(--sans, -apple-system, system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
   color: var(--ink, #efe4c6);
   white-space: nowrap;
 }
 
+.es-akhi-canvas {
+  display: block;
+  width: 92px;
+  height: 38px;
+  max-width: 100%;
+  margin: 0 auto;
+  pointer-events: none;
+}
+
 .es-akhi-sub {
-  font: 500 9.5px var(--sans, -apple-system, system-ui, sans-serif);
+  font: 500 9px var(--sans, -apple-system, system-ui, sans-serif);
   letter-spacing: .04em;
   text-transform: uppercase;
   color: var(--ink-dim, #b9ab88);
+  text-align: center;
+  line-height: 1.15;
+}
+
+.es-akhi-scale-cap {
+  grid-column: 1 / -1;
+  text-align: center;
+  font: 500 9px var(--sans, -apple-system, system-ui, sans-serif);
+  letter-spacing: .04em;
+  color: var(--ink-dim, #b9ab88);
+  opacity: .72;
+  line-height: 1.2;
+  margin-top: -2px;
+  transition: opacity .15s ease, color .15s ease;
+}
+
+#econsim-akhi-row:hover .es-akhi-scale-cap,
+#econsim-akhi-row:focus-within .es-akhi-scale-cap {
+  opacity: 1;
+  color: var(--ink, #efe4c6);
 }
 
 .es-akhi-pop {
@@ -546,6 +563,24 @@ body.econsim-open #city-panel .cp-section:not(.es-place) h3::after {
 
 .es-akhi-pop[hidden] {
   display: none;
+}
+
+/* Mobile inline mount inside HUD "⋯" panel (#econsim-akhi-mobile-slot) */
+#econsim-akhi-row.es-akhi-inline,
+#econsim-akhi-mobile-slot #econsim-akhi-row {
+  margin: 4px 0 0;
+}
+
+#econsim-akhi-row.es-akhi-inline .es-akhi-pop,
+#econsim-akhi-mobile-slot .es-akhi-pop {
+  position: static;
+  left: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: none;
+  grid-column: 1 / -1;
+  margin-top: 2px;
+  box-shadow: none;
 }
 
 .es-akhi-pop-head {
@@ -572,6 +607,13 @@ body.econsim-open #city-panel .cp-section:not(.es-place) h3::after {
   font-size: 10px;
   color: var(--ink-dim, #b9ab88);
   margin-top: 2px;
+}
+
+.es-akhi-pop-cap {
+  font-size: 9.5px;
+  font-style: italic;
+  color: var(--ink-dim, #b9ab88);
+  margin-top: 1px;
 }
 
 .es-akhi-pop-close {
@@ -608,6 +650,22 @@ body.econsim-open #city-panel .cp-section:not(.es-place) h3::after {
   font-size: 10px;
   line-height: 1.35;
   color: var(--ink-dim, #b9ab88);
+}
+
+@media (pointer: coarse) {
+  .es-akhi-pop-close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 15px;
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .es-akhi-tile {
+    min-height: 76px;
+  }
 }
 
 /* ---------- City View Cross-State Policy Mix Chips (when econSim is open) ---------- */

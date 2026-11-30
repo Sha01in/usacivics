@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <base href="../">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>USACiv OG Card Renderer (dev)</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand" title="United States"><span class="brand-emblem" aria-hidden="true">★</span><span class="brand-text">United States</span></div>
+    <div id="yields" class="yields" aria-label="National yields"></div>
+    <div class="spacer"></div>
+    <div class="search" role="search">
+      <span class="search-ic" aria-hidden="true"></span>
+      <input id="search-input" type="search" placeholder="Search cities &amp; states" autocomplete="off" spellcheck="false"
+        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" aria-label="Search cities and states (/ or Ctrl K)">
+      <kbd class="search-kbd" aria-hidden="true">/</kbd>
+    </div>
+    <div id="turn" class="turn"></div>
+    <div class="tb-buttons">
+      <button id="btn-share" class="btn" aria-haspopup="dialog" aria-expanded="false" aria-label="Share this view"></button>
+      <button id="btn-help" class="btn btn-icon" aria-label="Keyboard and mouse help"></button>
+      <button id="btn-pedia" class="btn" aria-label="Open the Almanac"></button>
+    </div>
+  </header>
+
+  <canvas id="map" role="img" aria-label="Hex map of the contiguous United States"></canvas>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <aside id="city-panel" class="panel" hidden role="region" aria-label="Details"></aside>
+
+  <div id="lens-area">
+    <div id="lens-picker" class="panel lens-picker" hidden role="dialog" aria-label="Choose a lens"></div>
+    <div id="legend" class="panel legend" hidden role="group" aria-label="Lens legend"></div>
+    <div id="lens-dock" class="panel lens-dock" role="toolbar" aria-label="Map lenses">
+      <button id="btn-res" class="lens-btn res-toggle" aria-pressed="true" hidden></button>
+      <div id="lens-quick" class="lens-quick"></div>
+      <button id="btn-lenses" class="lens-btn lens-more" aria-haspopup="dialog" aria-expanded="false" aria-controls="lens-picker"></button>
+    </div>
+  </div>
+
+  <div id="minimap-wrap" class="panel"><canvas id="minimap" aria-label="Minimap" role="img"></canvas></div>
+  <button id="btn-minimap" class="panel minimap-toggle" aria-pressed="false" aria-controls="minimap-wrap"></button>
+
+  <div id="search-results" class="panel search-results" role="listbox" hidden></div>
+  <div id="share-pop" class="panel share-pop" role="dialog" aria-label="Share" hidden></div>
+  <div id="yield-report" class="panel yield-report" role="dialog" tabindex="-1" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="announce" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <div id="pedia" class="modal" hidden>
+    <div class="modal-card panel" role="dialog" aria-modal="true" aria-label="Almanac">
+      <button class="close icon-btn" data-close aria-label="Close the Almanac">✕</button>
+      <nav id="pedia-nav" aria-label="Almanac pages"></nav>
+      <article id="pedia-body"></article>
+    </div>
+  </div>
+
+  <div id="help" class="modal" hidden>
+    <div class="help-card panel" role="dialog" aria-modal="true" aria-labelledby="help-title"></div>
+  </div>
+
+  <div id="loading">Preparing OG card renderer…</div>
+
+  <script type="module" src="js/main.js"></script>
+  <script type="module">
+    import { composeImage } from "./js/app/share.js";
+    import {
+      SCENARIO_BY_SLUG,
+      getScenarioHash,
+      evaluateScenarioSummary,
+    } from "./js/sim/scenarios.js";
+    import { MODEL_VERSION } from "./js/sim/types.js";
+    import { SIM_BRAND } from "./js/ext/econSim/brand.js";
+    import {
+      composeOgCard,
+      buildScenarioOgPlaque,
+      buildDefaultOgPlaque,
+    } from "./js/ext/econSim/ogCard.js";
+
+    const nextFrames = (n = 2) => new Promise((resolve) => {
+      let left = n;
+      const tick = () => {
+        if (--left <= 0) resolve();
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+
+    async function waitForApp(timeoutMs = 20000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (window.__app && window.__app.econSim && typeof window.__app.shareInfo === "function") {
+          return window.__app;
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      throw new Error("Timed out waiting for window.__app and econSim");
+    }
+
+    async function renderOgSlug(slug) {
+      const app = await waitForApp();
+      if (document.fonts && document.fonts.ready) {
+        await document.fonts.ready;
+      }
+      app.econSim.dismissWelcome?.({ persist: false });
+
+      if (!slug || slug === "default") {
+        if (app.econSim.isOpen) {
+          app.econSim.close({ skipHashSync: true });
+        }
+        app.clearSelection?.();
+        app.setLens?.(null);
+        await nextFrames(3);
+
+        const ogPlaque = buildDefaultOgPlaque();
+        const baseInfo = app.shareInfo();
+        const info = {
+          ...baseInfo,
+          title: "USACIV",
+          subtitle: "Interactive U.S. Strategy Map \u00b7 Policy Sandbox",
+          badge: SIM_BRAND.disclaimer,
+          site: SIM_BRAND.siteUrl,
+          credit: SIM_BRAND.shareCredit,
+        };
+        const outCanvas = composeOgCard(composeImage, info, ogPlaque);
+        const dataUrl = outCanvas.toDataURL("image/png");
+        return {
+          slug: "default",
+          sim: null,
+          modelVersion: MODEL_VERSION,
+          width: outCanvas.width,
+          height: outCanvas.height,
+          dataUrl,
+          headline: {
+            title: ogPlaque.title,
+            kicker: ogPlaque.kicker,
+            deltas: ogPlaque.deltas,
+          },
+        };
+      }
+
+      const sc = SCENARIO_BY_SLUG[slug];
+      if (!sc) {
+        throw new Error(`Unknown curated scenario slug: "${slug}"`);
+      }
+      const hash = getScenarioHash(sc);
+      if (app.econSim.isOpen && app.econSim.session) {
+        await app.econSim.session.applyHashValue(hash);
+      } else {
+        await app.econSim.open({ initialHash: hash });
+      }
+      app.clearSelection?.();
+      await nextFrames(3);
+
+      const baseline = app.econSim.session?.getBaseline?.();
+      if (!baseline) {
+        throw new Error(`Baseline unavailable after opening scenario "${slug}"`);
+      }
+      const summary = evaluateScenarioSummary(baseline, sc, { includeRegional: true });
+      const ogPlaque = buildScenarioOgPlaque(sc, summary);
+      const info = app.shareInfo();
+      const outCanvas = composeOgCard(composeImage, info, ogPlaque);
+      const dataUrl = outCanvas.toDataURL("image/png");
+
+      const headline = {
+        title: ogPlaque.title,
+        kicker: ogPlaque.kicker,
+        turn: summary.turn,
+        year: summary.year,
+        up: {
+          key: sc.up.key,
+          scope: sc.up.scope,
+          ...(sc.up.stateAbbr ? { stateAbbr: sc.up.stateAbbr } : {}),
+          ...(sc.up.turn != null ? { turn: sc.up.turn } : {}),
+          label: sc.up.label,
+          format: sc.up.format,
+          value: summary.upValue,
+          formatted: ogPlaque.deltas[0]?.value ?? "",
+        },
+        down: {
+          key: sc.down.key,
+          scope: sc.down.scope,
+          ...(sc.down.stateAbbr ? { stateAbbr: sc.down.stateAbbr } : {}),
+          ...(sc.down.turn != null ? { turn: sc.down.turn } : {}),
+          label: sc.down.label,
+          format: sc.down.format,
+          value: summary.downValue,
+          formatted: ogPlaque.deltas[1]?.value ?? "",
+        },
+      };
+
+      return {
+        slug: sc.slug,
+        sim: hash,
+        modelVersion: MODEL_VERSION,
+        width: outCanvas.width,
+        height: outCanvas.height,
+        dataUrl,
+        headline,
+      };
+    }
+
+    window.__renderOgCard = renderOgSlug;
+
+    (async () => {
+      try {
+        const slug = new URLSearchParams(location.search).get("slug") || "default";
+        const result = await renderOgSlug(slug);
+        window.__ogReady = result;
+      } catch (err) {
+        console.error("[og.html] failed:", err);
+        window.__ogError = String(err?.stack || err);
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -7,8 +7,10 @@ import { normalizeStateOverrides, detectFederalismScenario } from "../../sim/pre
 import { normalizeShock } from "../../sim/shocks.js";
 import { formatFedSig, formatShockSig } from "../../sim/codec.js";
 import { BASELINE_YEAR, MODEL_VERSION } from "../../sim/types.js";
+import { AK_HEX_GRID, HI_HEX_GRID } from "../../sim/akhiGeo.js";
 import { SIM_BRAND, getShareBrandOverrides, getCompareShareOverrides } from "./brand.js";
 import { formatSignedPct } from "./waterfall.js";
+import { paintHexSilhouette, readAkHiLensReadout, resolveAkHiLensMetric } from "./akhiInset.js";
 
 const SERIF = '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
 const SANS = '-apple-system, "Segoe UI", system-ui, sans-serif';
@@ -208,7 +210,13 @@ function resolveSnapshot(simView, extra, app, origSelection) {
   const sqNational = simView?.sqNational ?? simView?.sqNation ?? extra?.sqTurnState ?? extra?.sqNational ?? national;
   const regional = simView?.regional ?? extra?.regional ?? null;
   const presetId = simView?.presetId ?? extra?.presetId ?? "status_quo";
+  const customLabel = (typeof simView?.customLabel === "string" && simView.customLabel.trim())
+    ? simView.customLabel.trim()
+    : (typeof extra?.customLabel === "string" && extra.customLabel.trim())
+      ? extra.customLabel.trim()
+      : "";
   const presetLabel =
+    (presetId === "custom" && customLabel) ||
     simView?.presetLabel ||
     PRESETS[presetId]?.label ||
     (presetId === "custom" ? "Custom Policy" : PRESETS.status_quo.label);
@@ -281,10 +289,14 @@ function resolveSnapshot(simView, extra, app, origSelection) {
     const sqB = svB?.sqNational ?? svB?.sqNation ?? sqNational ?? natB;
     const rawIdB = cmp.presetId ?? svB?.presetId ?? "status_quo";
     const presetIdB = rawIdB === "u" ? "uniform" : rawIdB;
+    const customLabelB = (typeof svB?.customLabel === "string" && svB.customLabel.trim())
+      ? svB.customLabel.trim()
+      : "";
     const presetLabelB =
       presetIdB === "uniform"
         ? "Uniform"
         : (
+          (presetIdB === "custom" && customLabelB) ||
           cmp.label ||
           svB?.presetLabel ||
           PRESETS[presetIdB]?.label ||
@@ -333,6 +345,7 @@ function resolveSnapshot(simView, extra, app, origSelection) {
     sqNational,
     regional,
     akHi: regional?.akHi ?? null,
+    akHiSplit: simView?.akHiSplit ?? regional?.akHiSplit ?? null,
     selectedCity,
     selectedState,
     cityProj,
@@ -453,6 +466,351 @@ export function paintAkHiMapChip(ctx, geom, snap, lens = null, bottomEdgeY = nul
   ctx.fillText(label, padX + 10, py + chipH / 2 + 0.5);
   ctx.restore();
   return py - 6;
+}
+
+function isMapZoomedIn(geom, app = null) {
+  if (geom && typeof geom.zoomedIn === "boolean") return geom.zoomedIn;
+  if (geom && Number.isFinite(geom.r)) return geom.r > 12;
+  if (geom && Number.isFinite(geom.zoomRatio)) return geom.zoomRatio > 1.6;
+  const cam = app?.cam;
+  if (cam && Number.isFinite(cam.scale)) {
+    if (Number.isFinite(cam.fitScale) && cam.fitScale > 0) {
+      return cam.scale / cam.fitScale > 1.6;
+    }
+    const radius = app?.w?.grid?.radius;
+    if (Number.isFinite(radius) && radius > 0) {
+      return cam.scale * radius > 12;
+    }
+  }
+  return false;
+}
+
+/**
+ * Paint compact multi-hex AK (24-hex) & HI (7-hex) geographic silhouettes with per-state
+ * readouts and `"AK · HI (off-map, schematic)"` label in the bottom-left plaque stack when
+ * near national/home zoom (`geom.r <= 12` or `!geom.zoomedIn`). Falls back to the compact
+ * `AK+HI (off-map)` text chip when zoomed into a metro/state (or when only legacy joint `akHi`
+ * data is present), and remains hidden on `sim-trade-exposure` and non-sim lenses.
+ */
+export function paintAkHiMapInset(ctx, simView, lens = null, geom = null, bottomEdgeY = null) {
+  const metric = resolveAkHiLensMetric(lens);
+  if (!metric || metric === "trade_exposure") return bottomEdgeY;
+
+  const akHiSplit = simView?.akHiSplit ?? simView?.regional?.akHiSplit ?? null;
+  const akHi = simView?.akHi ?? simView?.regional?.akHi ?? null;
+  const hasSplit = Boolean(akHiSplit && (akHiSplit.AK || akHiSplit.HI));
+  const zoomedIn = isMapZoomedIn(geom, null);
+
+  if (!zoomedIn && hasSplit) {
+    const akReadout = readAkHiLensReadout(akHiSplit.AK, lens);
+    const hiReadout = readAkHiLensReadout(akHiSplit.HI, lens);
+    if (akReadout.value == null && hiReadout.value == null) return bottomEdgeY;
+
+    const mapH = geom?.mapH ?? 782;
+    const boxW = 220;
+    const boxH = 86;
+    const padX = 18;
+    const bottomY = Number.isFinite(bottomEdgeY) ? bottomEdgeY : (mapH - 12);
+    const py = Math.max(8, bottomY - boxH);
+
+    ctx.save();
+    ctx.fillStyle = COLORS.plaqueBg;
+    ctx.fillRect(padX, py, boxW, boxH);
+    ctx.strokeStyle = COLORS.tileBorder;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padX + 0.5, py + 0.5, boxW - 1, boxH - 1);
+
+    // Header label
+    ctx.font = `700 9.5px ${SANS}`;
+    ctx.fillStyle = COLORS.inkDim;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("AK \u00b7 HI (off-map, schematic)", padX + 8, py + 11.5);
+
+    // Subtle interior hairlines
+    ctx.fillStyle = COLORS.hairline;
+    ctx.fillRect(padX + 8, py + 20, boxW - 16, 1);
+    ctx.fillRect(padX + 123, py + 24, 1, boxH - 30);
+
+    // Alaska 24-hex silhouette + distinct AK readout
+    paintHexSilhouette(ctx, AK_HEX_GRID, akReadout.color, {
+      x: padX + 8,
+      y: py + 23,
+      w: 110,
+      h: 40,
+      pad: 2,
+    });
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
+    ctx.font = `bold 11px ${SERIF}`;
+    ctx.fillStyle = COLORS.goldBright;
+    ctx.fillText("AK", padX + 10, py + 77);
+    ctx.textAlign = "right";
+    ctx.font = `600 11px ${SANS}`;
+    ctx.fillStyle = COLORS.ink;
+    ctx.fillText(akReadout.text, padX + 116, py + 77);
+
+    // Hawaii 7-hex silhouette + distinct HI readout
+    paintHexSilhouette(ctx, HI_HEX_GRID, hiReadout.color, {
+      x: padX + 129,
+      y: py + 23,
+      w: 83,
+      h: 40,
+      pad: 2,
+    });
+    ctx.textAlign = "left";
+    ctx.font = `bold 11px ${SERIF}`;
+    ctx.fillStyle = COLORS.goldBright;
+    ctx.fillText("HI", padX + 131, py + 77);
+    ctx.textAlign = "right";
+    ctx.font = `600 11px ${SANS}`;
+    ctx.fillStyle = COLORS.ink;
+    ctx.fillText(hiReadout.text, padX + 210, py + 77);
+
+    ctx.restore();
+    return py - 6;
+  }
+
+  // Zoomed-in metro/state view (or legacy joint-only akHi data): compact text chip.
+  // Always prefer distinct per-state akHiSplit values first so zoomed-in cards never contradict
+  // the home-zoom multi-hex inset (e.g., command shortage AK 55% · HI 57% vs diluted joint 32.5%);
+  // fall back to outer joint akHi only when akHiSplit is absent.
+  if (hasSplit) {
+    const akReadout = readAkHiLensReadout(akHiSplit.AK, lens);
+    const hiReadout = readAkHiLensReadout(akHiSplit.HI, lens);
+    if (akReadout.value != null || hiReadout.value != null) {
+      const mapH = geom?.mapH ?? 782;
+      const chipH = 24;
+      const padX = 18;
+      const maxChipW = 280;
+      const bottomY = Number.isFinite(bottomEdgeY) ? bottomEdgeY : (mapH - 12);
+      const py = Math.max(8, bottomY - chipH);
+      const rawText = `AK+HI (off-map) AK ${akReadout.text} \u00b7 HI ${hiReadout.text}`;
+
+      ctx.save();
+      ctx.font = `600 11px ${SANS}`;
+      const label = fitText(ctx, geom, rawText, maxChipW - 20);
+      const tw = ctx.measureText ? ctx.measureText(label).width : label.length * 6.2;
+      const bw = Math.min(maxChipW, Math.ceil(tw + 20));
+
+      ctx.fillStyle = COLORS.plaqueBg;
+      ctx.fillRect(padX, py, bw, chipH);
+      ctx.strokeStyle = COLORS.tileBorder;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(padX + 0.5, py + 0.5, bw - 1, chipH - 1);
+
+      ctx.fillStyle = COLORS.ink;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, padX + 10, py + chipH / 2 + 0.5);
+      ctx.restore();
+      return py - 6;
+    }
+  }
+  if (akHi) {
+    return paintAkHiMapChip(ctx, geom, { akHi }, lens, bottomEdgeY);
+  }
+  return bottomEdgeY;
+}
+
+function resolveOgToneColor(tone) {
+  switch (tone) {
+    case "pos":
+    case "positive":
+    case "good":
+      return COLORS.pos;
+    case "neg":
+    case "negative":
+    case "bad":
+      return COLORS.neg;
+    case "warn":
+    case "warning":
+      return COLORS.warn;
+    case "danger":
+    case "alert":
+      return COLORS.danger;
+    case "fed":
+      return COLORS.fedInk;
+    default:
+      return COLORS.goldBright;
+  }
+}
+
+/**
+ * Paint an optional high-legibility (54–64px) OG/X headline banner over the upper-left map band
+ * (`info.ogPlaque = { title, kicker, deltas: [{ label, value, tone }] }`). Keeps clear of the
+ * top-right SIMULATION badge and bottom-left plaques without modifying core `share.js`.
+ */
+export function paintOgHeadlinePlaque(ctx, geom, ogPlaque) {
+  if (!ctx || !ogPlaque || typeof ogPlaque !== "object") return null;
+  const kicker = typeof ogPlaque.kicker === "string" ? ogPlaque.kicker.trim() : "";
+  const title = typeof ogPlaque.title === "string" ? ogPlaque.title.trim() : "";
+  const deltas = Array.isArray(ogPlaque.deltas)
+    ? ogPlaque.deltas.filter((d) => d && (d.value != null || d.label != null)).slice(0, 3)
+    : [];
+  if (!kicker && !title && deltas.length === 0) return null;
+
+  const W = geom?.width || 1600;
+  const mapH = geom?.mapH ?? 782;
+  const px = 24;
+  const py = 20;
+  const padX = 28;
+  const padTop = 18;
+  const padBot = 20;
+  const maxBoxW = Math.min(1040, Math.max(460, W - 490));
+  const innerMaxW = maxBoxW - padX * 2;
+  const deltaGap = 38;
+
+  ctx.save();
+
+  const kickerFont = `700 18px ${SANS}`;
+  const disclaimerText = "SIMULATION \u2014 NOT A FORECAST";
+  const tagFont = `700 16px ${SANS}`;
+  const labelFont = `700 16px ${SANS}`;
+  const valFont = `bold 60px ${SERIF}`;
+  let titlePx = 58;
+  let titleFont = `bold ${titlePx}px ${SERIF}`;
+
+  const tagPadX = 10;
+  const tagH = 26;
+  const headerGap = 20;
+  ctx.font = tagFont;
+  const tagTextW = Math.ceil(ctx.measureText ? ctx.measureText(disclaimerText).width : disclaimerText.length * 9);
+  const tagW = tagTextW + tagPadX * 2;
+
+  let reqW = tagW;
+  let kickerW = 0;
+  if (kicker) {
+    ctx.font = kickerFont;
+    kickerW = Math.ceil(ctx.measureText ? ctx.measureText(kicker.toUpperCase()).width : kicker.length * 10.5);
+    reqW = Math.max(reqW, Math.min(innerMaxW, kickerW + headerGap + tagW));
+  }
+  if (title) {
+    ctx.font = titleFont;
+    let tw = ctx.measureText ? ctx.measureText(title).width : title.length * 32;
+    if (tw > innerMaxW) {
+      titlePx = 54;
+      titleFont = `bold ${titlePx}px ${SERIF}`;
+      ctx.font = titleFont;
+      tw = ctx.measureText ? ctx.measureText(title).width : title.length * 30;
+    }
+    reqW = Math.max(reqW, Math.min(innerMaxW, tw));
+  }
+
+  const deltaSpecs = [];
+  if (deltas.length > 0) {
+    let totalW = 0;
+    for (let i = 0; i < deltas.length; i++) {
+      const d = deltas[i];
+      const lbl = d.label != null ? String(d.label).trim().toUpperCase() : "";
+      const val = d.value != null ? String(d.value).trim() : "";
+      ctx.font = labelFont;
+      const lw = lbl ? (ctx.measureText ? ctx.measureText(lbl).width : lbl.length * 9) : 0;
+      ctx.font = valFont;
+      const vw = val ? (ctx.measureText ? ctx.measureText(val).width : val.length * 34) : 0;
+      const colW = Math.ceil(Math.max(lw, vw, 96)) + 2;
+      deltaSpecs.push({ lbl, val, tone: d.tone, colW });
+      totalW += colW + (i > 0 ? deltaGap : 0);
+    }
+    reqW = Math.max(reqW, Math.min(innerMaxW, totalW));
+  }
+
+  const boxW = Math.min(maxBoxW, Math.max(420, Math.ceil(reqW) + padX * 2 + 2));
+  const contentW = boxW - padX * 2;
+
+  let yCursor = py + padTop;
+  const tagY = yCursor;
+  const headerCenterY = tagY + tagH / 2 + 0.5;
+  yCursor += tagH + 10;
+
+  let titleY = 0;
+  let dividerY = 0;
+  let deltaLabelY = 0;
+  let deltaValY = 0;
+
+  if (title) {
+    titleY = yCursor + titlePx * 0.86;
+    yCursor += titlePx + 10;
+  }
+  if (deltaSpecs.length > 0) {
+    dividerY = yCursor + 6;
+    yCursor += 20;
+    deltaLabelY = yCursor + 14;
+    deltaValY = yCursor + 74;
+    yCursor += 84;
+  }
+  const boxH = Math.min(Math.max(80, mapH - py - 24), Math.ceil(yCursor - py + padBot));
+
+  // Semi-opaque dark parchment/slate banner with Civ gold framing
+  const bg = ctx.createLinearGradient(px, py, px, py + boxH);
+  bg.addColorStop(0, "rgba(22, 34, 48, 0.90)");
+  bg.addColorStop(1, "rgba(11, 18, 27, 0.93)");
+  ctx.fillStyle = bg;
+  ctx.fillRect(px, py, boxW, boxH);
+  ctx.fillStyle = COLORS.gold;
+  ctx.fillRect(px, py, boxW, 3);
+  ctx.strokeStyle = "rgba(201, 164, 92, 0.72)";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(px + 0.5, py + 0.5, boxW - 1, boxH - 1);
+
+  // Header row: left kicker + crisp in-feed legible SIMULATION — NOT A FORECAST badge top-right
+  const tagX = px + boxW - padX - tagW;
+  if (kicker) {
+    const kickerMaxW = Math.max(80, contentW - tagW - headerGap);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.font = kickerFont;
+    ctx.fillStyle = COLORS.gold;
+    ctx.fillText(fitText(ctx, geom, kicker.toUpperCase(), kickerMaxW), px + padX, headerCenterY);
+  }
+  ctx.fillStyle = "rgba(9, 15, 22, 0.78)";
+  ctx.fillRect(tagX, tagY, tagW, tagH);
+  ctx.strokeStyle = "rgba(201, 164, 92, 0.78)";
+  ctx.lineWidth = 1.25;
+  ctx.strokeRect(tagX + 0.5, tagY + 0.5, tagW - 1, tagH - 1);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = tagFont;
+  ctx.fillStyle = COLORS.goldBright;
+  ctx.fillText(disclaimerText, tagX + tagW / 2, headerCenterY);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+
+  if (title) {
+    ctx.font = titleFont;
+    ctx.fillStyle = COLORS.goldBright;
+    ctx.fillText(fitText(ctx, geom, title, contentW), px + padX, titleY);
+  }
+
+  if (dividerY > 0) {
+    ctx.fillStyle = COLORS.hairline;
+    ctx.fillRect(px + padX, dividerY, contentW, 1);
+  }
+
+  if (deltaSpecs.length > 0) {
+    const rawSum = deltaSpecs.reduce((acc, s) => acc + s.colW, 0) + deltaGap * (deltaSpecs.length - 1);
+    const scale = rawSum > contentW && rawSum > 0 ? contentW / rawSum : 1;
+    let dx = px + padX;
+    for (let i = 0; i < deltaSpecs.length; i++) {
+      const spec = deltaSpecs[i];
+      const maxColW = scale < 1 ? Math.max(80, Math.floor(spec.colW * scale)) : spec.colW;
+      if (spec.lbl) {
+        ctx.font = labelFont;
+        ctx.fillStyle = COLORS.inkDim;
+        ctx.fillText(fitText(ctx, geom, spec.lbl, maxColW), dx, deltaLabelY);
+      }
+      if (spec.val) {
+        ctx.font = valFont;
+        ctx.fillStyle = resolveOgToneColor(spec.tone);
+        ctx.fillText(fitText(ctx, geom, spec.val, maxColW), dx, deltaValY);
+      }
+      dx += maxColW + Math.floor(deltaGap * scale);
+    }
+  }
+
+  ctx.restore();
+  return { x: px, y: py, w: boxW, h: boxH };
 }
 
 /**
@@ -836,7 +1194,7 @@ export function decorateSimShareInfo(info, app, getState) {
     ? `${snap.displayLabel} \u00b7 Year ${snap.year}`
     : brand.subtitle;
 
-  return {
+  const out = {
     ...info,
     isSim: true,
     simClaimed: true,
@@ -860,9 +1218,18 @@ export function decorateSimShareInfo(info, app, getState) {
       if (snap.hasFederalism) {
         leftBottomY = paintFederalismMapPlaque(ctx, geom, snap, leftBottomY);
       }
-      paintAkHiMapChip(ctx, geom, snap, info?.lens ?? null, leftBottomY);
+      const zoomedIn = isMapZoomedIn(geom, app);
+      const insetGeom = geom && typeof geom === "object"
+        ? { ...geom, zoomedIn }
+        : { mapH, zoomedIn };
+      paintAkHiMapInset(ctx, snap, info?.lens ?? null, insetGeom, leftBottomY);
+      const ogPlaque = (this && this.ogPlaque) ?? out.ogPlaque ?? info?.ogPlaque ?? geom?.ogPlaque ?? null;
+      if (ogPlaque) {
+        paintOgHeadlinePlaque(ctx, geom, ogPlaque);
+      }
     },
   };
+  return out;
 }
 
 /**

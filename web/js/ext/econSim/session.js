@@ -11,6 +11,7 @@ import {
   PARAMS_V3,
   PRESETS_V2_FROZEN,
   FEDERALISM_SCENARIOS,
+  MODEL_BOOK_DIALS,
   withOverrides,
   formatRulesSig,
   parseRulesSig,
@@ -41,14 +42,24 @@ import { evaluateTrajectoryEvents, eventsUpTo } from "../../sim/events.js";
 import { projectTurn, projectTrajectory } from "../../sim/regional.js";
 import { computeShapleyAttribution } from "../../sim/shapley.js";
 import { buildHeadlineReport } from "../../sim/council.js";
+import {
+  FLAGSHIP_SCENARIOS,
+  SCENARIO_BY_SLUG,
+  getScenarioHash,
+  findScenarioByHash,
+  evaluateScenarioSummary,
+} from "../../sim/scenarios.js";
+import { computeSensitivity, evaluateBenchmarks } from "../../sim/sensitivity.js";
 import { BASELINE_YEAR, MODEL_VERSION, STATE_ABBRS } from "../../sim/types.js";
 import { esc } from "../../format.js";
 import { createSimView } from "./projection.js";
 import { createSimHud } from "./hud.js";
 import { createCivicsModal } from "./civics.js";
+import { createScenarioGallery } from "./scenarioGallery.js";
 import { SIM_LENS_IDS, buildSimLens } from "./lenses.js";
 import { registerShortageOverlay } from "./overlays.js";
 import { registerSimShareDecorator } from "./shareCard.js";
+import { mountShareLinks } from "./shareLinks.js";
 import { installPlaceCard } from "./placeCard.js";
 import { installAkHiInset } from "./akhiInset.js";
 import { registerMapCues } from "./mapCues.js";
@@ -111,8 +122,10 @@ function presetShortFor(presetId) {
   return PRESETS.status_quo.short || PRESETS.status_quo.label;
 }
 
-function composeRegimeLabel(pId, scenarioId, count, { short = false } = {}) {
-  const baseLabel = short ? presetShortFor(pId) : presetLabelFor(pId);
+function composeRegimeLabel(pId, scenarioId, count, { short = false, customLabel = null } = {}) {
+  const baseLabel = (pId === "custom" && typeof customLabel === "string" && customLabel.trim())
+    ? customLabel.trim()
+    : (short ? presetShortFor(pId) : presetLabelFor(pId));
   if (!(count > 0)) return baseLabel;
   const sc = scenarioId && Object.hasOwn(FEDERALISM_SCENARIOS, scenarioId)
     ? FEDERALISM_SCENARIOS[scenarioId]
@@ -123,6 +136,24 @@ function composeRegimeLabel(pId, scenarioId, count, { short = false } = {}) {
   }
   const suffix = short ? `(${count}st)` : `(${count} ${count === 1 ? "state" : "states"})`;
   return `${baseLabel} ${suffix}`;
+}
+
+function scheduleHasNonMarketPrices(sched) {
+  return Array.isArray(sched) && sched.some((e) => e?.policy?.prices && e.policy.prices !== "market");
+}
+
+function extractDialOverridesFromParams(paramsObj) {
+  const out = {};
+  if (!paramsObj || paramsObj === PARAMS_V3 || typeof paramsObj !== "object") return out;
+  for (let i = 0; i < MODEL_BOOK_DIALS.length; i++) {
+    const dial = MODEL_BOOK_DIALS[i];
+    const entry = paramsObj[dial.key];
+    const val = typeof entry === "number" ? entry : entry?.value;
+    if (typeof val === "number" && Number.isFinite(val) && Math.abs(val - dial.defaultValue) > 1e-12) {
+      out[dial.key] = val;
+    }
+  }
+  return out;
 }
 
 function countFedGroups(overridesObj) {
@@ -199,6 +230,14 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   // Lazy Shapley cache: { key, result } keyed by scheduleSig|rulesSig|fedSig|shockSig|horizon
   let shapleyCache = null;
 
+  // Lazy Sensitivity & Empirical Benchmarks caches (computed only on Model Book open)
+  let sensitivityCache = null;
+  let benchmarksCache = null;
+
+  // Scenario Gallery live preview cache (keyed by modelVersion|slug) and async slice timers
+  const scenarioPreviewCache = new Map();
+  const previewTimers = new Set();
+
   // Split View (Regime B) state
   let compareOpen = false;
   let comparePresetId = null;
@@ -226,11 +265,14 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   let cleanupPlaceCard = null;
   let cleanupAkHiInset = null;
   let cleanupShare = null;
+  let shareLinks = null;
   let hud = null;
   let civics = null;
+  let gallery = null;
   let splitView = null;
   let hudMounted = false;
   let civicsMounted = false;
+  let galleryMounted = false;
   let clearingStaleLens = false;
   let republishingStaleLens = false;
 
@@ -321,12 +363,14 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     cachedBook = null;
     cachedBookParams = null;
     shapleyCache = null;
+    sensitivityCache = null;
   }
 
   function setShockState(nextShock) {
     shock = normalizeShock(nextShock);
     shockSig = formatShockSig(shock);
     shapleyCache = null;
+    sensitivityCache = null;
   }
 
   function setStateOverridesState(nextOverrides) {
@@ -335,6 +379,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     stateOverrideCount = Object.keys(stateOverrides).length;
     federalismScenarioId = detectFederalismScenario(stateOverrides);
     shapleyCache = null;
+    sensitivityCache = null;
   }
 
   function clearLegacyReplay() {
@@ -386,6 +431,11 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     const turnState = currentTurnState();
     const sqTurnState = currentSqState();
     const year = turnState?.year ?? (baseline?.year0 ?? BASELINE_YEAR) + turn;
+    const simHash = getHashValue();
+    const scenarioMatch = simHash ? findScenarioByHash(simHash) : null;
+    const customLabel = (presetId === "custom" && typeof scenarioMatch?.labelA === "string" && scenarioMatch.labelA.trim())
+      ? scenarioMatch.labelA.trim()
+      : null;
     return {
       open: isOpen,
       rev,
@@ -393,7 +443,8 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       year,
       horizon,
       presetId,
-      presetLabel: presetLabelFor(presetId),
+      presetLabel: customLabel || presetLabelFor(presetId),
+      customLabel,
       policy: turnState?.policy ?? policyAtTurn(schedule, turn),
       schedule,
       trajectory,
@@ -408,6 +459,8 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       lensId: toLensId(activeMetric),
       playing,
       simView: app?.state?.simView ?? null,
+      simHash,
+      scenarioMatch,
       overrides: { ...overrides },
       params: activeParams,
       rulesSig,
@@ -482,6 +535,194 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     return shapleyCache.result.atTurn(tIdx);
   }
 
+  function requestSensitivity(ctx = {}) {
+    if (!baseline || !trajectory) return null;
+    const tIdx = Number.isInteger(ctx?.turn) ? ctx.turn : turn;
+    const targetParams = ctx?.params || activeParams;
+    const targetShock = ctx?.shock !== undefined ? normalizeShock(ctx.shock) : shock;
+    const targetOverrides = ctx?.stateOverrides !== undefined
+      ? normalizeStateOverrides(ctx.stateOverrides)
+      : stateOverrides;
+    const schedSig = encodeSimHash({ presetId, schedule, turn: 0, lens: "prosperity" });
+    const sSig = formatShockSig(targetShock);
+    const fSig = formatFedSig(targetOverrides);
+    const rSig = ctx?.overrides !== undefined
+      ? formatRulesSig(ctx.overrides)
+      : (targetParams === activeParams ? rulesSig : formatRulesSig(extractDialOverridesFromParams(targetParams)));
+    const key = `${schedSig}|${sSig}|${fSig}|${rSig}|${tIdx}`;
+
+    if (!sensitivityCache || sensitivityCache.key !== key) {
+      const canReuseTraj = (
+        targetParams === activeParams
+        && sSig === shockSig
+        && fSig === fedSig
+        && trajectory?.turns?.length > tIdx
+      );
+      const sensitivity = computeSensitivity(baseline, schedule, {
+        turn: tIdx,
+        horizon: Math.max(horizon, tIdx),
+        params: targetParams,
+        shock: targetShock,
+        stateOverrides: targetOverrides,
+        trajectory: canReuseTraj ? trajectory : null,
+      });
+      sensitivityCache = { key, sensitivity };
+    }
+
+    if (!benchmarksCache || benchmarksCache.baseline !== baseline || benchmarksCache.key !== rSig) {
+      benchmarksCache = {
+        baseline,
+        key: rSig,
+        result: evaluateBenchmarks(baseline, { params: targetParams }),
+      };
+    }
+
+    return {
+      sensitivity: sensitivityCache.sensitivity,
+      benchmarks: benchmarksCache.result,
+    };
+  }
+
+  function clearPreviewTimers() {
+    for (const id of previewTimers) clearTimeout(id);
+    previewTimers.clear();
+  }
+
+  function buildScenarioPreviewEntry(sc, summary) {
+    let sparkActive = [];
+    let sparkSq = [];
+    let sparkZeroLine = false;
+    if (sc.requiresRegional && summary.proj?.turns?.length) {
+      sparkZeroLine = true;
+      for (let t = 0; t < summary.proj.turns.length; t++) {
+        const states = summary.proj.turns[t].states || [];
+        const stUp = sc.up?.stateAbbr ? states.find((s) => s.abbr === sc.up.stateAbbr) : null;
+        const stDown = sc.down?.stateAbbr ? states.find((s) => s.abbr === sc.down.stateAbbr) : null;
+        if (stUp) sparkActive.push(stUp.gdpVsSq ?? 0);
+        if (stDown) sparkSq.push(stDown.gdpVsSq ?? 0);
+      }
+      if (!sparkActive.length && summary.traj?.turns?.length) {
+        sparkActive = summary.traj.turns.map((tr) => tr.gdpHat);
+        sparkSq = summary.traj.sqTurns.map((tr) => tr.gdpHat);
+        sparkZeroLine = false;
+      }
+    } else if (summary.traj?.turns?.length) {
+      const useTodayMed = sc.slug === "sugar-high-hangover";
+      sparkActive = summary.traj.turns.map((tr) => (useTodayMed ? tr.todayMed : tr.gdpHat));
+      sparkSq = summary.traj.sqTurns.map((tr) => (useTodayMed ? tr.todayMed : tr.gdpHat));
+    }
+    return Object.freeze({
+      slug: sc.slug,
+      hash: summary.hash,
+      turn: summary.turn,
+      year: summary.year,
+      upValue: summary.upValue,
+      downValue: summary.downValue,
+      sparkActive: Object.freeze(sparkActive),
+      sparkSq: Object.freeze(sparkSq),
+      sparkZeroLine,
+      pending: false,
+      modelVersion: MODEL_VERSION,
+    });
+  }
+
+  function previewScenarios(list = FLAGSHIP_SCENARIOS, onUpdate) {
+    const rawList = Array.isArray(list) ? list : FLAGSHIP_SCENARIOS;
+    const items = rawList
+      .map((item) => (typeof item === "string" ? SCENARIO_BY_SLUG[item] : item))
+      .filter((sc) => sc && sc.slug);
+    const results = {};
+
+    if (!baseline) {
+      for (const sc of items) {
+        results[sc.slug] = Object.freeze({
+          slug: sc.slug,
+          hash: getScenarioHash(sc),
+          turn: sc.turn,
+          year: BASELINE_YEAR + sc.turn,
+          upValue: null,
+          downValue: null,
+          pending: true,
+          modelVersion: MODEL_VERSION,
+        });
+      }
+      if (!isOpen) return results;
+      ensureBaseline()
+        .then(() => {
+          if (!isOpen || !baseline) return;
+          const hydrated = previewScenarios(items, onUpdate);
+          onUpdate?.(hydrated);
+        })
+        .catch(() => {});
+      return results;
+    }
+
+    const pendingRegional = [];
+    for (const sc of items) {
+      const cacheKey = `${MODEL_VERSION}|${sc.slug}`;
+      if (scenarioPreviewCache.has(cacheKey)) {
+        results[sc.slug] = scenarioPreviewCache.get(cacheKey);
+      } else if (!sc.requiresRegional) {
+        const sum = evaluateScenarioSummary(baseline, sc, { includeRegional: false });
+        const entry = buildScenarioPreviewEntry(sc, sum);
+        scenarioPreviewCache.set(cacheKey, entry);
+        results[sc.slug] = entry;
+      } else {
+        results[sc.slug] = Object.freeze({
+          slug: sc.slug,
+          hash: getScenarioHash(sc),
+          turn: sc.turn,
+          year: (baseline.year0 ?? BASELINE_YEAR) + sc.turn,
+          upValue: null,
+          downValue: null,
+          pending: true,
+          modelVersion: MODEL_VERSION,
+        });
+        pendingRegional.push(sc);
+      }
+    }
+
+    if (pendingRegional.length > 0) {
+      const timer = setTimeout(() => {
+        previewTimers.delete(timer);
+        if (!isOpen || !baseline) return;
+        const updated = { ...results };
+        for (const sc of pendingRegional) {
+          const cacheKey = `${MODEL_VERSION}|${sc.slug}`;
+          if (!scenarioPreviewCache.has(cacheKey)) {
+            const sum = evaluateScenarioSummary(baseline, sc, { includeRegional: true });
+            scenarioPreviewCache.set(cacheKey, buildScenarioPreviewEntry(sc, sum));
+          }
+          updated[sc.slug] = scenarioPreviewCache.get(cacheKey);
+        }
+        onUpdate?.(updated);
+      }, 0);
+      previewTimers.add(timer);
+    }
+
+    return results;
+  }
+
+  function launchScenarioHash(rawHash) {
+    if (!rawHash) return false;
+    const decoded = decodeSimHash(String(rawHash));
+    if (!decoded) {
+      app?.ui?.toast?.("Invalid simulation link \u2014 keeping current session.");
+      return false;
+    }
+    if (isOpen && baseline) {
+      stopPlay();
+      hydrateDecoded(decoded);
+      publish({ skipHashSync: true });
+      syncHash({ immediate: true });
+      return true;
+    }
+    return open({ initialHash: String(rawHash) }).then(() => {
+      if (isOpen) syncHash({ immediate: true });
+      return isOpen;
+    });
+  }
+
   function ensureUi() {
     if (!hud) {
       hud = createSimHud({
@@ -496,6 +737,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         onPlayToggle: () => togglePlay(),
         onReset: () => reset(),
         onOpenCivics: () => openCivicsModal("civics"),
+        onOpenGallery: () => openGalleryModal(),
         onOpenStatesTab: () => openCivicsModal("states"),
         onOpenBook: () => openCivicsModal("book"),
         onLensChange: (metricOrId) => setLensId(metricOrId),
@@ -519,6 +761,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         shock,
         stateOverrides: { ...stateOverrides },
         getBookData: (paramsArg) => getBookData(paramsArg),
+        onRequestSensitivity: (ctx) => requestSensitivity(ctx),
         onApply: (policy, meta) => {
           let shockChanged = false;
           if (meta?.shock !== undefined) {
@@ -570,6 +813,13 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         },
       });
     }
+    if (!gallery) {
+      gallery = createScenarioGallery({
+        onLaunch: (hash) => launchScenarioHash(hash),
+        onCompare: (hash) => launchScenarioHash(hash),
+        onPreview: (list, onUpdate) => previewScenarios(list, onUpdate),
+      });
+    }
     if (!splitView) {
       splitView = createSplitView(app, {
         onChangeB: (presetIdB) => setComparePreset(presetIdB),
@@ -591,10 +841,20 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       if (!document.body.contains?.(civics.el)) document.body.appendChild(civics.el);
       civicsMounted = true;
     }
+    if (!galleryMounted && gallery?.el) {
+      if (!document.body.contains?.(gallery.el)) document.body.appendChild(gallery.el);
+      galleryMounted = true;
+    }
     document.body.classList?.add?.("econsim-open");
   }
 
   function unmountUi() {
+    clearPreviewTimers();
+    if (gallery) {
+      gallery.close({ silent: true });
+      gallery.el?.remove?.();
+      galleryMounted = false;
+    }
     if (civics) {
       civics.close();
       civics.el?.remove?.();
@@ -608,12 +868,14 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     if (typeof document !== "undefined") {
       document.body?.classList?.remove?.("econsim-open");
       document.documentElement?.style?.setProperty?.("--econsim-h", "0px");
+      document.documentElement?.style?.setProperty?.("--econsim-top", "0px");
     }
   }
 
   function openCivicsModal(tab = "civics") {
     if (!isOpen) return;
     stopPlay();
+    gallery?.close?.({ silent: true });
     ensureUi();
     const st = currentTurnState();
     const year = st?.year ?? (baseline?.year0 ?? BASELINE_YEAR) + turn;
@@ -630,6 +892,19 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       shock,
       stateOverrides: { ...stateOverrides },
     });
+  }
+
+  function openGalleryModal(opts) {
+    if (!isOpen) return false;
+    stopPlay();
+    civics?.close?.();
+    ensureUi();
+    if (typeof document !== "undefined" && document.body && !galleryMounted && gallery?.el) {
+      if (!document.body.contains?.(gallery.el)) document.body.appendChild(gallery.el);
+      galleryMounted = true;
+    }
+    gallery.open(opts);
+    return true;
   }
 
   function openShare() {
@@ -667,6 +942,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     eventLog = evaluateTrajectoryEvents(trajectory.turns, regionalTurns, activeParams);
     trajectory.events = eventLog;
     shapleyCache = null;
+    sensitivityCache = null;
   }
 
   function recomputeCompareTrajectory() {
@@ -712,8 +988,28 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     const eventsSoFar = eventsUpTo(eventLog, turn);
     const activeEvents = eventLog.activeByTurn?.[turn] || [];
 
-    const presetLabel = presetLabelFor(presetId);
-    const simView = createSimView({
+    const activeComparePreset = compareOpen
+      ? ((comparePresetId === "uniform" || comparePresetId === "u")
+        ? (stateOverrideCount > 0 ? "uniform" : null)
+        : (comparePresetId && PRESETS[comparePresetId] ? comparePresetId : null))
+      : null;
+    const prospectiveHash = encodeSimHash({
+      presetId,
+      schedule,
+      turn,
+      lens: activeMetric,
+      rules: overrides,
+      shock,
+      stateOverrides,
+      comparePreset: activeComparePreset,
+    });
+    const prospectiveMatch = prospectiveHash ? findScenarioByHash(prospectiveHash) : null;
+    const customLabel = (presetId === "custom" && typeof prospectiveMatch?.labelA === "string" && prospectiveMatch.labelA.trim())
+      ? prospectiveMatch.labelA.trim()
+      : null;
+
+    const presetLabel = customLabel || presetLabelFor(presetId);
+    const rawSimView = createSimView({
       rev,
       turn,
       year: turnState.year,
@@ -739,6 +1035,9 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       modelVersion: MODEL_VERSION,
       params: activeParams,
     });
+    const simView = customLabel
+      ? Object.freeze({ ...rawSimView, customLabel })
+      : rawSimView;
 
     if (app?.state) app.state.simView = simView;
 
@@ -761,7 +1060,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         const labelB = compareLabel || presetLabelFor(pidB);
         activeCompareLabel = labelB;
         const splitLabelA = stateOverrideCount > 0
-          ? composeRegimeLabel(presetId, federalismScenarioId, stateOverrideCount, { short: true })
+          ? composeRegimeLabel(presetId, federalismScenarioId, stateOverrideCount, { short: true, customLabel })
           : presetLabel;
         simViewB = createSimView({
           rev,
@@ -822,8 +1121,15 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     }
     compareView = simViewB;
 
-    const composedDisplayLabel = composeRegimeLabel(presetId, federalismScenarioId, stateOverrideCount);
-    const composedShortLabel = composeRegimeLabel(presetId, federalismScenarioId, stateOverrideCount, { short: true });
+    const currentHash = getHashValue();
+    const scenarioMatch = currentHash ? findScenarioByHash(currentHash) : null;
+    if (app?.state) {
+      app.state.simHash = currentHash;
+      app.state.simScenario = scenarioMatch;
+    }
+
+    const composedDisplayLabel = composeRegimeLabel(presetId, federalismScenarioId, stateOverrideCount, { customLabel });
+    const composedShortLabel = composeRegimeLabel(presetId, federalismScenarioId, stateOverrideCount, { short: true, customLabel });
     const simLens = buildSimLens(lensId, baseline, regional, rev, {
       turn,
       year: turnState.year,
@@ -842,6 +1148,11 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     app?.setLens?.(simLens);
     app?.invalidate?.();
     app?.emit?.("sim", simView);
+    app?.emit?.("sim:update", {
+      simView,
+      simHash: currentHash,
+      scenario: scenarioMatch,
+    });
 
     councilLines = buildHeadlineReport(turnState, sqTurnState, regional, turnEvents, {
       shock,
@@ -859,6 +1170,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       sqNoShockTurn,
       regional,
       presetId,
+      customLabel,
       displayLabel: composedDisplayLabel,
       activeLens: activeMetric,
       playing,
@@ -880,10 +1192,18 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       isV1Legacy,
       isV2Legacy,
       isStatusQuo,
+      onOpenGallery: () => openGalleryModal(),
       onOpenStatesTab: () => openCivicsModal("states"),
       onOpenBook: () => openCivicsModal("book"),
       onRequestShapley: (metric, ctx) => requestShapley(metric, ctx),
     });
+    if (customLabel && hud?.el) {
+      const regimeNameEl = hud.el.querySelector?.("[data-regime-name]");
+      if (regimeNameEl) regimeNameEl.textContent = customLabel;
+    }
+
+    civics?.setTurn?.(turn, turnState.year);
+    civics?.refreshSensitivity?.();
 
     const topLabel = splitActive
       ? `${composedShortLabel} vs ${compareLabel || presetShortFor(comparePresetId)}`
@@ -960,10 +1280,19 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       hud?.setLens?.(activeMetric);
       return;
     }
-    if (comparePresetId === "status_quo" && (activeMetric === "prosperity" || activeMetric === "shortage")) {
-      activeMetric = "growth";
-      hud?.setLens?.(activeMetric);
-      return;
+    if (comparePresetId === "status_quo") {
+      if (activeMetric === "prosperity") {
+        activeMetric = "growth";
+        hud?.setLens?.(activeMetric);
+        return;
+      }
+      // Preserve Shortage when A has non-market price controls (e.g. Targeted Caps vs. Market Clearing);
+      // demote Shortage -> Growth only when A also uses market prices (0% queues on both halves).
+      if (activeMetric === "shortage" && !scheduleHasNonMarketPrices(schedule)) {
+        activeMetric = "growth";
+        hud?.setLens?.(activeMetric);
+        return;
+      }
     }
     // When B is Uniform and national policy is Status Quo, B has 0.0% Prosperity vs SQ everywhere.
     // Upgrade Prosperity -> Growth while strictly preserving Migration, Shortage, and Growth.
@@ -1219,7 +1548,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     civics?.setStateOverrides?.(stateOverrides);
   }
 
-  async function open({ initialHash, openCivics = false, presetId: initialPreset } = {}) {
+  async function open({ initialHash, openCivics = false, openGallery = false, presetId: initialPreset } = {}) {
     const myToken = ++openToken;
     await ensureBaseline();
     if (myToken !== openToken) return api;
@@ -1301,6 +1630,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
         });
         cleanupAkHiInset = installAkHiInset(app);
         cleanupShare = registerSimShareDecorator(app, getStateSnapshot);
+        shareLinks = mountShareLinks(app);
         if (app?.state) app.state.simPlaying = false;
         isOpen = true;
       } catch (err) {
@@ -1310,7 +1640,8 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     }
 
     publish({ skipHashSync });
-    if (openCivics) openCivicsModal("civics");
+    if (openGallery) openGalleryModal();
+    else if (openCivics) openCivicsModal("civics");
     return api;
   }
 
@@ -1567,6 +1898,8 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       return isOpen;
     }
     stopPlay();
+    gallery?.close?.({ silent: true });
+    civics?.close?.();
     await ensureBaseline();
     hydrateDecoded(decoded);
     publish({ skipHashSync: true });
@@ -1576,12 +1909,15 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
   function close({ skipHashSync = false } = {}) {
     openToken += 1;
     stopPlay();
+    clearPreviewTimers();
     const wasOpen = isOpen;
     const hasBodyFlag = typeof document !== "undefined" && Boolean(document.body?.classList?.contains?.("econsim-open"));
     const hasPartialOrOpen =
       wasOpen ||
       hudMounted ||
       civicsMounted ||
+      galleryMounted ||
+      gallery?.isOpen?.() ||
       compareOpen ||
       splitView?.isOpen?.() ||
       cleanupOverlay != null ||
@@ -1589,7 +1925,9 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       cleanupPlaceCard != null ||
       cleanupAkHiInset != null ||
       cleanupShare != null ||
+      shareLinks != null ||
       app?.state?.simView != null ||
+      app?.state?.simHash != null ||
       app?.state?.compare != null ||
       app?.state?.lens?.isSim === true ||
       hasSavedExploreLens ||
@@ -1607,6 +1945,7 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
       ["placeCard", cleanupPlaceCard],
       ["akHiInset", cleanupAkHiInset],
       ["share", cleanupShare],
+      ["shareLinks", () => shareLinks?.destroy?.()],
     ]) {
       if (typeof fn === "function") {
         try { fn(); } catch (err) { console.error(`econSim ${label} cleanup failed`, err); }
@@ -1617,13 +1956,17 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     cleanupPlaceCard = null;
     cleanupAkHiInset = null;
     cleanupShare = null;
+    shareLinks = null;
 
     if (app?.state) {
       app.state.simView = null;
+      app.state.simHash = null;
+      app.state.simScenario = null;
       app.state.compare = null;
       app.state.simPlaying = false;
     }
     app?.emit?.("sim", null);
+    app?.emit?.("sim:update", null);
 
     if (hasSavedTurnHtml && typeof document !== "undefined") {
       const turnEl = document.getElementById("turn");
@@ -1645,14 +1988,17 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
 
   function destroy() {
     close({ skipHashSync: true });
+    clearPreviewTimers();
     if (typeof offLens === "function") offLens();
     if (typeof offMode === "function") offMode();
     splitView?.destroy?.();
     hud?.destroy?.();
     civics?.destroy?.();
+    gallery?.destroy?.();
     splitView = null;
     hud = null;
     civics = null;
+    gallery = null;
   }
 
   const api = {
@@ -1677,6 +2023,8 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     toggleSplitView,
     setComparePreset,
     requestShapley,
+    requestSensitivity,
+    previewScenarios,
     setLensId,
     selectCity,
     selectState,
@@ -1684,6 +2032,13 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     openStates: () => openCivicsModal("states"),
     openStatesTab: () => openCivicsModal("states"),
     openModelBook: () => openCivicsModal("book"),
+    openGallery: (opts) => openGalleryModal(opts),
+    closeGallery: () => gallery?.close?.(),
+    getBaseline: () => baseline,
+    getScenarioHashMatch: () => {
+      const h = getHashValue();
+      return h ? findScenarioByHash(h) : null;
+    },
     getHashValue,
     applyHashValue,
     getState: getStateSnapshot,
@@ -1714,8 +2069,10 @@ export function createSimSession(app, { getInitialHash, onExit, onStateChange } 
     get splitOpen() { return Boolean(compareOpen && splitView?.isOpen?.()); },
     get comparePresetId() { return compareOpen ? comparePresetId : null; },
     get compareView() { return compareOpen ? compareView : null; },
+    get simHash() { return getHashValue(); },
     get hud() { return hud; },
     get civics() { return civics; },
+    get gallery() { return gallery; },
     get splitView() { return splitView; },
   };
 

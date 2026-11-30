@@ -64,8 +64,8 @@ export const MODEL_DISCLOSURES = Object.freeze([
   }),
   Object.freeze({
     id: "ak_hi_offmap",
-    title: "Off-Map Alaska & Hawaii Joint Unit and Display Split",
-    text: "Alaska and Hawaii are simulated jointly as one off-map AK_HI unit so zero-override runs stay bitwise identical to v0.2 and are read-only (no per-state policy overrides in v0.5). Individual AK and HI inset cards apply sourced display-split shares from macro_baseline.json (ak_hi_split) to the shared residual while disclosing the ~$159.3B BEA overseas federal military and diplomatic government GDP residual.",
+    title: "Off-Map Alaska & Hawaii Conserved Sub-Ledger",
+    text: "Alaska and Hawaii remain one read-only off-map AK_HI outer conservation unit so 49-state Federalism and v0.1/v0.2/v0.5 outer ledgers stay bitwise identical (no per-state AK/HI policy overrides). Within that conserved residual, the nested { AK, HI } sub-ledger computes distinct 20-sector GDP, civilian price-cap shortage incidence after excluding the ~$159.3B BEA overseas federal military and diplomatic government GDP residual, schematic terrain/archipelago housing supply constraints, and within-pair domestic migration conserving AK + HI === AK_HI (trade exposure remains unavailable).",
   }),
   Object.freeze({
     id: "threshold_events_scope",

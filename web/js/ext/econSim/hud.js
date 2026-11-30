@@ -18,6 +18,8 @@ import { createWaterfallDrawer, renderSparklineSvg, formatSignedPct } from "./wa
 
 const MINUS = "\u2212";
 const SHORTAGE_SPLIT_THRESHOLD = 0.005;
+const MOBILE_BREAKPOINT_PX = 700;
+const COMPACT_MOBILE_MAX_H = 108;
 
 const LENS_BUTTONS = Object.freeze([
   { id: "prosperity", label: "Prosperity vs SQ" },
@@ -204,6 +206,7 @@ function compareChipHtml(key, text, label) {
  *   onOpenCivics?: () => void,
  *   onOpenStatesTab?: () => void,
  *   onOpenBook?: () => void,
+ *   onOpenGallery?: () => void,
  *   onLensChange?: (lensId: "prosperity"|"growth"|"shortage"|"trade_exposure"|"migration") => void,
  *   onToggleSplit?: () => void,
  *   onOpenAdvisor?: (advisorId: string) => void,
@@ -222,6 +225,7 @@ export function createSimHud({
   onOpenCivics,
   onOpenStatesTab,
   onOpenBook,
+  onOpenGallery,
   onLensChange,
   onToggleSplit,
   onOpenAdvisor,
@@ -254,6 +258,8 @@ export function createSimHud({
   let playing = false;
   let splitOpen = false;
   let drawerOpen = false;
+  let moreOpen = false;
+  let collapsedMobileHeight = 0;
   let currentTurn = 0;
   let currentHorizon = 10;
   let lastState = null;
@@ -263,34 +269,39 @@ export function createSimHud({
 
   shell.innerHTML = `
     <div class="es-cmd-row">
-      <div class="es-regime-wrap">
-        <button type="button" class="es-regime-btn" data-act="civics" title="Change National Civics &amp; Policies">
-          <span class="es-regime-dot" aria-hidden="true"></span>
-          <span data-regime-name>${esc(PRESETS.status_quo.label)}</span>
-        </button>
+      <div class="es-primary-bar">
+        <div class="es-regime-wrap">
+          <button type="button" class="es-regime-btn" data-act="civics" title="Change National Civics &amp; Policies">
+            <span class="es-regime-dot" aria-hidden="true"></span>
+            <span data-regime-name>${esc(PRESETS.status_quo.label)}</span>
+          </button>
+          <span class="es-year-badge" data-year-badge>
+            <b>${BASELINE_YEAR}</b>
+            <span class="es-year-turn">Turn 0</span>
+          </span>
+        </div>
+        <div class="es-transport">
+          <button type="button" class="es-btn es-btn-ghost es-btn-back" data-act="back" disabled title="Step back 1 year">${MINUS}1 Yr</button>
+          <button type="button" class="es-btn es-btn-primary" data-act="step">Step +1 Yr</button>
+          <label class="es-scrubber-wrap" title="Scrub simulated year">
+            <span class="es-scrubber-yr" data-scrubber-min>${BASELINE_YEAR}</span>
+            <input type="range" class="es-turn-scrubber" data-turn-scrubber min="0" max="10" step="1" value="0" aria-label="Simulated year scrubber">
+            <span class="es-scrubber-yr" data-scrubber-max>${BASELINE_YEAR + 10}</span>
+          </label>
+          <button type="button" class="es-btn" data-act="play" aria-pressed="false">Play 10 Yrs</button>
+          <button type="button" class="es-btn es-btn-ghost" data-act="reset" title="Reset simulation to ${BASELINE_YEAR}">Reset</button>
+          <button type="button" class="es-btn" data-act="gallery" title="Browse curated economic policy scenarios">Scenarios</button>
+          <button type="button" class="es-btn" data-act="book">Model Book</button>
+        </div>
+        <button type="button" class="es-btn es-more-btn" data-act="more" aria-expanded="false" aria-label="More simulation controls" title="More simulation controls">\u22ef</button>
+      </div>
+      <div class="es-provenance-wrap">
         <button type="button" class="es-rules-badge" data-act="book" data-rules-badge hidden title="Custom Model Book rules active \u2014 click to inspect or reset dials">Custom Rules (0)</button>
         <button type="button" class="es-lab-badge es-shock-badge" data-act="civics" data-shock-badge hidden title="External Scenario Lab shock active \u2014 click to change"></button>
         <button type="button" class="es-lab-badge es-fed-badge" data-act="states" data-fed-badge hidden title="State-by-state policy overrides active \u2014 click to edit States"></button>
         <span class="es-v1-badge" data-v1-badge hidden title="v1 link \u00b7 replayed with ${esc(MODEL_VERSION)}">v1 link</span>
         <span class="es-v1-badge es-v2-badge" data-v2-badge hidden title="v2 link \u00b7 replayed with ${esc(MODEL_VERSION)}">v2 link</span>
-        <span class="es-year-badge" data-year-badge>
-          <b>${BASELINE_YEAR}</b>
-          <span class="es-year-turn">Turn 0</span>
-        </span>
         <span class="es-disclaimer-pill" title="${esc(SIM_BRAND.creditLine)}">${esc(SIM_BRAND.disclaimer)}</span>
-      </div>
-      <div class="es-transport">
-        <button type="button" class="es-btn es-btn-ghost es-btn-back" data-act="back" disabled title="Step back 1 year">${MINUS}1 Yr</button>
-        <button type="button" class="es-btn es-btn-primary" data-act="step">Step +1 Yr</button>
-        <label class="es-scrubber-wrap" title="Scrub simulated year">
-          <span class="es-scrubber-yr" data-scrubber-min>${BASELINE_YEAR}</span>
-          <input type="range" class="es-turn-scrubber" data-turn-scrubber min="0" max="10" step="1" value="0" aria-label="Simulated year scrubber">
-          <span class="es-scrubber-yr" data-scrubber-max>${BASELINE_YEAR + 10}</span>
-        </label>
-        <button type="button" class="es-btn" data-act="play" aria-pressed="false">Play 10 Yrs</button>
-        <button type="button" class="es-btn es-btn-ghost" data-act="reset" title="Reset simulation to ${BASELINE_YEAR}">Reset</button>
-        <button type="button" class="es-btn" data-act="civics">Civics</button>
-        <button type="button" class="es-btn" data-act="book">Model Book</button>
       </div>
       <div class="es-cmd-spacer"></div>
       <div class="es-lenses" role="group" aria-label="Simulation map lenses">
@@ -310,6 +321,7 @@ export function createSimHud({
         <span data-drawer-label>Waterfall &amp; Events</span><span class="es-chev" aria-hidden="true">\u25be</span>
       </button>
     </div>
+    <div id="econsim-akhi-mobile-slot" class="es-akhi-mobile-slot"></div>
   `;
 
   const regimeNameEl = shell.querySelector("[data-regime-name]");
@@ -323,6 +335,7 @@ export function createSimHud({
   const playBtnEl = shell.querySelector('[data-act="play"]');
   const stepBtnEl = shell.querySelector('[data-act="step"]');
   const splitBtnEl = shell.querySelector('[data-act="split"]');
+  const moreBtnEl = shell.querySelector('[data-act="more"]');
   const scrubberEl = shell.querySelector("[data-turn-scrubber]");
   const scrubberMinEl = shell.querySelector("[data-scrubber-min]");
   const scrubberMaxEl = shell.querySelector("[data-scrubber-max]");
@@ -331,15 +344,68 @@ export function createSimHud({
   const metricsGridEl = shell.querySelector("[data-metrics-grid]");
   const pipelineEl = shell.querySelector("[data-pipeline]");
   const reportEl = shell.querySelector("[data-report]");
+  const akhiMobileSlotEl = shell.querySelector("#econsim-akhi-mobile-slot");
+
+  function isMobileViewport() {
+    if (typeof window !== "undefined") {
+      if (typeof window.matchMedia === "function") {
+        try {
+          return Boolean(window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT_PX}px)`).matches);
+        } catch {
+          // Fallback to innerWidth check below.
+        }
+      }
+      if (Number.isFinite(window.innerWidth) && window.innerWidth > 0) {
+        return window.innerWidth <= MOBILE_BREAKPOINT_PX;
+      }
+    }
+    if (typeof root.getBoundingClientRect === "function") {
+      const w = root.getBoundingClientRect()?.width;
+      if (Number.isFinite(w) && w > 0) return w <= MOBILE_BREAKPOINT_PX;
+    }
+    return false;
+  }
 
   function syncBodyMetrics() {
     if (typeof document === "undefined" || !document.body) return;
     const visible = !root.hidden && document.body.contains?.(root);
     document.body.classList?.toggle?.("econsim-open", Boolean(visible));
-    if (visible && typeof root.getBoundingClientRect === "function") {
-      const h = Math.round(root.getBoundingClientRect().height || 0);
-      if (h > 0) document.documentElement?.style?.setProperty?.("--econsim-h", `${h}px`);
+    if (!visible || typeof root.getBoundingClientRect !== "function") return;
+    const rect = root.getBoundingClientRect();
+    const rawH = Math.round(rect?.height || 0);
+    if (!(rawH > 0)) return;
+    const mobile = isMobileViewport();
+    const isMoreExpanded = mobile && (moreOpen || Boolean(root.classList?.contains?.("is-more-open")));
+    let h = rawH;
+    if (mobile) {
+      if (isMoreExpanded) {
+        h = collapsedMobileHeight > 0
+          ? Math.min(collapsedMobileHeight, COMPACT_MOBILE_MAX_H)
+          : Math.min(rawH, COMPACT_MOBILE_MAX_H);
+      } else {
+        collapsedMobileHeight = rawH;
+      }
     }
+    document.documentElement?.style?.setProperty?.("--econsim-h", `${h}px`);
+    document.documentElement?.style?.setProperty?.("--econsim-top", `${h}px`);
+  }
+
+  function setMoreOpen(open) {
+    const next = Boolean(open);
+    if (next && !moreOpen && isMobileViewport() && typeof root.getBoundingClientRect === "function") {
+      const curH = Math.round(root.getBoundingClientRect()?.height || 0);
+      if (curH > 0 && curH <= COMPACT_MOBILE_MAX_H) {
+        collapsedMobileHeight = curH;
+      }
+    }
+    moreOpen = next;
+    root.classList?.toggle?.("is-more-open", moreOpen);
+    if (moreBtnEl) moreBtnEl.setAttribute("aria-expanded", String(moreOpen));
+    syncBodyMetrics();
+  }
+
+  function toggleMore() {
+    setMoreOpen(!moreOpen);
   }
 
   function syncSplitButton() {
@@ -368,9 +434,10 @@ export function createSimHud({
   }
 
   function setLens(lensId) {
+    const lensPills = Array.from(shell.querySelectorAll(".es-lens-pill") || []);
     if (lensId == null || lensId === "") {
       activeLens = null;
-      shell.querySelectorAll(".es-lens-pill").forEach((btn) => {
+      lensPills.forEach((btn) => {
         btn.classList.remove("active");
         btn.setAttribute("aria-pressed", "false");
       });
@@ -380,7 +447,7 @@ export function createSimHud({
     const normalized = normalizeLensId(lensId);
     if (!normalized) {
       activeLens = null;
-      shell.querySelectorAll(".es-lens-pill").forEach((btn) => {
+      lensPills.forEach((btn) => {
         btn.classList.remove("active");
         btn.setAttribute("aria-pressed", "false");
       });
@@ -388,7 +455,7 @@ export function createSimHud({
       return;
     }
     activeLens = normalized;
-    shell.querySelectorAll(".es-lens-pill").forEach((btn) => {
+    lensPills.forEach((btn) => {
       const on = btn.dataset.lens === activeLens;
       btn.classList.toggle("active", on);
       btn.setAttribute("aria-pressed", String(on));
@@ -893,6 +960,7 @@ export function createSimHud({
   const handleClick = (e) => {
     const advBtn = e.target?.closest?.("[data-advisor-id]");
     if (advBtn) {
+      if (moreOpen) setMoreOpen(false);
       onOpenAdvisor?.(advBtn.dataset.advisorId);
       return;
     }
@@ -919,25 +987,40 @@ export function createSimHud({
         onReset?.();
         break;
       case "civics":
+        if (moreOpen) setMoreOpen(false);
         onOpenCivics?.();
         break;
       case "states":
+        if (moreOpen) setMoreOpen(false);
         (lastState?.onOpenStatesTab || onOpenStatesTab || onOpenCivics)?.();
         break;
+      case "gallery":
+        if (moreOpen) setMoreOpen(false);
+        (lastState?.onOpenGallery || onOpenGallery)?.();
+        break;
       case "book":
+        if (moreOpen) setMoreOpen(false);
         (lastState?.onOpenBook || onOpenBook)?.();
         break;
       case "split":
-        if (activeLens !== "trade_exposure") onToggleSplit?.();
+        if (activeLens !== "trade_exposure") {
+          if (moreOpen) setMoreOpen(false);
+          onToggleSplit?.();
+        }
         break;
       case "share":
+        if (moreOpen) setMoreOpen(false);
         onShare?.();
         break;
       case "close":
+        if (moreOpen) setMoreOpen(false);
         onClose?.();
         break;
       case "drawer":
         toggleDrawer();
+        break;
+      case "more":
+        toggleMore();
         break;
     }
   };
@@ -966,6 +1049,11 @@ export function createSimHud({
   }
 
   function hide() {
+    if (moreOpen) {
+      moreOpen = false;
+      root.classList?.remove?.("is-more-open");
+      if (moreBtnEl) moreBtnEl.setAttribute("aria-expanded", "false");
+    }
     root.hidden = true;
     syncBodyMetrics();
   }
@@ -990,6 +1078,7 @@ export function createSimHud({
   return {
     el: root,
     drawer,
+    akhiMobileSlot: akhiMobileSlotEl,
     mount,
     show,
     hide,
@@ -999,8 +1088,11 @@ export function createSimHud({
     setSplitOpen,
     setDrawerOpen,
     toggleDrawer,
+    setMoreOpen,
+    toggleMore,
     get isVisible() { return !root.hidden; },
     get isDrawerOpen() { return drawerOpen; },
+    get isMoreOpen() { return moreOpen; },
     get isSplitOpen() { return splitOpen; },
     get activeLens() { return activeLens; },
     get lastState() { return lastState; },

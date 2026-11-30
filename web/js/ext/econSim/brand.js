@@ -1,8 +1,48 @@
 // Single configurable branding, disclaimer, and attribution config for the Economic Simulator.
-// Fail-closed brand separation: never emit karpathy.ai/usaciv, "atlas of the real economy",
+// Fail-closed brand separation: never emit upstream host URLs, "atlas of the real economy",
 // or bare federal agency credits on simulated views or Share Cards.
 
 import { MODEL_VERSION } from "../../sim/types.js";
+import { SITE_ORIGIN } from "./site.js";
+
+/** Derive compact Share Card site label from SITE_ORIGIN with safe local fallback. */
+export function deriveSiteUrl(origin = SITE_ORIGIN) {
+  if (typeof origin !== "string") return "usaciv-sim";
+  const cleaned = origin.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  return cleaned || "usaciv-sim";
+}
+
+export const OG_TAGLINE =
+  "Interactive U.S. Strategy Map & Policy Sandbox \u2014 stylized simulation, not a forecast.";
+
+/**
+ * Return an OG/X-safe tagline that avoids overclaiming empirical calibration
+ * and always states that outputs are a stylized simulation, not a forecast.
+ */
+export function getOgTagline() {
+  return OG_TAGLINE;
+}
+
+/**
+ * Normalize an OG/Twitter description string so it replaces calibration overclaims
+ * (while only 3 of 197 PARAMS_V3 scalars are primary-source cited) and
+ * always explicitly states "stylized simulation, not a forecast".
+ */
+export function formatOgDescription(summary = "") {
+  const raw = typeof summary === "string" ? summary.trim() : "";
+  const cleaned = raw.replace(/\bcalibrated\b/gi, "stylized").replace(/\s+/g, " ").trim();
+  if (!cleaned) {
+    return "Explore U.S. public baseline data and simulate counterfactual national and state economic regimes on the map. Stylized simulation, not a forecast.";
+  }
+  if (/stylized simulation,\s*not a forecast/i.test(cleaned)) {
+    return cleaned;
+  }
+  if (/not a forecast/i.test(cleaned)) {
+    return cleaned.replace(/\bnot a forecast\.?/i, "stylized simulation, not a forecast.");
+  }
+  const withPeriod = /[.!?]$/.test(cleaned) ? cleaned : `${cleaned}.`;
+  return `${withPeriod} Stylized simulation, not a forecast.`;
+}
 
 function deepFreeze(obj) {
   if (obj && typeof obj === "object" && !Object.isFrozen(obj)) {
@@ -37,9 +77,9 @@ export const SIM_BRAND = deepFreeze({
   name: "USACiv Economic Simulator",
   productName: "USACiv Economic Simulator",
   shortName: "EconSim",
-  tagline: "One Nation, Six Regimes \u00b7 Calibrated U.S. Macro Strategy Simulator",
+  tagline: OG_TAGLINE,
   disclaimer: "SIMULATION \u2014 not a forecast",
-  siteUrl: "usaciv-sim",
+  siteUrl: deriveSiteUrl(SITE_ORIGIN),
   modelVersion: MODEL_VERSION,
   creditLine:
     "Independent fork of Andrej Karpathy's usaciv (MIT); not affiliated with or endorsed by him. Uses 2025 public baseline datasets (Census ACS, BEA, CBO, FAF5); all post-2025 figures are deterministic model simulations, not official forecasts.",

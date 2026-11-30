@@ -15,6 +15,8 @@ import {
   registerSimShareDecorator,
   decorateSimShareInfo,
   paintSimShareCaption,
+  paintAkHiMapInset,
+  paintOgHeadlinePlaque,
   formatOverriddenStatesPlaque,
 } from "../../web/js/ext/econSim/shareCard.js";
 import { FEDERALISM_SCENARIOS } from "../../web/js/sim/params.js";
@@ -26,22 +28,37 @@ const ROOT = path.resolve(__dirname, "..", "..");
 function makeMockCtx() {
   const texts = [];
   const rects = [];
+  const fills = [];
+  const strokes = [];
+  const arcs = [];
+  let curPathKind = null;
+  let curVertices = 0;
   const ctx = {
     font: "12px sans-serif",
     fillStyle: "#000",
     strokeStyle: "#000",
     lineWidth: 1,
+    lineJoin: "miter",
+    lineCap: "butt",
     textAlign: "left",
     textBaseline: "alphabetic",
     letterSpacing: "0px",
     save() {},
     restore() {},
-    beginPath() {},
+    beginPath() { curPathKind = "poly"; curVertices = 0; },
     closePath() {},
-    arc() {},
-    moveTo() {},
-    lineTo() {},
-    fill() {},
+    arc(x, y, r, a0, a1) {
+      curPathKind = "arc";
+      arcs.push({ x, y, r, a0, a1 });
+    },
+    moveTo() { curVertices += 1; },
+    lineTo() { curVertices += 1; },
+    fill() {
+      fills.push({ kind: curPathKind, vertices: curVertices, style: this.fillStyle });
+    },
+    stroke() {
+      strokes.push({ kind: curPathKind, style: this.strokeStyle, lw: this.lineWidth });
+    },
     drawImage() {},
     createLinearGradient() {
       return { addColorStop() {} };
@@ -61,7 +78,7 @@ function makeMockCtx() {
       rects.push({ kind: "stroke", x, y, w, h });
     },
   };
-  return { ctx, texts, rects };
+  return { ctx, texts, rects, fills, strokes, arcs };
 }
 
 function makeMockGeom() {
@@ -1166,6 +1183,384 @@ test("v0.5 Share Card: Federalism scenario/custom titles & state plaque, Shock c
     assert.match(joinedSplitCmd, /COMMAND ECONOMY \+ THREE-STATE CONTRAST vs UNIFORM \u00b7 YEAR 10 \(2035\)/);
     assert.match(joinedSplitCmd, /A \u00b7 COMMAND \+ THREE-STATE CONTRAST/);
     assert.match(joinedSplitCmd, /B \u00b7 UNIFORM/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("v1.0 Wave 1B Share Card: paintAkHiMapInset draws 24-hex AK & 7-hex HI silhouettes at home zoom, switches to compact chip when zoomed in, hides on trade-exposure", () => {
+  const akHiSplit = {
+    distinctMetrics: ["prosperity", "growth", "shortage", "migration"],
+    tradeExposureAvailable: false,
+    AK: { abbr: "AK", name: "Alaska", gdpVsSq: 0.042, growth: 0.19, shortage: 0.14, cum_migration_rate: 0.012 },
+    HI: { abbr: "HI", name: "Hawaii", gdpVsSq: -0.018, growth: 0.08, shortage: 0.31, cum_migration_rate: -0.024 },
+  };
+  const sv = {
+    akHiSplit,
+    regional: { akHi: { gdpVsSq: 0.005, growth: 0.12, shortage: 0.24, cum_migration_rate: -0.011 }, akHiSplit },
+  };
+
+  const lenses = [
+    {
+      id: "sim-prosperity",
+      metric: "prosperity",
+      isSim: true,
+      domain: [-0.45, 0.15],
+      ramp: ["#4a0e17", "#efe6d2", "#2c8c80"],
+      akExpect: "+4.2%",
+      hiExpect: "\u22121.8%",
+    },
+    {
+      id: "sim-growth",
+      metric: "growth",
+      isSim: true,
+      domain: [-0.40, 0.40],
+      ramp: ["#4a0e17", "#efe6d2", "#0f5a55"],
+      akExpect: "+19.0%",
+      hiExpect: "+8.0%",
+    },
+    {
+      id: "sim-shortage",
+      metric: "shortage",
+      isSim: true,
+      domain: [0, 0.50],
+      ramp: ["#efe6d2", "#e69445", "#7a1622"],
+      akExpect: "14%",
+      hiExpect: "31%",
+    },
+    {
+      id: "sim-migration",
+      metric: "migration",
+      isSim: true,
+      domain: [-0.10, 0.10],
+      ramp: ["#6b3d0c", "#efe6d2", "#24478a"],
+      akExpect: "+1.2%",
+      hiExpect: "\u22122.4%",
+    },
+  ];
+
+  // 1. National/home zoom (geom.r <= 12) across all 4 distinct lenses
+  for (const lens of lenses) {
+    const geom = { ...makeMockGeom(), r: 6 };
+    const { ctx, texts, rects, fills, strokes, arcs } = makeMockCtx();
+    const nextY = paintAkHiMapInset(ctx, sv, lens, geom);
+    assert.ok(nextY < geom.mapH - 80, "multi-hex inset must advance bottom-left stack Y");
+
+    const hexFills = fills.filter((f) => f.kind === "poly");
+    assert.equal(hexFills.length, 31, `${lens.id}: must draw 24 AK + 7 HI = 31 hex polygons`);
+    assert.ok(hexFills.every((f) => f.vertices === 6), "every inset hex must have 6 vertices");
+    const akColor = hexFills[0].style;
+    const hiColor = hexFills[24].style;
+    assert.ok(akColor.startsWith("rgb(") && hiColor.startsWith("rgb("));
+    assert.notEqual(akColor, hiColor, `${lens.id}: AK and HI silhouettes must use distinct colors`);
+    assert.equal(arcs.length, 8, `${lens.id}: must draw 4 city dots (3 AK + 1 HI = 8 halo+core arcs)`);
+    assert.ok(strokes.every((s) => !/a78bfa|167,\s*139,\s*250/i.test(String(s.style))), "no violet override borders on AK/HI");
+
+    const joined = texts.map((t) => t.text).join(" | ");
+    assert.ok(joined.includes("AK \u00b7 HI (off-map, schematic)"), `missing schematic label in "${joined}"`);
+    assert.ok(texts.some((t) => t.text === "AK") && texts.some((t) => t.text === lens.akExpect), `${lens.id}: missing AK readout ${lens.akExpect}`);
+    assert.ok(texts.some((t) => t.text === "HI") && texts.some((t) => t.text === lens.hiExpect), `${lens.id}: missing HI readout ${lens.hiExpect}`);
+    assert.ok(texts.every((t) => !t.text.includes("\u2026")), `${lens.id}: inset labels must not truncate`);
+    assert.ok(rects.every((r) => r.x >= 0 && r.x + r.w <= 240 && r.y >= 0 && r.y + r.h <= geom.mapH), "inset must stay inside bottom-left map bounds");
+  }
+
+  // 2. Zoomed into a metro/state (geom.r > 12 or geom.zoomedIn === true) -> compact text chip, 0 hex silhouettes
+  {
+    const geomZoom = { ...makeMockGeom(), r: 24 };
+    const { ctx, texts, fills } = makeMockCtx();
+    paintAkHiMapInset(ctx, sv, lenses[0], geomZoom);
+    assert.equal(fills.filter((f) => f.kind === "poly").length, 0, "zoomed-in view must not draw multi-hex silhouettes");
+    assert.ok(texts.some((t) => t.text.includes("AK+HI (off-map)")), "zoomed-in view must draw compact AK+HI (off-map) chip");
+  }
+  {
+    const geomZoomFlag = { ...makeMockGeom(), zoomedIn: true };
+    const { ctx, texts, fills } = makeMockCtx();
+    paintAkHiMapInset(ctx, { akHiSplit }, lenses[0], geomZoomFlag);
+    assert.equal(fills.filter((f) => f.kind === "poly").length, 0);
+    assert.ok(texts.some((t) => t.text.includes("AK+HI (off-map)")), "zoomed-in fallback chip must render even without legacy regional.akHi");
+  }
+
+  // 3. Trade Exposure & Explore lenses -> hidden (0 draws)
+  for (const hiddenLens of [
+    { id: "sim-trade-exposure", metric: "trade_exposure", isSim: true, domain: [0, 0.6], ramp: ["#efe6d2", "#143766"] },
+    { id: "income", name: "Median Income", isSim: false, ramp: ["#2c3e50", "#efe6d2"] },
+  ]) {
+    const geom = { ...makeMockGeom(), zoomedIn: false };
+    const { ctx, texts, rects, fills } = makeMockCtx();
+    paintAkHiMapInset(ctx, sv, hiddenLens, geom);
+    assert.equal(texts.length, 0);
+    assert.equal(rects.length, 0);
+    assert.equal(fills.length, 0);
+  }
+});
+
+test("v1.0 Wave 1B Share Card: info.ogPlaque draws 54-64px in-feed headline banner on 1600x840 cards without touching share.js, and stays off when omitted", () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, "canvas");
+      const mock = makeMockCtx();
+      return { width: 0, height: 0, getContext: () => mock.ctx, _mock: mock };
+    },
+  };
+
+  try {
+    const akHiSplit = {
+      distinctMetrics: ["prosperity", "growth", "shortage", "migration"],
+      tradeExposureAvailable: false,
+      AK: { abbr: "AK", name: "Alaska", gdpVsSq: 0.055, growth: 0.21, shortage: 0, cum_migration_rate: 0.008 },
+      HI: { abbr: "HI", name: "Hawaii", gdpVsSq: 0.031, growth: 0.17, shortage: 0, cum_migration_rate: -0.004 },
+    };
+    const sv = makeSimView("free_market", {
+      turn: 10,
+      year: 2035,
+      rulesSig: "",
+      fedSig: "",
+      shockSig: "",
+      regional: {
+        topWinners: [{ id: "19100", name: "Dallas-Fort Worth", states: ["TX"], gdpVsSq: 0.09 }],
+        topLosers: [{ id: "19820", name: "Detroit", states: ["MI"], gdpVsSq: 0.02 }],
+        akHiSplit,
+      },
+    });
+    sv.akHiSplit = akHiSplit;
+
+    const app = makeMockApp(sv);
+    app.cam = { scale: 0.30, fitScale: 0.30 }; // national/home zoom
+    const cleanup = registerSimShareDecorator(app);
+
+    const ogPlaque = {
+      kicker: "CORE REGIMES \u00b7 YEAR 10",
+      title: "Free Market vs. Nordic",
+      deltas: [
+        { label: "GDP vs SQ", value: "+6.8%", tone: "pos" },
+        { label: "Bottom 20%", value: "\u22126.9%", tone: "neg" },
+      ],
+    };
+
+    // Way A: attach ogPlaque onto a shallow copy AFTER app.shareInfo() (Wave 2 ogCard.js pattern!)
+    const baseInfo = {
+      renderMap: () => true,
+      lens: app.state.lens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    };
+    const decorated = app.runDecorators(baseInfo);
+    const ogInfo = { ...decorated, ogPlaque };
+    const ogCanvas = composeImage(ogInfo, { height: 840 });
+    assert.equal(ogCanvas.width, 1600);
+    assert.equal(ogCanvas.height, 840);
+
+    const texts = ogCanvas._mock.texts;
+    const titleDraw = texts.find((t) => t.text === "Free Market vs. Nordic");
+    const kickerDraw = texts.find((t) => t.text === "CORE REGIMES \u00b7 YEAR 10");
+    const posDeltaDraw = texts.find((t) => t.text === "+6.8%" && /\b60px\b/.test(t.font));
+    const negDeltaDraw = texts.find((t) => t.text === "\u22126.9%" && /\b60px\b/.test(t.font));
+
+    assert.ok(kickerDraw, "OG plaque kicker must be painted");
+    assert.ok(titleDraw, "OG plaque title must be painted");
+    const titlePx = Number(/\b(\d+)px\b/.exec(titleDraw.font)?.[1] || 0);
+    assert.ok(titlePx >= 54 && titlePx <= 64, `OG plaque title must be 54-64px, got ${titleDraw.font}`);
+    assert.ok(posDeltaDraw, "positive hero delta must render at 60px");
+    assert.equal(posDeltaDraw.color, "#7dc2b0");
+    assert.ok(negDeltaDraw, "negative hero delta must render at 60px");
+    assert.equal(negDeltaDraw.color, "#e89578");
+
+    // Banner stays strictly in the upper-left map band, clear of top-right SIMULATION badge & bottom AK/HI inset
+    assert.ok(titleDraw.y > 20 && titleDraw.y < 160, `OG plaque title Y (${titleDraw.y}) must sit in upper map band`);
+    assert.ok(posDeltaDraw.y < 260, `OG plaque deltas Y (${posDeltaDraw.y}) must leave lower map unobstructed`);
+    const bannerRect = ogCanvas._mock.rects.find((r) => r.kind === "stroke" && r.x === 24.5 && r.y === 20.5);
+    assert.ok(bannerRect && bannerRect.x + bannerRect.w < 1100, "OG plaque banner must stay well clear of top-right SIMULATION badge");
+
+    // Multi-hex AK/HI inset ALSO painted cleanly at home zoom in bottom-left! (filter vertices === 6 to exclude share.js 10-vertex star)
+    const hexFills = ogCanvas._mock.fills.filter((f) => f.kind === "poly" && f.vertices === 6);
+    assert.equal(hexFills.length, 31, "home zoom card paints 24 AK + 7 HI hexes");
+    assert.ok(texts.some((t) => t.text === "AK \u00b7 HI (off-map, schematic)"));
+
+    // Zero karpathy.ai bleed everywhere, and zero truncation in map-band plaques (OG banner + AK/HI inset)
+    for (const t of texts) {
+      assert.ok(!/karpathy\.ai/i.test(t.text), `karpathy.ai leaked: ${t.text}`);
+      if (t.y < 722) {
+        assert.ok(!t.text.includes("\u2026"), `unexpected truncation in map-band plaque: "${t.text}"`);
+      }
+    }
+
+    // Way B: passing ogPlaque on baseInfo BEFORE decorateSimShareInfo also paints the banner
+    const preInfo = app.runDecorators({ ...baseInfo, ogPlaque });
+    const preCanvas = composeImage(preInfo, { height: 840 });
+    assert.ok(preCanvas._mock.texts.some((t) => t.text === "Free Market vs. Nordic" && /\b58px\b/.test(t.font)));
+    assert.ok(preCanvas._mock.texts.some((t) => t.text === "+6.8%" && /\b60px\b/.test(t.font)));
+
+    // Way C: zoomed-in app.cam (> 1.6x fitScale) switches bottom-left inset to compact chip, and omitting ogPlaque draws no OG banner
+    app.cam = { scale: 0.90, fitScale: 0.30 };
+    const zoomedDec = app.runDecorators(baseInfo);
+    const zoomedCanvas = composeImage(zoomedDec);
+    assert.equal(zoomedCanvas._mock.fills.filter((f) => f.kind === "poly" && f.vertices === 6).length, 0, "zoomed-in app.cam must skip multi-hex silhouettes");
+    assert.ok(zoomedCanvas._mock.texts.some((t) => t.text.includes("AK+HI (off-map)")));
+    assert.equal(zoomedCanvas._mock.texts.some((t) => /\b(54|58|60)px\b/.test(t.font)), false, "standard Share Card without ogPlaque must not draw OG banner");
+
+    // Direct paintOgHeadlinePlaque null/empty safety
+    assert.equal(paintOgHeadlinePlaque(makeMockCtx().ctx, makeMockGeom(), null), null);
+    assert.equal(paintOgHeadlinePlaque(makeMockCtx().ctx, makeMockGeom(), {}), null);
+
+    cleanup();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("v1.0 Wave 3B Fable S6, S2, S7 regressions: zoomed-in AK/HI uses akHiSplit first, ogPlaque includes 16-18px SIMULATION — NOT A FORECAST badge, and customLabel replaces Custom Policy", () => {
+  // 1. Fable S6: zoomed-in chip MUST read akHiSplit (AK 55% · HI 57%), NEVER diluted outer joint akHi (32.5%)!
+  const shortageLens = {
+    id: "sim-shortage",
+    metric: "shortage",
+    isSim: true,
+    domain: [0, 0.50],
+    ramp: ["#efe6d2", "#f4d08a", "#e69445", "#c94c2c", "#7a1622"],
+  };
+  const svCmd = {
+    akHiSplit: {
+      distinctMetrics: ["prosperity", "growth", "shortage", "migration"],
+      tradeExposureAvailable: false,
+      AK: { abbr: "AK", name: "Alaska", shortage: 0.5517 },
+      HI: { abbr: "HI", name: "Hawaii", shortage: 0.5744 },
+    },
+    regional: {
+      akHi: { shortage: 0.325 }, // diluted by $159.3B overseas residual; must NOT win over akHiSplit!
+    },
+  };
+  for (const geomZoom of [{ ...makeMockGeom(), r: 24 }, { ...makeMockGeom(), zoomedIn: true }]) {
+    const { ctx, texts, fills } = makeMockCtx();
+    paintAkHiMapInset(ctx, svCmd, shortageLens, geomZoom);
+    assert.equal(fills.filter((f) => f.kind === "poly").length, 0, "zoomed-in view draws text chip, not silhouettes");
+    const chipLine = texts.map((t) => t.text).join(" | ");
+    assert.ok(
+      chipLine.includes("AK+HI (off-map) AK 55% \u00b7 HI 57%"),
+      `S6: zoomed-in chip must show distinct AK 55% · HI 57% from akHiSplit, got "${chipLine}"`,
+    );
+    assert.equal(chipLine.includes("32.5%"), false, "S6: zoomed-in chip must never fall back to diluted 32.5% joint shortage when akHiSplit is present");
+  }
+  // Legacy fallback still works when akHiSplit is absent
+  {
+    const { ctx, texts } = makeMockCtx();
+    paintAkHiMapInset(ctx, { regional: { akHi: { shortage: 0.325 } } }, shortageLens, { ...makeMockGeom(), zoomedIn: true });
+    assert.ok(texts.some((t) => t.text === "AK+HI (off-map) 32.5%"), "legacy joint akHi fallback still works when akHiSplit is absent");
+  }
+
+  // 2. Fable S2: paintOgHeadlinePlaque draws legible 16-18px SIMULATION — NOT A FORECAST pill in top-right of header row
+  {
+    const geom = { ...makeMockGeom(), height: 840, mapH: 722 };
+    const { ctx, texts, rects } = makeMockCtx();
+    const box = paintOgHeadlinePlaque(ctx, geom, {
+      kicker: "STATE FEDERALISM \u00b7 YEAR 10 (2035) \u00b7 SPLIT",
+      title: "Three-State Contrast",
+      deltas: [
+        { label: "TX GDP VS SQ", value: "+7.7%", tone: "pos" },
+        { label: "CA GDP VS SQ", value: "\u22127.6%", tone: "neg" },
+      ],
+    });
+    assert.ok(box && box.x + box.w < 1100, "banner stays clear of top-right share.js badge");
+    const tagDraw = texts.find((t) => t.text === "SIMULATION \u2014 NOT A FORECAST");
+    const kickerDraw = texts.find((t) => t.text.startsWith("STATE FEDERALISM"));
+    assert.ok(tagDraw, "S2: ogPlaque must paint SIMULATION — NOT A FORECAST inside header row");
+    const tagPx = Number(/\b(\d+)px\b/.exec(tagDraw.font)?.[1] || 0);
+    assert.ok(tagPx >= 16 && tagPx <= 18, `S2: ogPlaque disclaimer must be 16-18px, got ${tagDraw.font}`);
+    assert.ok(tagDraw.x > box.x + box.w / 2 && tagDraw.x < box.x + box.w, "S2: disclaimer sits in top-right corner of ogPlaque");
+    assert.ok(tagDraw.y >= box.y && tagDraw.y <= box.y + 60, "S2: disclaimer sits in header row of ogPlaque");
+    assert.ok(kickerDraw && kickerDraw.x < tagDraw.x - 100, "S2: kicker and disclaimer stay clearly separated");
+    assert.ok(rects.some((r) => r.kind === "stroke" && r.y === box.y + 18.5), "S2: disclaimer pill has crisp gold border");
+    assert.ok(texts.every((t) => !t.text.includes("\u2026")), "S2: zero truncation inside ogPlaque");
+
+    // Also renders cleanly when kicker is omitted
+    const noKicker = makeMockCtx();
+    const box2 = paintOgHeadlinePlaque(noKicker.ctx, geom, { title: "USACiv Economic Simulator", deltas: [] });
+    assert.ok(box2);
+    assert.ok(noKicker.texts.some((t) => t.text === "SIMULATION \u2014 NOT A FORECAST"));
+  }
+
+  // 3. Fable S7: simView.customLabel replaces "Custom Policy" on single & Split Share Cards
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, "canvas");
+      const mock = makeMockCtx();
+      return { width: 0, height: 0, getContext: () => mock.ctx, _mock: mock };
+    },
+  };
+  try {
+    // 3a. Single view: sugar-high-hangover ("Monetized Stimulus")
+    const svSugar = makeSimView("custom", {
+      turn: 10,
+      year: 2035,
+      presetLabel: "Custom Policy",
+      rulesSig: "",
+      fedSig: "",
+      shockSig: "",
+    });
+    svSugar.customLabel = "Monetized Stimulus";
+    const appSingle = makeMockApp(svSugar);
+    const decSingle = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: appSingle.state.lens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+    }, appSingle);
+    assert.equal(decSingle.title, "Monetized Stimulus");
+    const cvSingle = composeImage(decSingle);
+    const joinedSingle = cvSingle._mock.texts.map((t) => t.text).join(" | ");
+    assert.match(joinedSingle, /MONETIZED STIMULUS/);
+    assert.equal(/custom policy/i.test(joinedSingle), false, `S7: single card must not leak "Custom Policy", got "${joinedSingle}"`);
+
+    // 3b. Split view: energy-shock-caps-vs-markets ("Targeted Price Caps" vs "Status Quo 2025")
+    const energyShock = { id: "energy_shock", onsetTurn: 2 };
+    const energySig = formatShockSig(energyShock);
+    const svCapsA = makeSimView("custom", {
+      turn: 4,
+      year: 2029,
+      presetLabel: "Custom Policy",
+      rulesSig: "",
+      fedSig: "",
+      shockSig: energySig,
+      shock: energyShock,
+    });
+    svCapsA.customLabel = "Targeted Price Caps";
+    const svSqB = makeSimView("status_quo", {
+      turn: 4,
+      year: 2029,
+      rulesSig: "",
+      fedSig: "",
+      shockSig: energySig,
+      shock: energyShock,
+    });
+    const appSplit = makeMockApp(svCapsA, {
+      compare: {
+        x: 640,
+        presetId: "status_quo",
+        label: "Status Quo 2025",
+        simView: svSqB,
+        lens: shortageLens,
+      },
+    });
+    const decSplit = decorateSimShareInfo({
+      renderMap: () => true,
+      lens: shortageLens,
+      formatValue: () => "0%",
+      selection: null,
+      isSim: true,
+      simClaimed: false,
+      isCompare: true,
+      compareClaimed: false,
+    }, appSplit);
+    assert.equal(decSplit.subtitle, "Targeted Price Caps vs Status Quo 2025 \u00b7 Year 2029");
+    const cvSplit = composeImage(decSplit);
+    const joinedSplit = cvSplit._mock.texts.map((t) => t.text).join(" | ");
+    assert.match(joinedSplit, /A \u00b7 TARGETED PRICE CAPS/);
+    assert.match(joinedSplit, /TARGETED PRICE CAPS vs STATUS QUO 2025/);
+    assert.equal(/custom policy/i.test(joinedSplit), false, `S7: split card must not leak "Custom Policy", got "${joinedSplit}"`);
   } finally {
     globalThis.document = prevDoc;
   }

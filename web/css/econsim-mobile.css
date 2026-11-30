@@ -1,0 +1,818 @@
+/* USACiv Economic Simulator v1.0 — Static Welcome Strip (#econsim-welcome),
+   Phone/Tablet Responsive HUD & Modals (<= 700px matching web/css/style.css:474),
+   Compact Phone Split View, and Coarse-Pointer >= 44px Touch Targets.
+   Injected alongside econsim.css on install (econsim-scoped mobile & welcome rules). */
+
+/* ==========================================================================
+   HUD Layout Wrappers (Desktop Defaults)
+   ========================================================================== */
+.es-primary-bar {
+  display: contents;
+}
+
+.es-provenance-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.es-more-btn {
+  display: none;
+}
+
+#econsim-akhi-mobile-slot {
+  display: none;
+}
+
+.es-split-label-b {
+  display: none;
+}
+
+@media (min-width: 701px) {
+  #econsim-strip .es-regime-wrap {
+    order: 1;
+  }
+  #econsim-strip .es-provenance-wrap {
+    order: 2;
+  }
+  #econsim-strip .es-transport {
+    order: 3;
+  }
+  #econsim-strip .es-cmd-spacer {
+    order: 4;
+  }
+  #econsim-strip .es-lenses {
+    order: 5;
+  }
+  #econsim-strip .es-actions-right {
+    order: 6;
+  }
+}
+
+/* ==========================================================================
+   Static Explore Welcome Strip (#econsim-welcome)
+   Non-modal Civ gold/navy bar below #topbar; never overlaps #topbar or #lens-area.
+   ========================================================================== */
+#econsim-welcome.es-welcome {
+  position: fixed;
+  top: var(--topbar-h, 40px);
+  left: var(--dock-left, 0px);
+  right: var(--dock-right, 0px);
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 5px 12px;
+  background: linear-gradient(180deg, rgba(24, 37, 52, 0.96), rgba(14, 22, 32, 0.97));
+  border-bottom: 1px solid rgba(201, 164, 92, 0.72);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 235, 190, 0.1);
+  color: var(--ink, #efe4c6);
+  font-family: var(--sans, -apple-system, "Segoe UI", system-ui, sans-serif);
+  font-size: 12.5px;
+  line-height: 1.3;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+@media (min-width: 701px) {
+  body.panel-open #econsim-welcome.es-welcome {
+    right: calc(394px + var(--dock-right, 0px));
+  }
+}
+
+body.econsim-open #econsim-welcome.es-welcome {
+  display: none;
+}
+
+.es-welcome-text {
+  font-family: var(--serif, "Palatino Linotype", Palatino, Georgia, serif);
+  letter-spacing: 0.02em;
+  color: var(--ink, #efe4c6);
+  min-width: 0;
+}
+
+.es-welcome-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.es-welcome-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  background: linear-gradient(180deg, #745c2a, #4b3a17);
+  border: 1px solid var(--gold-bright, #ecd08e);
+  color: #fff4d6;
+  font-family: var(--serif, "Palatino Linotype", Palatino, Georgia, serif);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.18), 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.es-welcome-btn:hover,
+.es-welcome-btn:focus-visible {
+  background: linear-gradient(180deg, #8b6f34, #5c481d);
+  color: #fff9e8;
+}
+
+.es-welcome-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 4px;
+  color: var(--gold-bright, #ecd08e);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.es-welcome-link:hover,
+.es-welcome-link:focus-visible {
+  color: #fff4d6;
+}
+
+.es-welcome-dismiss {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(201, 164, 92, 0.42);
+  color: var(--ink-dim, #b9ab88);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.es-welcome-dismiss:hover,
+.es-welcome-dismiss:focus-visible {
+  color: var(--gold-bright, #ecd08e);
+  border-color: var(--gold-bright, #ecd08e);
+  background: rgba(201, 164, 92, 0.14);
+}
+
+/* ==========================================================================
+   Phone Breakpoint (<= 700px, matching web/css/style.css:474)
+   ========================================================================== */
+@media (max-width: 700px) {
+  /* --- Welcome Strip --- */
+  #econsim-welcome.es-welcome {
+    left: 0;
+    right: 0;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 5px 8px;
+    font-size: 11.5px;
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+
+  #econsim-welcome .es-welcome-text {
+    flex: 1 1 170px;
+    font-size: 11.5px;
+  }
+
+  #econsim-welcome .es-welcome-actions {
+    margin-left: auto;
+    gap: 6px;
+  }
+
+  #econsim-welcome .es-welcome-btn {
+    padding: 3px 8px;
+    font-size: 11.5px;
+  }
+
+  /* --- Compact Simulation HUD Strip (<= 104px collapsed; overlays to 70dvh when .is-more-open) --- */
+  #econsim-strip {
+    left: 0;
+    right: 0;
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+
+  #econsim-strip.is-more-open {
+    max-height: 70dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #econsim-strip .es-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px 6px 3px;
+    min-width: 0;
+  }
+
+  #econsim-strip .es-cmd-row {
+    display: contents;
+  }
+
+  /* Row A (~40-48px): regime button, compact year, Step, Scenarios, "⋯" */
+  #econsim-strip .es-primary-bar {
+    order: 1;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  #econsim-strip .es-regime-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  #econsim-strip .es-regime-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 3px 6px;
+    font-size: 11.5px;
+    gap: 4px;
+    overflow: hidden;
+  }
+
+  #econsim-strip .es-regime-btn [data-regime-name] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  #econsim-strip .es-year-badge {
+    flex: none;
+    padding: 2px 5px;
+    font-size: 11px;
+    gap: 3px;
+  }
+
+  #econsim-strip .es-year-badge b {
+    font-size: 11.5px;
+  }
+
+  #econsim-strip:not(.is-more-open) .es-year-turn {
+    display: none;
+  }
+
+  #econsim-strip .es-transport {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  #econsim-strip .es-transport .es-btn {
+    padding: 3px 7px;
+    font-size: 11.5px;
+    line-height: 16px;
+  }
+
+  #econsim-strip:not(.is-more-open) .es-transport > :not([data-act="step"]):not([data-act="gallery"]) {
+    display: none;
+  }
+
+  #econsim-strip .es-more-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    min-width: 34px;
+    padding: 3px 8px;
+    font-size: 16px;
+    line-height: 16px;
+    letter-spacing: 0.04em;
+  }
+
+  /* Row B (~32-38px): horizontal scroll-snap 6 metric chips (label + value only; hidden while panel-open) */
+  #econsim-strip .es-metrics-grid {
+    order: 2;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 1px 0;
+  }
+
+  #econsim-strip .es-metrics-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  #econsim-strip .es-card {
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 5px;
+    padding: 4px 7px;
+    border-radius: 4px;
+    min-height: 26px;
+  }
+
+  #econsim-strip .es-card-head {
+    gap: 0;
+  }
+
+  #econsim-strip .es-card-lbl {
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+  }
+
+  #econsim-strip .es-card-tag,
+  #econsim-strip .es-spark-wrap,
+  #econsim-strip .es-card-sub,
+  #econsim-strip .es-tmrw-parts {
+    display: none;
+  }
+
+  #econsim-strip .es-card-main {
+    min-height: 0;
+    gap: 0;
+  }
+
+  #econsim-strip .es-card-val {
+    font-size: 13px;
+    line-height: 1.1;
+  }
+
+  #econsim-strip .es-paper-split {
+    gap: 3px;
+    align-items: baseline;
+  }
+
+  #econsim-strip .es-paper-col {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 2px;
+  }
+
+  #econsim-strip .es-paper-col small {
+    display: none;
+  }
+
+  #econsim-strip .es-paper-col strong {
+    font-size: 12px;
+  }
+
+  body.panel-open #econsim-strip:not(.is-more-open) .es-metrics-grid {
+    display: none;
+  }
+
+  /* Row C (~16px): SIMULATION disclaimer + provenance badges — NEVER hidden */
+  #econsim-strip .es-provenance-wrap {
+    order: 3;
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    min-height: 16px;
+    max-width: 100%;
+  }
+
+  #econsim-strip .es-provenance-wrap::-webkit-scrollbar {
+    display: none;
+  }
+
+  #econsim-strip .es-disclaimer-pill {
+    flex: none;
+    font-size: 9px;
+    letter-spacing: 0.07em;
+    padding: 1px 6px;
+    line-height: 13px;
+  }
+
+  #econsim-strip .es-rules-badge,
+  #econsim-strip .es-lab-badge,
+  #econsim-strip .es-v1-badge,
+  #econsim-strip .es-v2-badge {
+    flex: none;
+    font-size: 9px;
+    padding: 1px 6px;
+    line-height: 13px;
+    max-width: 124px;
+  }
+
+  /* Collapsed state: hide expandable "⋯" controls, lenses, meta row, AK/HI slot, drawer */
+  #econsim-strip:not(.is-more-open) .es-cmd-spacer,
+  #econsim-strip:not(.is-more-open) .es-lenses,
+  #econsim-strip:not(.is-more-open) .es-actions-right,
+  #econsim-strip:not(.is-more-open) .es-meta-row,
+  #econsim-strip:not(.is-more-open) #econsim-akhi-mobile-slot,
+  #econsim-strip:not(.is-more-open) #econsim-drawer {
+    display: none;
+  }
+
+  /* Expanded "⋯" overlay panel (zero DOM reparenting) */
+  #econsim-strip.is-more-open .es-shell {
+    gap: 7px;
+    padding: 6px 8px 10px;
+  }
+
+  #econsim-strip.is-more-open .es-provenance-wrap {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  #econsim-strip.is-more-open .es-primary-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  #econsim-strip.is-more-open .es-regime-wrap {
+    order: 1;
+    flex: 1 1 auto;
+  }
+
+  #econsim-strip.is-more-open .es-more-btn {
+    order: 2;
+  }
+
+  #econsim-strip.is-more-open .es-transport {
+    order: 3;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(201, 164, 92, 0.2);
+  }
+
+  #econsim-strip.is-more-open .es-scrubber-wrap {
+    flex: 1 0 100%;
+    justify-content: space-between;
+    padding: 4px 8px;
+  }
+
+  #econsim-strip.is-more-open .es-turn-scrubber {
+    flex: 1 1 auto;
+    width: auto;
+  }
+
+  #econsim-strip.is-more-open .es-cmd-spacer {
+    display: none;
+  }
+
+  #econsim-strip.is-more-open .es-lenses {
+    order: 4;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+  }
+
+  #econsim-strip.is-more-open .es-lens-pill {
+    border: 1px solid rgba(201, 164, 92, 0.42);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.28);
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
+
+  #econsim-strip.is-more-open .es-actions-right {
+    order: 5;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  #econsim-strip.is-more-open .es-meta-row {
+    order: 6;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding-top: 6px;
+  }
+
+  #econsim-strip.is-more-open .es-report-list li,
+  #econsim-strip.is-more-open .es-council-text {
+    white-space: normal;
+  }
+
+  #econsim-strip.is-more-open #econsim-akhi-mobile-slot {
+    order: 7;
+    display: block;
+    padding-top: 6px;
+    border-top: 1px solid rgba(201, 164, 92, 0.2);
+  }
+
+  #econsim-strip.is-more-open #econsim-akhi-mobile-slot:empty {
+    display: none;
+  }
+
+  #econsim-akhi-mobile-slot #econsim-akhi-row {
+    margin-bottom: 0;
+    width: 100%;
+  }
+
+  #econsim-akhi-mobile-slot .es-akhi-pop {
+    position: static;
+    left: auto;
+    bottom: auto;
+    width: 100%;
+    max-width: none;
+    margin-top: 6px;
+    box-shadow: none;
+  }
+
+  #econsim-strip.is-more-open #econsim-drawer.es-drawer {
+    max-height: none;
+    padding: 8px 8px 12px;
+  }
+
+  /* --- Compact Phone Split View (B <select> hidden; handle-only hit target) --- */
+  #econsim-split-view .es-split-select {
+    display: none;
+  }
+
+  #econsim-split-view .es-split-label-b {
+    display: inline-block;
+    min-width: 0;
+  }
+
+  #econsim-split-view .es-split-plaque {
+    top: calc(var(--topbar-h, 40px) + var(--econsim-h, 104px) + 8px);
+    gap: 5px;
+    padding: 4px 7px;
+    max-width: calc(50vw - 16px);
+    overflow: hidden;
+  }
+
+  #econsim-split-view .es-split-plaque-a {
+    left: 8px;
+    right: auto;
+  }
+
+  #econsim-split-view .es-split-plaque-b {
+    right: 8px;
+    left: auto;
+  }
+
+  #econsim-split-view .es-split-label {
+    font-size: 12px;
+  }
+
+  #econsim-split-view .es-split-divider {
+    pointer-events: none;
+    width: 44px;
+  }
+
+  #econsim-split-view .es-split-line {
+    pointer-events: none;
+  }
+
+  #econsim-split-view .es-split-handle {
+    pointer-events: auto;
+    touch-action: none;
+    cursor: ew-resize;
+  }
+
+  /* --- Full-Bleed 100dvh Modals (0px horizontal overflow) --- */
+  #econsim-modal.modal,
+  #econsim-gallery.modal {
+    padding: 0;
+  }
+
+  #econsim-modal .es-modal-card,
+  #econsim-gallery .es-modal-card,
+  #econsim-gallery .es-gallery-card {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+  }
+
+  #econsim-modal .es-modal-head {
+    padding: 8px 10px;
+    gap: 6px 8px;
+    flex-wrap: wrap;
+  }
+
+  #econsim-modal .es-modal-head h2 {
+    font-size: 16px;
+  }
+
+  #econsim-modal .es-modal-head .es-disclaimer-pill {
+    font-size: 9px;
+    padding: 1px 6px;
+  }
+
+  #econsim-modal .es-modal-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    margin-left: 0;
+  }
+
+  #econsim-modal .es-modal-tab {
+    min-height: 44px;
+    padding: 6px 6px;
+    font-size: 11px;
+    letter-spacing: 0.03em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+
+  #econsim-modal .es-modal-body {
+    padding: 10px 12px calc(14px + env(safe-area-inset-bottom));
+    overflow-x: hidden;
+  }
+
+  #econsim-modal .es-modal-foot {
+    flex-wrap: wrap;
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+
+  #econsim-modal .es-fiscal-preview {
+    flex: 1 1 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  #econsim-modal .es-preview-changes {
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  #econsim-modal .es-modal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    flex: 1 1 100%;
+    max-width: 100%;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  #econsim-modal .es-presets-bar,
+  #econsim-modal .es-shock-picker {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  #econsim-modal .es-shock-select {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  #econsim-modal .es-book-table {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+
+  #econsim-modal .es-fed-scenario-pill {
+    white-space: normal;
+    text-align: left;
+  }
+}
+
+/* Ultra-narrow phones (<= 365px): keep Scenarios in "⋯" when collapsed so Row A never cramps */
+@media (max-width: 365px) {
+  #econsim-strip:not(.is-more-open) .es-transport > [data-act="gallery"] {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   Coarse-Pointer Touch Targets (>= 44px on touch phones & tablets)
+   ========================================================================== */
+@media (pointer: coarse) {
+  #econsim-split-view .es-split-handle {
+    width: 44px;
+    height: 52px;
+    border-radius: 22px;
+  }
+
+  #econsim-split-view .es-split-close {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+    font-size: 18px;
+  }
+
+  #econsim-split-view .es-split-plaque-a,
+  #econsim-split-view .es-split-plaque-b {
+    min-height: 54px;
+    align-items: center;
+  }
+
+  #econsim-strip:not(.is-more-open) {
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  #econsim-strip .es-regime-btn,
+  #econsim-strip .es-btn,
+  #econsim-strip .es-lens-pill,
+  #econsim-strip .es-more-btn {
+    min-height: 44px;
+  }
+
+  #econsim-strip .es-more-btn {
+    min-width: 44px;
+  }
+
+  /* Expanded 44px coarse tap hit area on compact Row C provenance badges without increasing HUD height */
+  #econsim-strip .es-provenance-wrap {
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  #econsim-strip.is-more-open .es-provenance-wrap {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  #econsim-strip .es-rules-badge,
+  #econsim-strip .es-lab-badge,
+  #econsim-strip .es-shock-badge,
+  #econsim-strip .es-fed-badge,
+  #econsim-strip .es-shock-chip,
+  #econsim-strip .es-fed-chip {
+    position: relative;
+    overflow: visible;
+  }
+
+  #econsim-strip .es-rules-badge::after,
+  #econsim-strip .es-lab-badge::after,
+  #econsim-strip .es-shock-badge::after,
+  #econsim-strip .es-fed-badge::after,
+  #econsim-strip .es-shock-chip::after,
+  #econsim-strip .es-fed-chip::after {
+    content: "";
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: 50%;
+    transform: translateY(-50%);
+    min-height: 44px;
+  }
+
+  #econsim-modal .es-dial-reset {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+  }
+
+  #econsim-modal .es-state-rm-btn,
+  #econsim-modal .es-modal-tab {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  #econsim-akhi-row .es-akhi-pop-close {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+    font-size: 15px;
+  }
+
+  #econsim-welcome .es-welcome-btn,
+  #econsim-welcome .es-welcome-link,
+  #econsim-welcome .es-welcome-dismiss {
+    min-height: 44px;
+  }
+
+  #econsim-welcome .es-welcome-dismiss {
+    min-width: 44px;
+    width: 44px;
+    height: 44px;
+  }
+}

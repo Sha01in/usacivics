@@ -1,0 +1,374 @@
+{
+  "generatedAt": "2026-11-30T03:20:10.748Z",
+  "captureId": "e7482b2e66",
+  "modelVersion": "PARAMS_V3",
+  "dimensions": {
+    "width": 1200,
+    "height": 630
+  },
+  "cards": [
+    {
+      "slug": "default",
+      "file": "web/og/default.png",
+      "sim": null,
+      "lensId": null,
+      "lensMetric": null,
+      "width": 1200,
+      "height": 630,
+      "bytes": 1009899,
+      "sha256": "aeca60a1bd21c93d3e10b192de0f6e79abaeebb9ca9cc06dccb9ab536b7068ec",
+      "headline": {
+        "title": "USACiv Economic Simulator",
+        "kicker": "INTERACTIVE U.S. STRATEGY MAP",
+        "deltas": [
+          {
+            "label": "STATES & METROS",
+            "value": "50+DC · 524",
+            "tone": "default"
+          },
+          {
+            "label": "CURATED SCENARIOS",
+            "value": "10",
+            "tone": "pos"
+          }
+        ]
+      }
+    },
+    {
+      "slug": "free-market-vs-nordic",
+      "file": "web/og/free-market-vs-nordic.png",
+      "sim": "3.fm.10*nd",
+      "lensId": "sim-prosperity",
+      "lensMetric": "prosperity",
+      "width": 1200,
+      "height": 630,
+      "bytes": 967528,
+      "sha256": "11c88d1ac19a7e6625fc4866153a7910a8cfb99656d6dfc93d9ce6b75df9d71e",
+      "headline": {
+        "title": "Free Market vs. Nordic",
+        "kicker": "CORE REGIMES · YEAR 10 (2035) · SPLIT",
+        "turn": 10,
+        "year": 2035,
+        "up": {
+          "key": "gdpVsSq",
+          "scope": "national",
+          "label": "Real GDP vs. baseline",
+          "format": "signed_pct1",
+          "value": 0.06772611432238573,
+          "formatted": "+6.8%"
+        },
+        "down": {
+          "key": "todayQ1VsSq",
+          "scope": "national",
+          "label": "Bottom-quintile cash income",
+          "format": "signed_pct1",
+          "value": -0.06942277260615459,
+          "formatted": "−6.9%"
+        }
+      }
+    },
+    {
+      "slug": "nordic-welfare-tradeoff",
+      "file": "web/og/nordic-welfare-tradeoff.png",
+      "sim": "3.nd.10",
+      "lensId": "sim-prosperity",
+      "lensMetric": "prosperity",
+      "width": 1200,
+      "height": 630,
+      "bytes": 973434,
+      "sha256": "b0eb3391b9cb1adb6d2a954568f8650723d04544145fc13580092f4a2a8ce7c2",
+      "headline": {
+        "title": "Nordic Bargain",
+        "kicker": "CORE REGIMES · YEAR 10 (2035)",
+        "turn": 10,
+        "year": 2035,
+        "up": {
+          "key": "todayQ1VsSq",
+          "scope": "national",
+          "label": "Bottom-quintile cash income",
+          "format": "signed_pct1",
+          "value": 0.19930934631549846,
+          "formatted": "+19.9%"
+        },
+        "down": {
+          "key": "totalHoursVsSq",
+          "scope": "national",
+          "label": "Total hours worked",
+          "format": "signed_pct1",
+          "value": -0.11141141437619773,
+          "formatted": "−11.1%"
+        }
+      }
+    },
+    {
+      "slug": "state-socialism",
+      "file": "web/og/state-socialism.png",
+      "sim": "3.ss.10.sh",
+      "lensId": "sim-shortage",
+      "lensMetric": "shortage",
+      "width": 1200,
+      "height": 630,
+      "bytes": 985012,
+      "sha256": "6ec2c57a1e8a4a64b3930bc271516f087d8ca3bc19d968de0ed724623240bc84",
+      "headline": {
+        "title": "State Socialism",
+        "kicker": "CORE REGIMES · YEAR 10 (2035)",
+        "turn": 10,
+        "year": 2035,
+        "up": {
+          "key": "kgVsSq",
+          "scope": "national",
+          "label": "Public capital stock",
+          "format": "signed_pct1",
+          "value": 0.10888320513906247,
+          "formatted": "+10.9%"
+        },
+        "down": {
+          "key": "gdpVsSq",
+          "scope": "national",
+          "label": "Real GDP vs. baseline",
+          "format": "signed_pct1",
+          "value": -0.304424466319108,
+          "formatted": "−30.4%"
+        }
+      }
+    },
+    {
+      "slug": "command-economy",
+      "file": "web/og/command-economy.png",
+      "sim": "3.cm.10.sh*fm",
+      "lensId": "sim-shortage",
+      "lensMetric": "shortage",
+      "width": 1200,
+      "height": 630,
+      "bytes": 964913,
+      "sha256": "60c76b72db991aad004fb59b08365c29c8c21c5eff895badde207fd6cf38d20d",
+      "headline": {
+        "title": "Command Economy",
+        "kicker": "CORE REGIMES · YEAR 10 (2035) · SPLIT",
+        "turn": 10,
+        "year": 2035,
+        "up": {
+          "key": "officialCpiSuppressionPp",
+          "scope": "national",
+          "label": "Hidden inflation (market − official CPI)",
+          "format": "pp1",
+          "value": 0.5152832992107892,
+          "formatted": "51.5 pp"
+        },
+        "down": {
+          "key": "gdpVsSq",
+          "scope": "national",
+          "label": "Real GDP vs. baseline",
+          "format": "signed_pct1",
+          "value": -0.682312535687938,
+          "formatted": "−68.2%"
+        }
+      }
+    },
+    {
+      "slug": "tariff-wall",
+      "file": "web/og/tariff-wall.png",
+      "sim": "3.tw.10",
+      "lensId": "sim-prosperity",
+      "lensMetric": "prosperity",
+      "width": 1200,
+      "height": 630,
+      "bytes": 976493,
+      "sha256": "defc3f162a0782899b40fb70e3bcbad4c2b9dc5fd0fb4ffcf8e3a3add9f7a1fe",
+      "headline": {
+        "title": "Tariff Wall",
+        "kicker": "TRADE & MONEY · YEAR 10 (2035)",
+        "turn": 10,
+        "year": 2035,
+        "up": {
+          "key": "tomorrowVsSq",
+          "scope": "national",
+          "label": "Forward sustainability (Tomorrow)",
+          "format": "signed_pct1",
+          "value": 0.027089000755402548,
+          "formatted": "+2.7%"
+        },
+        "down": {
+          "key": "todayMedVsSq",
+          "scope": "national",
+          "label": "Median cash income",
+          "format": "signed_pct1",
+          "value": -0.04666339146929832,
+          "formatted": "−4.7%"
+        }
+      }
+    },
+    {
+      "slug": "sugar-high-hangover",
+      "file": "web/og/sugar-high-hangover.png",
+      "sim": "3.c.00201ik5m73.10",
+      "lensId": "sim-prosperity",
+      "lensMetric": "prosperity",
+      "width": 1200,
+      "height": 630,
+      "bytes": 985109,
+      "sha256": "20e16e2ca8024c15d2716fca0bc7cc44dd5086a7bfbfe70333225b47593f5eb1",
+      "headline": {
+        "title": "Monetized Stimulus",
+        "kicker": "TRADE & MONEY · YEAR 10 (2035)",
+        "turn": 10,
+        "year": 2035,
+        "up": {
+          "key": "todayMedVsSq",
+          "scope": "national",
+          "turn": 1,
+          "label": "First-year cash income lift",
+          "format": "signed_pct1",
+          "value": 0.08991210612491995,
+          "formatted": "+9.0%"
+        },
+        "down": {
+          "key": "todayMedVsSq",
+          "scope": "national",
+          "turn": 10,
+          "label": "Decade-end cash income drop",
+          "format": "signed_pct1",
+          "value": -0.10925528173148069,
+          "formatted": "−10.9%"
+        }
+      }
+    },
+    {
+      "slug": "energy-shock-caps-vs-markets",
+      "file": "web/og/energy-shock-caps-vs-markets.png",
+      "sim": "3.c.01001ik5e73.4.sh-en2*sq",
+      "lensId": "sim-shortage",
+      "lensMetric": "shortage",
+      "width": 1200,
+      "height": 630,
+      "bytes": 972930,
+      "sha256": "a84ba1066a597a4b2cf09ef63ac0d9b3e892291c844bd525656e9bb1cf145e2f",
+      "headline": {
+        "title": "Energy Shock & Caps",
+        "kicker": "EXTERNAL SHOCKS · YEAR 4 (2029) · SPLIT",
+        "turn": 4,
+        "year": 2029,
+        "up": {
+          "key": "officialCpiReliefPp",
+          "scope": "national",
+          "label": "Suppressed official CPI gap",
+          "format": "pp1",
+          "value": 0.00585050338759284,
+          "formatted": "0.6 pp"
+        },
+        "down": {
+          "key": "todayMedVsSq",
+          "scope": "national",
+          "label": "Median cash income vs. market",
+          "format": "signed_pct1",
+          "value": -0.05905048149155612,
+          "formatted": "−5.9%"
+        }
+      }
+    },
+    {
+      "slug": "ai-boom-institutions",
+      "file": "web/og/ai-boom-institutions.png",
+      "sim": "3.fm.10.gr-ai2*ss",
+      "lensId": "sim-growth",
+      "lensMetric": "growth",
+      "width": 1200,
+      "height": 630,
+      "bytes": 972120,
+      "sha256": "9ff6987c85cca4a34803ffaaf1c05d540f98bc274ac94f0004af8e2657ac73dc",
+      "headline": {
+        "title": "AI Boom & Institutions",
+        "kicker": "EXTERNAL SHOCKS · YEAR 10 (2035) · SPLIT",
+        "turn": 10,
+        "year": 2035,
+        "up": {
+          "key": "gdpVsSq",
+          "scope": "national",
+          "label": "Real GDP vs. same-shock baseline",
+          "format": "signed_pct1",
+          "value": 0.07097088276240204,
+          "formatted": "+7.1%"
+        },
+        "down": {
+          "key": "todayQ1VsSq",
+          "scope": "national",
+          "label": "Bottom-quintile cash income",
+          "format": "signed_pct1",
+          "value": -0.06659479305414973,
+          "formatted": "−6.7%"
+        }
+      }
+    },
+    {
+      "slug": "three-state-contrast",
+      "file": "web/og/three-state-contrast.png",
+      "sim": "3.sq.10.mg_310FLTX_930CA*u",
+      "lensId": "sim-migration",
+      "lensMetric": "migration",
+      "width": 1200,
+      "height": 630,
+      "bytes": 975513,
+      "sha256": "141c4c9bad1aeadc2a6d742e3e80f99e67471292bf83eae1fc6d70a24f8f3077",
+      "headline": {
+        "title": "Three-State Contrast",
+        "kicker": "STATE FEDERALISM · YEAR 10 (2035) · SPLIT · PAIRED WITH MIRROR",
+        "turn": 10,
+        "year": 2035,
+        "up": {
+          "key": "gdpVsSq",
+          "scope": "state",
+          "stateAbbr": "TX",
+          "label": "Texas real GDP vs. uniform",
+          "format": "signed_pct1",
+          "value": 0.07683718658412442,
+          "formatted": "+7.7%"
+        },
+        "down": {
+          "key": "gdpVsSq",
+          "scope": "state",
+          "stateAbbr": "CA",
+          "label": "California real GDP vs. uniform",
+          "format": "signed_pct1",
+          "value": -0.0757887479255176,
+          "formatted": "−7.6%"
+        }
+      }
+    },
+    {
+      "slug": "three-state-mirror",
+      "file": "web/og/three-state-mirror.png",
+      "sim": "3.sq.10.mg_310CA_930FLTX*u",
+      "lensId": "sim-migration",
+      "lensMetric": "migration",
+      "width": 1200,
+      "height": 630,
+      "bytes": 974493,
+      "sha256": "60d587ac996c09a4eb4416c00870c99934fd3d99568a76702e4ab473005c816b",
+      "headline": {
+        "title": "Three-State Mirror",
+        "kicker": "STATE FEDERALISM · YEAR 10 (2035) · SPLIT · PAIRED WITH MIRROR",
+        "turn": 10,
+        "year": 2035,
+        "up": {
+          "key": "gdpVsSq",
+          "scope": "state",
+          "stateAbbr": "CA",
+          "label": "California real GDP vs. uniform",
+          "format": "signed_pct1",
+          "value": 0.0822490419591202,
+          "formatted": "+8.2%"
+        },
+        "down": {
+          "key": "gdpVsSq",
+          "scope": "state",
+          "stateAbbr": "FL",
+          "label": "Florida real GDP vs. uniform",
+          "format": "signed_pct1",
+          "value": -0.07760320343994509,
+          "formatted": "−7.8%"
+        }
+      }
+    }
+  ]
+}

@@ -56,8 +56,18 @@ export function formatSplitPlaqueLabel(rawLabel, simView = null) {
     : (sv?.stateOverrides && typeof sv.stateOverrides === "object" ? Object.keys(sv.stateOverrides).length : 0);
   const fedId = typeof sv?.federalismScenarioId === "string" ? sv.federalismScenarioId : "none";
   const pid = typeof sv?.presetId === "string" ? sv.presetId : "";
+  const customLbl = typeof sv?.customLabel === "string" ? sv.customLabel.trim() : "";
 
   let text = stripFedParens(rawLabel);
+
+  // Curated custom scenarios (e.g. "Targeted Price Caps") override generic "Custom Policy" in Plaque A.
+  if (customLbl) {
+    if (!text || /^custom(?:\s+policy)?$/i.test(text)) {
+      text = customLbl;
+    } else if (/^custom\s+policy\s*\+\s*/i.test(text)) {
+      text = text.replace(/^custom\s+policy\b/i, customLbl);
+    }
+  }
 
   // If overrides are active and caller passed plain Status Quo, promote the federalism label.
   if (ovCount > 0 && (!text || (pid === "status_quo" && /^status quo\b/i.test(text)))) {
@@ -78,6 +88,20 @@ export function formatSplitPlaqueLabel(rawLabel, simView = null) {
   }
 
   return text || "Regime A";
+}
+
+/**
+ * Format a compact B-side Split View plaque label for narrow phone viewports
+ * where the B `<select>` picker is hidden and B comes from the link or Gallery.
+ */
+export function formatSplitLabelB(presetId, rawLabel = "") {
+  if (presetId === UNIFORM_COMPARE_ID) return "Uniform";
+  if (presetId && Object.hasOwn(PRESETS, presetId)) {
+    return PRESETS[presetId].short || PRESETS[presetId].label;
+  }
+  const clean = stripFedParens(rawLabel || defaultLabelForPreset(presetId, "Regime B"));
+  if (/^uniform\b/i.test(clean)) return "Uniform";
+  return shortPresetLabel(clean, presetId) || clean || "Regime B";
 }
 
 function clampFrac(f) {
@@ -114,12 +138,15 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
 
   let dragging = false;
   let dragPointerId = null;
+  let dragCaptureEl = null;
   let destroyed = false;
 
   // --- DOM handles (null-safe in headless Node environments) ---
   let el = null;
   let dividerEl = null;
+  let gripEl = null;
   let labelAEl = null;
+  let labelBEl = null;
   let selectBEl = null;
   let closeBtnEl = null;
   let plaqueAEl = null;
@@ -217,12 +244,25 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     }
   }
 
+  function syncLabelBDom() {
+    if (!labelBEl) return;
+    const displayB = formatSplitLabelB(curPresetIdB, curLabelB);
+    labelBEl.textContent = displayB;
+    labelBEl.setAttribute?.("title", curLabelB);
+  }
+
   function syncPlaquesDom() {
     if (labelAEl) {
-      const displayA = formatSplitPlaqueLabel(curLabelA, app?.state?.simView);
+      const svA = app?.state?.simView;
+      const displayA = formatSplitPlaqueLabel(curLabelA, svA);
       labelAEl.textContent = displayA;
-      labelAEl.setAttribute?.("title", curLabelA);
+      const customLbl = typeof svA?.customLabel === "string" ? svA.customLabel.trim() : "";
+      const fullTitleA = customLbl && (!curLabelA || /^custom(?:\s+policy)?$/i.test(String(curLabelA).trim()))
+        ? customLbl
+        : curLabelA;
+      labelAEl.setAttribute?.("title", fullTitleA || displayA);
     }
+    syncLabelBDom();
     syncSelectOptions(curPresetIdB, curLabelB, curHasOverrides);
   }
 
@@ -259,9 +299,11 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     if (dragPointerId != null && e?.pointerId != null && e.pointerId !== dragPointerId) return;
     dragging = false;
     const pid = dragPointerId;
+    const capEl = dragCaptureEl || dividerEl;
     dragPointerId = null;
+    dragCaptureEl = null;
     try {
-      if (pid != null) dividerEl?.releasePointerCapture?.(pid);
+      if (pid != null) capEl?.releasePointerCapture?.(pid);
     } catch { /* synthetic events */ }
     dividerEl?.classList?.remove?.("dragging");
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
@@ -322,6 +364,11 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
       selectBEl.appendChild?.(opt);
     }
 
+    labelBEl = document.createElement("span");
+    labelBEl.className = "es-split-label es-split-label-b";
+    labelBEl.setAttribute?.("data-split-label-b", "");
+    labelBEl.textContent = formatSplitLabelB(curPresetIdB, curLabelB);
+
     closeBtnEl = document.createElement("button");
     closeBtnEl.type = "button";
     closeBtnEl.className = "es-split-close";
@@ -332,9 +379,11 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
 
     plaqueBEl.appendChild?.(tagB);
     plaqueBEl.appendChild?.(selectBEl);
+    plaqueBEl.appendChild?.(labelBEl);
     plaqueBEl.appendChild?.(closeBtnEl);
 
-    // Vertical draggable gold divider handle
+    // Vertical draggable gold divider handle (desktop pointer-events live in econsim.css;
+    // phones <= 700px make only .es-split-handle hit-testable via econsim-mobile.css).
     dividerEl = document.createElement("div");
     dividerEl.className = "es-split-divider";
     dividerEl.setAttribute?.("data-split-divider", "");
@@ -349,19 +398,18 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
       dividerEl.style.position = "fixed";
       dividerEl.style.top = "calc(var(--topbar-h, 40px) + var(--econsim-h, 0px))";
       dividerEl.style.bottom = "0";
-      dividerEl.style.width = "24px";
       dividerEl.style.transform = "translateX(-50%)";
       dividerEl.style.cursor = "ew-resize";
       dividerEl.style.touchAction = "none";
-      dividerEl.style.pointerEvents = "auto";
     }
 
     const lineEl = document.createElement("div");
     lineEl.className = "es-split-line";
     lineEl.setAttribute?.("aria-hidden", "true");
 
-    const gripEl = document.createElement("div");
+    gripEl = document.createElement("div");
     gripEl.className = "es-split-handle";
+    gripEl.setAttribute?.("data-split-handle", "");
     gripEl.setAttribute?.("aria-hidden", "true");
     gripEl.textContent = "\u25c2\u25b8";
 
@@ -382,6 +430,7 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
       const nextId = selectBEl.value;
       curPresetIdB = nextId;
       curLabelB = defaultLabelForPreset(nextId, curLabelB);
+      syncLabelBDom();
       if (app?.state?.compare) {
         app.state.compare.presetId = curPresetIdB;
         app.state.compare.label = curLabelB;
@@ -402,8 +451,9 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
       e?.stopPropagation?.();
       dragging = true;
       dragPointerId = e?.pointerId ?? null;
+      dragCaptureEl = e?.target === gripEl ? gripEl : dividerEl;
       try {
-        if (dragPointerId != null) dividerEl.setPointerCapture?.(dragPointerId);
+        if (dragPointerId != null) dragCaptureEl?.setPointerCapture?.(dragPointerId);
       } catch { /* synthetic events */ }
       dividerEl.classList?.add?.("dragging");
       if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
@@ -486,7 +536,11 @@ export function createSplitView(app, { onChangeB, onClose } = {}) {
     curHasOverrides = hasOverrides !== undefined
       ? Boolean(hasOverrides)
       : (inferHasOverrides(undefined) || curPresetIdB === UNIFORM_COMPARE_ID);
-    curLabelA = labelA ?? app?.state?.simView?.presetLabel ?? defaultLabelForPreset(app?.state?.simView?.presetId, "Regime A");
+    const svA = app?.state?.simView;
+    const defaultLabelA = (typeof svA?.customLabel === "string" && svA.customLabel.trim())
+      || svA?.presetLabel
+      || defaultLabelForPreset(svA?.presetId, "Regime A");
+    curLabelA = labelA ?? defaultLabelA;
     curLabelB = labelB ?? simViewB?.presetLabel ?? defaultLabelForPreset(curPresetIdB, "Status Quo 2025");
 
     resolveLensColors(curLensB);

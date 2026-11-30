@@ -32,6 +32,7 @@ import {
 import { esc } from "../../format.js";
 import { SIM_BRAND } from "./brand.js";
 import { createModelBookDials } from "./dials.js";
+import { createRobustnessPanel } from "./robustness.js";
 
 const MINUS = "\u2212";
 const SHOCK_ONSET_MIN = 1;
@@ -652,6 +653,7 @@ function matchesArchetype(ed, ov) {
  *   onApplyFederalismScenario?: (scenarioId: string, overrides: Record<string, object>) => void,
  *   onClearStateOverrides?: () => void,
  *   getBookData?: (params?: object) => any,
+ *   onRequestSensitivity?: (ctx: { turn: number, year: number, params: object, overrides: Record<string, number>, shock: object, stateOverrides: object }) => any,
  * }} [opts]
  */
 export function createCivicsModal({
@@ -668,6 +670,7 @@ export function createCivicsModal({
   onApplyFederalismScenario,
   onClearStateOverrides,
   getBookData,
+  onRequestSensitivity,
 } = {}) {
   const modal = document.createElement("div");
   modal.id = "econsim-modal";
@@ -678,6 +681,7 @@ export function createCivicsModal({
   let draft = clonePolicy(PRESETS.status_quo.policy);
   let committed = clonePolicy(PRESETS.status_quo.policy);
   let draftShock = normalizeShockDraft(initialShock);
+  let committedShock = normalizeShockDraft(initialShock);
   let activeStateOverrides = normalizeStateOverrides(initialStateOverrides);
   let selectedState = "CA";
   let stateEditor = { taxDelta: 0, housing: null, labour: null };
@@ -710,7 +714,7 @@ export function createCivicsModal({
         </div>
         <span class="es-rules-badge es-modal-rules-badge" data-modal-rules-badge hidden>Custom Rules (0)</span>
         <div class="es-modal-tabs" role="tablist" aria-label="Simulator Reference">
-          <button type="button" class="es-modal-tab" role="tab" data-tab="civics" aria-selected="true">Civics &amp; Policies</button>
+          <button type="button" class="es-modal-tab" role="tab" data-tab="civics" aria-selected="true">Civics<span class="es-tab-long"> &amp; Policies</span></button>
           <button type="button" class="es-modal-tab" role="tab" data-tab="states" aria-selected="false">States<span class="es-tab-count" data-states-tab-count hidden></span></button>
           <button type="button" class="es-modal-tab" role="tab" data-tab="book" aria-selected="false">Model Book</button>
         </div>
@@ -728,25 +732,50 @@ export function createCivicsModal({
   const modalRulesBadgeEl = modal.querySelector("[data-modal-rules-badge]");
   const statesTabCountEl = modal.querySelector("[data-states-tab-count]");
 
+  let inRulesCallback = false;
+
   const dials = createModelBookDials({
     onApplyRules: (nextOverrides, meta) => {
       activeOverrides = { ...nextOverrides };
       activeParams = withOverrides(activeOverrides, PARAMS_V3);
+      robustness.setSelectedBundle(null);
       syncHeaderBadges();
-      onApplyRules?.(activeOverrides, meta);
+      inRulesCallback = true;
+      try {
+        onApplyRules?.(activeOverrides, meta);
+      } finally {
+        inRulesCallback = false;
+      }
       if (isOpen) render();
     },
     onResetRules: () => {
       activeOverrides = {};
       activeParams = PARAMS_V3;
+      robustness.setSelectedBundle(null);
       syncHeaderBadges();
-      onResetRules?.();
+      inRulesCallback = true;
+      try {
+        onResetRules?.();
+      } finally {
+        inRulesCallback = false;
+      }
       if (isOpen) render();
+    },
+  });
+
+  const robustness = createRobustnessPanel({
+    onApplyBundle: (bundleOverrides, bundleId) => {
+      dials.applyDraftBundle(bundleOverrides);
+      robustness.setSelectedBundle(bundleId);
     },
   });
 
   function getDraftShock() {
     return { id: draftShock.id, onsetTurn: draftShock.onsetTurn, onset: draftShock.onsetTurn };
+  }
+
+  function getCommittedShock() {
+    return { id: committedShock.id, onsetTurn: committedShock.onsetTurn, onset: committedShock.onsetTurn };
   }
 
   function getStateOverrides() {
@@ -784,6 +813,9 @@ export function createCivicsModal({
   }
 
   function detachDialsBeforeInnerHtml() {
+    if (robustness.el.parentNode && bodyEl.contains?.(robustness.el)) {
+      robustness.el.remove?.();
+    }
     if (dials.el.parentNode && bodyEl.contains?.(dials.el)) {
       dials.el.remove?.();
     }
@@ -996,7 +1028,7 @@ export function createCivicsModal({
       : "";
 
     bodyEl.innerHTML =
-      `<div class="es-scope-banner"><b>State Policy Lab:</b> Overrides apply relative changes from each state's 2025 baseline (auto-balanced state operating budgets) and stay run-constant across all years. Monetary policy, tariffs, ownership, and Federal Treasury accounts remain national. Alaska &amp; Hawaii are simulated jointly off-map (read-only).</div>` +
+      `<div class="es-scope-banner"><b>State Policy Lab:</b> Overrides apply relative changes from each state's 2025 baseline (auto-balanced state operating budgets) and stay run-constant across all years. Monetary policy, tariffs, ownership, and Federal Treasury accounts remain national. Alaska &amp; Hawaii are modeled off-map (read-only).</div>` +
       `<div class="es-presets-bar es-states-scenarios" role="group" aria-label="Curated Federalism Scenarios">` +
         `<span class="es-presets-lbl">Scenarios</span>${scenarioBtnsHtml}` +
       `</div>` +
@@ -1381,6 +1413,7 @@ export function createCivicsModal({
       : "";
 
     bodyEl.innerHTML =
+      `<div data-robustness-host></div>` +
       `<div data-dials-host></div>` +
       `<div class="es-book-intro">` +
         `<p><b>Dynamic 20-Sector U.S. Macroeconomic Model with Shift-Share Regional Incidence &amp; Federalism</b> (${esc(MODEL_VERSION)}). ` +
@@ -1399,10 +1432,44 @@ export function createCivicsModal({
       sectionsHtml +
       trailingAuxHtml;
 
+    const robHost = bodyEl.querySelector("[data-robustness-host]");
+    if (robHost) robHost.appendChild(robustness.el);
     const dialsHost = bodyEl.querySelector("[data-dials-host]");
     if (dialsHost) dialsHost.appendChild(dials.el);
 
+    refreshSensitivity();
     renderFooter();
+  }
+
+  function refreshSensitivity() {
+    if (!isOpen || activeTab !== "book") return null;
+    let payload = null;
+    if (typeof onRequestSensitivity === "function") {
+      try {
+        payload = onRequestSensitivity({
+          turn: currentTurn,
+          year: currentYear,
+          params: activeParams,
+          overrides: { ...activeOverrides },
+          shock: getCommittedShock(),
+          stateOverrides: getStateOverrides(),
+        });
+      } catch {
+        payload = null;
+      }
+    }
+    const sens = payload && typeof payload === "object"
+      ? (payload.sensitivity !== undefined ? payload.sensitivity : (payload.metrics ? payload : null))
+      : null;
+    robustness.render(payload, {
+      params: activeParams,
+      overrides: { ...activeOverrides },
+      hasStateOverrides: Object.keys(activeStateOverrides).length > 0,
+      turn: currentTurn,
+      year: currentYear,
+    });
+    dials.setSensitivity(sens);
+    return payload;
   }
 
   function render() {
@@ -1432,17 +1499,31 @@ export function createCivicsModal({
 
   function setOverrides(overrides = null) {
     applyRulesState({ overrides: overrides || {} });
-    if (isOpen) render();
+    if (isOpen && !inRulesCallback) render();
   }
 
   function setParams(params = PARAMS_V3) {
     applyRulesState({ params: resolveParams(params) });
-    if (isOpen) render();
+    if (isOpen && !inRulesCallback) render();
   }
 
   function setShock(shock) {
-    draftShock = normalizeShockDraft(shock);
+    const norm = normalizeShockDraft(shock);
+    draftShock = { ...norm };
+    committedShock = { ...norm };
     if (isOpen && activeTab === "civics") syncShockPickerInPlace();
+    else if (isOpen && activeTab === "book") refreshSensitivity();
+  }
+
+  function setTurn(turn, year) {
+    if (Number.isFinite(turn)) currentTurn = turn;
+    if (Number.isFinite(year)) currentYear = year;
+    else if (Number.isFinite(turn)) currentYear = BASELINE_YEAR + turn;
+    if (isOpen && activeTab === "book") {
+      refreshSensitivity();
+    } else if (isOpen && (activeTab === "civics" || activeTab === "states")) {
+      renderFooter();
+    }
   }
 
   function setStateOverrides(stateOverrides) {
@@ -1455,11 +1536,15 @@ export function createCivicsModal({
   function setPolicy(policy, _presetId, opts = {}) {
     draft = clonePolicy(policy);
     committed = clonePolicy(policy);
+    if (Number.isFinite(opts?.turn)) currentTurn = opts.turn;
+    if (Number.isFinite(opts?.year)) currentYear = opts.year;
     if (Number.isFinite(opts?.baselineDeficitGdp)) {
       baselineDeficitGdp = opts.baselineDeficitGdp;
     }
     if (opts?.shock !== undefined) {
-      draftShock = normalizeShockDraft(opts.shock);
+      const norm = normalizeShockDraft(opts.shock);
+      draftShock = { ...norm };
+      committedShock = { ...norm };
     }
     if (opts?.stateOverrides !== undefined) {
       activeStateOverrides = normalizeStateOverrides(opts.stateOverrides);
@@ -1474,6 +1559,7 @@ export function createCivicsModal({
     }
     if (isOpen && activeTab === "civics") updateCivicsControlsInPlace();
     else if (isOpen && activeTab === "states") renderStatesTab();
+    else if (isOpen && activeTab === "book") renderBookTab();
   }
 
   function focusInitialElement() {
@@ -1498,7 +1584,11 @@ export function createCivicsModal({
       baselineDeficitGdp = normalized.baselineDeficitGdp;
     }
     if (normalized.shock !== undefined) {
-      draftShock = normalizeShockDraft(normalized.shock);
+      const norm = normalizeShockDraft(normalized.shock);
+      draftShock = { ...norm };
+      committedShock = { ...norm };
+    } else {
+      draftShock = { ...committedShock };
     }
     if (normalized.stateOverrides !== undefined) {
       activeStateOverrides = normalizeStateOverrides(normalized.stateOverrides);
@@ -1521,6 +1611,7 @@ export function createCivicsModal({
       // Discard stale unapplied dial edits on fresh modal open.
       dials.setOverrides(activeOverrides);
     }
+    robustness.setSelectedBundle(null);
 
     activeTab = normalizeTab(normalized.initialTab ?? normalized.tab);
 
@@ -1639,7 +1730,8 @@ export function createCivicsModal({
     }
     const tabBtn = e.target?.closest?.("[data-tab]");
     if (tabBtn) {
-      setTab(tabBtn.dataset.tab);
+      const nextTab = normalizeTab(tabBtn.dataset.tab);
+      if (nextTab !== activeTab || !isOpen) setTab(nextTab);
       return;
     }
     const presetBtn = e.target?.closest?.("[data-preset]");
@@ -1752,6 +1844,7 @@ export function createCivicsModal({
       const shockPayload = getDraftShock();
       const fedPayload = getStateOverrides();
       committed = clonePolicy(applied);
+      committedShock = normalizeShockDraft(shockPayload);
       close();
       if (act === "enact") {
         onApply?.(applied, { mode: "enact", presetId, shock: shockPayload, stateOverrides: fedPayload });
@@ -1847,6 +1940,7 @@ export function createCivicsModal({
     modal.removeEventListener("click", onModalClick);
     modal.removeEventListener("input", onModalInput);
     modal.removeEventListener("change", onModalChange);
+    robustness.destroy();
     dials.destroy();
     modal.remove?.();
   }
@@ -1854,14 +1948,17 @@ export function createCivicsModal({
   return {
     el: modal,
     dials,
+    robustness,
     open,
     close,
     setTab,
     setPolicy,
+    setTurn,
     setOverrides,
     setParams,
     setShock,
     setStateOverrides,
+    refreshSensitivity,
     getDraftPolicy: () => clonePolicy(draft),
     getDraftShock,
     getStateOverrides,

@@ -10,6 +10,16 @@ import {
 import { MODEL_VERSION } from "../../sim/types.js";
 import { esc } from "../../format.js";
 
+const MINUS = "\u2212";
+const ARROW = "\u2192";
+
+function fmtSignedPct1(v) {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "\u2013";
+  const pct = v * 100;
+  if (Math.abs(pct) < 0.05) return "0.0%";
+  return `${pct > 0 ? "+" : MINUS}${Math.abs(pct).toFixed(1)}%`;
+}
+
 function round6(x) {
   return Math.round(x * 1e6) / 1e6;
 }
@@ -158,6 +168,7 @@ export function createModelBookDials({ onApplyRules, onResetRules } = {}) {
         `<span>Default: ${esc(defLabel)} \u00b7 <code>${esc(dial.key)}</code></span>` +
         `<span>${esc(formatDialValue(dial, dial.max))}</span>` +
       `</div>` +
+      `<div class="es-dial-tornado" data-dial-tornado="${esc(dial.key)}" hidden></div>` +
     `</div>`;
   }).join("");
 
@@ -253,6 +264,81 @@ export function createModelBookDials({ onApplyRules, onResetRules } = {}) {
     syncUi();
   }
 
+  /**
+   * Populate dial drafts from an override map (e.g. an adversarial stress bundle)
+   * without committing them yet, marking pending changes dirty so clicking
+   * "Apply rules & re-run" commits a canonical shareable `!rules` link.
+   */
+  function applyDraftBundle(overridesMap = null) {
+    for (const dial of MODEL_BOOK_DIALS) {
+      draftSteps.set(dial.key, defaultSteps.get(dial.key));
+    }
+    for (const [key, rawVal] of normalizeOverrideEntries(overridesMap)) {
+      if (!Object.hasOwn(MODEL_BOOK_DIAL_BY_KEY, key)) continue;
+      if (typeof rawVal !== "number" || !Number.isFinite(rawVal)) continue;
+      const dial = MODEL_BOOK_DIAL_BY_KEY[key];
+      draftSteps.set(key, dialValueToStep(dial, rawVal));
+    }
+    syncUi();
+    return getDraftOverrides();
+  }
+
+  /**
+   * Render a concise 1-line OAT GDP vs SQ range inside each of the 14 dial rows.
+   * Accepts a computeSensitivity() result, a `{ sensitivity }` wrapper, or null to hide.
+   */
+  function setSensitivity(sensitivityResult = null) {
+    const sens = sensitivityResult && typeof sensitivityResult === "object"
+      ? (sensitivityResult.sensitivity !== undefined ? sensitivityResult.sensitivity : sensitivityResult)
+      : null;
+    const hasDials = Boolean(sens && (Array.isArray(sens.dials) || sens.byDialCode));
+
+    for (const dial of MODEL_BOOK_DIALS) {
+      const tornadoEl = el.querySelector(`[data-dial-tornado="${dial.key}"]`);
+      if (!tornadoEl) continue;
+      if (!hasDials) {
+        tornadoEl.hidden = true;
+        tornadoEl.textContent = "";
+        tornadoEl.removeAttribute?.("title");
+        tornadoEl.classList.remove("is-active", "is-skipped");
+        continue;
+      }
+      const entry = sens.byDialCode?.[dial.code]
+        ?? (Array.isArray(sens.dials) ? sens.dials.find((d) => d.key === dial.key) : null);
+      if (!entry) {
+        tornadoEl.hidden = true;
+        tornadoEl.textContent = "";
+        tornadoEl.removeAttribute?.("title");
+        tornadoEl.classList.remove("is-active", "is-skipped");
+        continue;
+      }
+
+      tornadoEl.hidden = false;
+      if (entry.skipped) {
+        const hasFedSpread = Boolean(sens.hasStateOverrides && sens.federalismSpread?.byDial?.[dial.code]);
+        const msg = hasFedSpread
+          ? "No national incidence \u2014 reallocates overridden states"
+          : "No incidence on current regime/shock";
+        tornadoEl.classList.remove("is-active");
+        tornadoEl.classList.add("is-skipped");
+        tornadoEl.textContent = msg;
+        tornadoEl.setAttribute("title", msg);
+      } else {
+        const loStr = fmtSignedPct1(entry.minGdpVsSq);
+        const hiStr = fmtSignedPct1(entry.maxGdpVsSq);
+        const minDialLbl = formatDialValue(dial, dial.min);
+        const maxDialLbl = formatDialValue(dial, dial.max);
+        tornadoEl.classList.remove("is-skipped");
+        tornadoEl.classList.add("is-active");
+        tornadoEl.innerHTML = `GDP vs SQ across dial range: <b>${esc(loStr)} ${ARROW} ${esc(hiStr)}</b>`;
+        tornadoEl.setAttribute(
+          "title",
+          `At ${minDialLbl}: ${loStr} ${ARROW} At ${maxDialLbl}: ${hiStr}`,
+        );
+      }
+    }
+  }
+
   const onInput = (e) => {
     const inp = e.target?.closest?.("input[data-dial]");
     if (!inp) return;
@@ -315,6 +401,8 @@ export function createModelBookDials({ onApplyRules, onResetRules } = {}) {
   return {
     el,
     setOverrides,
+    applyDraftBundle,
+    setSensitivity,
     getDraftOverrides,
     getCommittedOverrides,
     getModifiedCount,

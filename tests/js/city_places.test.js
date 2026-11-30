@@ -11,7 +11,13 @@ import {
   resolveStateIndexByFips,
   formatCrossStateMixLine,
 } from "../../web/js/ext/econSim/placeCard.js";
-import { installAkHiInset, readAkHiLensReadout } from "../../web/js/ext/econSim/akhiInset.js";
+import {
+  installAkHiInset,
+  readAkHiLensReadout,
+  paintHexSilhouette,
+  OFFMAP_NOTE,
+} from "../../web/js/ext/econSim/akhiInset.js";
+import { AK_HEX_GRID, HI_HEX_GRID, AKHI_CAPTION } from "../../web/js/sim/akhiGeo.js";
 import { registerMapCues, prosperityBucketColor, portThroughputRatio } from "../../web/js/ext/econSim/mapCues.js";
 import { buildCityModel, applySimToModel, placeDistricts } from "../../web/js/ext/cityView/model.js";
 import { edgePath, fillPath, districtSectorDelta, plaqueText } from "../../web/js/ext/cityView/mapLayer.js";
@@ -43,6 +49,9 @@ class MiniEl {
     this._text = "";
     this._html = "";
     this._listeners = new Map();
+    this._ctx2d = null;
+    this.width = 0;
+    this.height = 0;
     const self = this;
     this.classList = {
       add(...cs) {
@@ -118,6 +127,42 @@ class MiniEl {
   }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k] ?? null; }
+  getContext(kind) {
+    if (this.tagName !== "CANVAS" || kind !== "2d") return null;
+    if (!this._ctx2d) {
+      const ops = [];
+      let curPathKind = null;
+      let curVertices = 0;
+      const ctx = {
+        fillStyle: "",
+        strokeStyle: "",
+        lineWidth: 1,
+        lineJoin: "miter",
+        lineCap: "butt",
+        ops,
+        save() { ops.push({ op: "save" }); },
+        restore() { ops.push({ op: "restore" }); },
+        setTransform() {},
+        clearRect() { ops.length = 0; },
+        beginPath() { curPathKind = "poly"; curVertices = 0; },
+        closePath() {},
+        moveTo() { curVertices += 1; },
+        lineTo() { curVertices += 1; },
+        arc(x, y, r, a0, a1) {
+          curPathKind = "arc";
+          ops.push({ op: "arc", x, y, r, a0, a1 });
+        },
+        fill() {
+          ops.push({ op: "fill", kind: curPathKind, vertices: curVertices, style: ctx.fillStyle });
+        },
+        stroke() {
+          ops.push({ op: "stroke", kind: curPathKind, style: ctx.strokeStyle, lw: ctx.lineWidth });
+        },
+      };
+      this._ctx2d = ctx;
+    }
+    return this._ctx2d;
+  }
   addEventListener(type, fn) {
     if (!this._listeners.has(type)) this._listeners.set(type, new Set());
     this._listeners.get(type).add(fn);
@@ -1159,7 +1204,7 @@ test("v0.5 placeCard.js & cityView/screen.js: cross-state metro area-share discl
   assert.equal(bannerSlot.innerHTML, "");
 });
 
-test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on sim/lens, opens detail popover, and cleans up", () => {
+test("v1.0 akhiInset.js: renders 24-hex AK & 7-hex HI canvases, distinct values across all 4 lenses, '–' on trade-exposure, updated honest popover copy, and cleans up", () => {
   const doc = makeMiniDoc();
   const wrap = doc._register("minimap-wrap", doc.createElement("div"));
   const canvas = doc.createElement("canvas");
@@ -1173,6 +1218,20 @@ test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on s
     isSim: true,
     domain: [-0.45, 0.15],
     ramp: ["#4a0e17", "#7a1f2b", "#a83236", "#cf5946", "#e48c69", "#f0bfa0", "#efe6d2", "#7fc4b5", "#2c8c80"],
+  };
+  const growthLens = {
+    id: "sim-growth",
+    metric: "growth",
+    isSim: true,
+    domain: [-0.40, 0.40],
+    ramp: ["#4a0e17", "#8a2330", "#c84d3f", "#e99a74", "#efe6d2", "#a8d5c6", "#5cb2a2", "#2a887c", "#0f5a55"],
+  };
+  const shortageLens = {
+    id: "sim-shortage",
+    metric: "shortage",
+    isSim: true,
+    domain: [0, 0.50],
+    ramp: ["#efe6d2", "#f4d08a", "#e69445", "#c94c2c", "#7a1622"],
   };
   const tradeLens = {
     id: "sim-trade-exposure",
@@ -1191,6 +1250,8 @@ test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on s
 
   const akHiSplit = {
     source: "BEA 2023 + ACS 2024",
+    distinctMetrics: ["prosperity", "growth", "shortage", "migration"],
+    tradeExposureAvailable: false,
     AK: {
       abbr: "AK",
       name: "Alaska",
@@ -1202,7 +1263,7 @@ test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on s
       median_income: 91_200,
       median_rent: 1_510,
       unemployment: 0.044,
-      shortage: 0.03,
+      shortage: 0.12,
       cum_migration_rate: 0.015,
       vsSq: { gdp: 0.04, population: 0.012, median_income: 0.035, median_rent: -0.01, unemploymentPp: -0.003 },
     },
@@ -1210,15 +1271,15 @@ test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on s
       abbr: "HI",
       name: "Hawaii",
       gdp: 112e9,
-      gdpHat: 1.12,
+      gdpHat: 1.09,
       gdpVsSq: -0.012,
-      growth: 0.12,
+      growth: 0.09,
       population: 1_450_000,
       median_income: 98_400,
       median_rent: 2_190,
       unemployment: 0.032,
-      shortage: 0.03,
-      cum_migration_rate: 0.015,
+      shortage: 0.28,
+      cum_migration_rate: -0.025,
       vsSq: { gdp: -0.012, population: -0.004, median_income: -0.01, median_rent: 0.018, unemploymentPp: 0.002 },
     },
   };
@@ -1238,8 +1299,11 @@ test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on s
     },
   };
 
-  // Pure helper check on Trade Exposure -> "–"
-  assert.equal(readAkHiLensReadout(akHiSplit.AK, tradeLens).text, "\u2013");
+  // Pure helper check on Trade Exposure -> "–" & neutral slate
+  const tradeReadout = readAkHiLensReadout(akHiSplit.AK, tradeLens);
+  assert.equal(tradeReadout.text, "\u2013");
+  assert.equal(tradeReadout.value, null);
+  assert.equal(tradeReadout.color, "#526273");
 
   const dispose = installAkHiInset(app);
   try {
@@ -1248,28 +1312,67 @@ test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on s
     const row = wrap.children[0];
     assert.equal(row.id, "econsim-akhi-row");
     assert.equal(wrap.children[1], canvas);
+    assert.equal(row.dataset.host, "minimap");
+    assert.equal(row.classList.contains("es-akhi-inline"), false);
 
     const refs = row._esRefs;
+    const akCanvas = refs.tiles.AK.canvas;
+    const hiCanvas = refs.tiles.HI.canvas;
+    assert.equal(akCanvas.tagName, "CANVAS");
+    assert.equal(hiCanvas.tagName, "CANVAS");
+    assert.equal(akCanvas.className, "es-akhi-canvas");
+    assert.equal(hiCanvas.className, "es-akhi-canvas");
+    assert.equal(akCanvas.dataset.hexCount, String(AK_HEX_GRID.count));
+    assert.equal(hiCanvas.dataset.hexCount, String(HI_HEX_GRID.count));
+    assert.equal(AK_HEX_GRID.count, 24);
+    assert.equal(HI_HEX_GRID.count, 7);
+
+    // Verify AK canvas draws 24 6-vertex hex polygons + 3 city dots (Fairbanks, Anchorage, Juneau)
+    const akHexFills = akCanvas._ctx2d.ops.filter((o) => o.op === "fill" && o.kind === "poly");
+    const akArcs = akCanvas._ctx2d.ops.filter((o) => o.op === "arc");
+    const akStrokes = akCanvas._ctx2d.ops.filter((o) => o.op === "stroke");
+    assert.equal(akHexFills.length, 24, "AK silhouette must fill 24 hex polygons");
+    assert.ok(akHexFills.every((o) => o.vertices === 6), "every AK cell must be a 6-vertex hexagon");
+    assert.equal(akArcs.length, 6, "AK must draw 3 city dots (halo + core = 6 arcs: Fairbanks, Anchorage, Juneau)");
+    assert.ok(akStrokes.every((o) => !/a78bfa|167,\s*139,\s*250/i.test(String(o.style))), "AK must never draw violet override border");
+
+    // Verify HI canvas draws 7 6-vertex hex polygons + 1 city dot (Honolulu)
+    const hiHexFills = hiCanvas._ctx2d.ops.filter((o) => o.op === "fill" && o.kind === "poly");
+    const hiArcs = hiCanvas._ctx2d.ops.filter((o) => o.op === "arc");
+    const hiStrokes = hiCanvas._ctx2d.ops.filter((o) => o.op === "stroke");
+    assert.equal(hiHexFills.length, 7, "HI silhouette must fill 7 hex polygons");
+    assert.ok(hiHexFills.every((o) => o.vertices === 6), "every HI cell must be a 6-vertex hexagon");
+    assert.equal(hiArcs.length, 2, "HI must draw 1 city dot (halo + core = 2 arcs: Honolulu)");
+    assert.ok(hiStrokes.every((o) => !/a78bfa|167,\s*139,\s*250/i.test(String(o.style))), "HI must never draw violet override border");
+
+    // 1) Prosperity lens: distinct AK vs HI readouts & fill colors
     assert.equal(refs.tiles.AK.val.textContent, "+4.0%");
     assert.equal(refs.tiles.HI.val.textContent, "\u22121.2%");
     assert.equal(refs.tiles.AK.sub.textContent, "off-map");
-    assert.ok(refs.tiles.AK.hex.style.backgroundColor.startsWith("rgb("));
+    assert.ok(akCanvas.dataset.color.startsWith("rgb("));
+    assert.ok(hiCanvas.dataset.color.startsWith("rgb("));
+    assert.notEqual(akCanvas.dataset.color, hiCanvas.dataset.color, "Prosperity must color AK and HI independently");
+    assert.equal(refs.scaleCap.textContent, AKHI_CAPTION);
+    assert.ok(refs.tiles.AK.btn.title.includes(AKHI_CAPTION), "tile hover title must disclose schematic · not to scale");
     assert.equal(refs.pop.hidden, true);
 
-    // Clicking AK opens detail popover with all 6 stats & honest joint-unit note
+    // Clicking AK opens detail popover with all 6 stats, schematic caption, updated honest copy & $159.3B residual
     refs.tiles.AK.btn.dispatchEvent({ type: "click" });
     assert.equal(refs.pop.hidden, false);
     assert.equal(refs.popTitle.textContent, "Alaska (AK) \u00b7 Off-map");
+    assert.equal(refs.popCap.textContent, AKHI_CAPTION);
     assert.equal(refs.stats.gdp.b.textContent, "$72.0B");
     assert.equal(refs.stats.population.b.textContent, "745,000");
     assert.equal(refs.stats.median_income.b.textContent, "$91,200");
     assert.equal(refs.stats.median_rent.b.textContent, "$1,510");
     assert.equal(refs.stats.unemployment.b.textContent, "4.4%");
-    assert.equal(refs.stats.shortage.b.textContent, "3%");
+    assert.equal(refs.stats.shortage.b.textContent, "12%");
     assert.equal(
       refs.note.textContent,
-      "Simulated jointly as off-map AK+HI unit \u00b7 Per-state overrides unavailable in v0.5",
+      "Read-only off-map state (distinct 20-sector, housing & migration model inside conserved AK+HI ledger; per-state policy overrides not available).",
     );
+    assert.equal(refs.note.textContent, OFFMAP_NOTE);
+    assert.equal(refs.pop.textContent.includes("unavailable in v0.5"), false, "stale v0.5 copy must be removed");
     assert.ok(
       refs.overseasNote.textContent.includes("$159.3B") && /overseas federal/i.test(refs.overseasNote.textContent),
       `N7: $159.3B overseas federal residual must appear visibly in popover body, got "${refs.overseasNote.textContent}"`,
@@ -1281,22 +1384,45 @@ test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on s
     assert.equal(refs.pop.hidden, false);
     assert.equal(refs.popTitle.textContent, "Hawaii (HI) \u00b7 Off-map");
     assert.equal(refs.stats.gdp.b.textContent, "$112B");
+    assert.equal(refs.stats.shortage.b.textContent, "28%");
     refs.tiles.HI.btn.dispatchEvent({ type: "click" });
     assert.equal(refs.pop.hidden, true);
 
-    // Switching to Trade Exposure shows "–" on both tiles
+    // 2) Growth lens: distinct AK vs HI values & fill colors
+    app.state.lens = growthLens;
+    app.emit("lens", growthLens);
+    assert.equal(refs.tiles.AK.val.textContent, "+18.0%");
+    assert.equal(refs.tiles.HI.val.textContent, "+9.0%");
+    assert.notEqual(akCanvas.dataset.color, hiCanvas.dataset.color, "Growth must color AK and HI independently");
+
+    // 3) Shortage lens: distinct AK vs HI values & fill colors
+    app.state.lens = shortageLens;
+    app.emit("lens", shortageLens);
+    assert.equal(refs.tiles.AK.val.textContent, "12%");
+    assert.equal(refs.tiles.HI.val.textContent, "28%");
+    assert.notEqual(akCanvas.dataset.color, hiCanvas.dataset.color, "Shortage must color AK and HI independently");
+
+    // 4) Migration lens: distinct AK vs HI values & fill colors
+    app.state.lens = migrationLens;
+    app.emit("lens", migrationLens);
+    assert.equal(refs.tiles.AK.val.textContent, "+1.5%");
+    assert.equal(refs.tiles.HI.val.textContent, "\u22122.5%");
+    assert.ok(akCanvas.dataset.color.startsWith("rgb("));
+    assert.ok(hiCanvas.dataset.color.startsWith("rgb("));
+    assert.notEqual(akCanvas.dataset.color, hiCanvas.dataset.color, "Migration must color AK and HI independently");
+
+    // 5) Trade Exposure lens: no FAF5 data -> "–", neutral #526273 fill on both silhouettes, never invented
     app.state.lens = tradeLens;
     app.emit("lens", tradeLens);
     assert.equal(refs.tiles.AK.val.textContent, "\u2013");
     assert.equal(refs.tiles.HI.val.textContent, "\u2013");
-    assert.equal(refs.tiles.AK.hex.style.backgroundColor, "#526273");
-
-    // Switching to Net Migration shows cumulative migration readout & blue tint
-    app.state.lens = migrationLens;
-    app.emit("lens", migrationLens);
-    assert.equal(refs.tiles.AK.val.textContent, "+1.5%");
-    assert.equal(refs.tiles.HI.val.textContent, "+1.5%");
-    assert.ok(refs.tiles.AK.hex.style.backgroundColor.startsWith("rgb("));
+    assert.equal(refs.tiles.AK.sub.textContent, "no FAF5");
+    assert.equal(refs.tiles.HI.sub.textContent, "no FAF5");
+    assert.equal(akCanvas.dataset.color, "#526273");
+    assert.equal(hiCanvas.dataset.color, "#526273");
+    const akTradeHexes = akCanvas._ctx2d.ops.filter((o) => o.op === "fill" && o.kind === "poly");
+    assert.equal(akTradeHexes.length, 24);
+    assert.ok(akTradeHexes.every((o) => o.style === "#526273"), "Trade Exposure must fill AK with neutral slate");
 
     // Closing sim hides row and popover
     app.state.simView = null;
@@ -1308,6 +1434,113 @@ test("v0.5 akhiInset.js: prepends 2-tile row in #minimap-wrap, updates live on s
   }
   assert.equal(wrap.children.length, 1, "cleanup must remove #econsim-akhi-row cleanly");
   assert.equal(wrap.children[0], canvas);
+
+  // Source guardrail: zero stale "unavailable in v0.5" string in akhiInset.js, and 44px touch close in econsim-place.css
+  const akhiSrc = fs.readFileSync(path.join(ROOT, "web/js/ext/econSim/akhiInset.js"), "utf8");
+  assert.equal(akhiSrc.includes("unavailable in v0.5"), false, "akhiInset.js must not contain stale v0.5 copy");
+  const placeCss = fs.readFileSync(path.join(ROOT, "web/css/econsim-place.css"), "utf8");
+  assert.match(placeCss, /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.es-akhi-pop-close[\s\S]*?width:\s*44px[\s\S]*?height:\s*44px/);
+  assert.match(placeCss, /\.es-akhi-inline\s+\.es-akhi-pop[\s\S]*?position:\s*static/);
+});
+
+test("v1.0 akhiInset.js: mobile host mounts inline in #econsim-akhi-mobile-slot, reparents on resize, and falls back to #minimap-wrap when absent", () => {
+  // Verify pure paintHexSilhouette return contract directly
+  const rec = makeRecorderCtx();
+  const akRes = paintHexSilhouette(rec.ctx, AK_HEX_GRID, "#2c8c80", { x: 0, y: 0, w: 92, h: 38 });
+  assert.equal(akRes.hexCount, 24);
+  assert.equal(akRes.cityCount, 3);
+  const hiRes = paintHexSilhouette(rec.ctx, HI_HEX_GRID, "#cf5946", { x: 0, y: 0, w: 92, h: 38 });
+  assert.equal(hiRes.hexCount, 7);
+  assert.equal(hiRes.cityCount, 1);
+
+  const doc = makeMiniDoc();
+  const wrap = doc._register("minimap-wrap", doc.createElement("div"));
+  const minimapCanvas = doc.createElement("canvas");
+  minimapCanvas.id = "minimap";
+  wrap.appendChild(minimapCanvas);
+  const mobileSlot = doc._register("econsim-akhi-mobile-slot", doc.createElement("div"));
+
+  let mobileFlag = true;
+  const emitter = makeEmitter();
+  const app = {
+    ...emitter,
+    isMobile: () => mobileFlag,
+    minimapWrap: wrap,
+    state: {
+      lens: {
+        id: "sim-prosperity",
+        metric: "prosperity",
+        isSim: true,
+        domain: [-0.45, 0.15],
+        ramp: ["#4a0e17", "#efe6d2", "#2c8c80"],
+      },
+      simView: {
+        rev: 1,
+        year: 2035,
+        presetId: "tariff_wall",
+        presetLabel: "Tariff Wall",
+        akHiSplit: {
+          distinctMetrics: ["prosperity", "growth", "shortage", "migration"],
+          tradeExposureAvailable: false,
+          AK: { abbr: "AK", name: "Alaska", gdp: 71e9, gdpVsSq: -0.011, population: 740000, median_income: 90000, median_rent: 1500, unemployment: 0.045, shortage: 0, vsSq: { gdp: -0.011 } },
+          HI: { abbr: "HI", name: "Hawaii", gdp: 115e9, gdpVsSq: 0.016, population: 1440000, median_income: 99000, median_rent: 2150, unemployment: 0.031, shortage: 0, vsSq: { gdp: 0.016 } },
+        },
+      },
+    },
+  };
+
+  const dispose = installAkHiInset(app);
+  try {
+    // Mobile: mounted inside #econsim-akhi-mobile-slot (not #minimap-wrap) with inline popover layout
+    assert.equal(mobileSlot.children.length, 1);
+    assert.equal(wrap.children.length, 1, "#minimap-wrap must remain untouched on mobile when mobile slot exists");
+    const row = mobileSlot.children[0];
+    assert.equal(row.id, "econsim-akhi-row");
+    assert.equal(row.classList.contains("es-akhi-inline"), true);
+    assert.equal(row.dataset.host, "mobile");
+
+    const refs = row._esRefs;
+    refs.tiles.AK.btn.dispatchEvent({ type: "click" });
+    assert.equal(refs.pop.hidden, false);
+    assert.equal(refs.pop.dataset.layout, "inline");
+    assert.ok(refs.pop.textContent.includes("$159.3B"));
+
+    // Resize back to desktop -> reparents cleanly before #minimap canvas in #minimap-wrap
+    mobileFlag = false;
+    app.emit("resize", { w: 1440, h: 900 });
+    assert.equal(mobileSlot.children.length, 0);
+    assert.equal(wrap.children.length, 2);
+    assert.equal(wrap.children[0], row);
+    assert.equal(wrap.children[1], minimapCanvas);
+    assert.equal(row.classList.contains("es-akhi-inline"), false);
+    assert.equal(row.dataset.host, "minimap");
+    assert.equal(refs.pop.dataset.layout, "popover");
+  } finally {
+    dispose();
+  }
+  assert.equal(wrap.children.length, 1);
+  assert.equal(mobileSlot.children.length, 0);
+
+  // Mobile fallback when #econsim-akhi-mobile-slot is ABSENT -> safely mounts in #minimap-wrap without throwing
+  const docNoSlot = makeMiniDoc();
+  const fallbackWrap = docNoSlot._register("minimap-wrap", docNoSlot.createElement("div"));
+  const fallbackCanvas = docNoSlot.createElement("canvas");
+  fallbackWrap.appendChild(fallbackCanvas);
+  const appFallback = {
+    ...makeEmitter(),
+    isMobile: () => true,
+    minimapWrap: fallbackWrap,
+    state: app.state,
+  };
+  const disposeFallback = installAkHiInset(appFallback);
+  try {
+    assert.equal(fallbackWrap.children.length, 2, "must fall back to #minimap-wrap if #econsim-akhi-mobile-slot is absent");
+    assert.equal(fallbackWrap.children[0].id, "econsim-akhi-row");
+    assert.equal(fallbackWrap.children[0].dataset.host, "minimap");
+  } finally {
+    disposeFallback();
+  }
+  assert.equal(fallbackWrap.children.length, 1);
 });
 
 test("v0.5 Wave 3C B1 & N7 regression: akhiInset.js mounts cleanly on real HTMLCollection-like wrap.children (NO .find method) and discloses $159.3B overseas residual", () => {
@@ -1404,6 +1637,41 @@ test("v0.5 Wave 3C B1 & N7 regression: akhiInset.js mounts cleanly on real HTMLC
   }
   assert.equal(wrap.children.length, 1);
   assert.equal(wrap.children[0], canvas);
+
+  // Also verify mobile host mount works cleanly on an HTMLCollection-like #econsim-akhi-mobile-slot (no .find on .children)
+  const mobileBacking = [];
+  const mobileSlotHc = {
+    ownerDocument: doc,
+    children: makeHtmlCollection(mobileBacking),
+    get firstChild() { return mobileBacking[0] ?? null; },
+    appendChild(child) {
+      child.parentNode = mobileSlotHc;
+      mobileBacking.push(child);
+      child.remove = () => {
+        const i = mobileBacking.indexOf(child);
+        if (i >= 0) mobileBacking.splice(i, 1);
+        child.parentNode = null;
+      };
+      return child;
+    },
+  };
+  assert.equal(typeof mobileSlotHc.children.find, "undefined");
+  const mobileApp = {
+    ...makeEmitter(),
+    isMobile: () => true,
+    akhiMobileSlot: mobileSlotHc,
+    minimapWrap: wrap,
+    state: app.state,
+  };
+  const disposeMobile = installAkHiInset(mobileApp);
+  try {
+    assert.equal(mobileSlotHc.children.length, 1);
+    assert.equal(mobileSlotHc.children[0].id, "econsim-akhi-row");
+    assert.equal(mobileSlotHc.children[0].classList.contains("es-akhi-inline"), true);
+  } finally {
+    disposeMobile();
+  }
+  assert.equal(mobileSlotHc.children.length, 0);
 });
 
 test("v0.5 Wave 2E place/city/inset files use pure LF line endings (0 CRLF)", () => {
